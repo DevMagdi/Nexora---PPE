@@ -61,9 +61,8 @@ async def test_email_and_slack_deliver_mantik_identity_without_real_external_ser
     client = SimpleNamespace(
         post=AsyncMock(return_value=SimpleNamespace(raise_for_status=lambda: None))
     )
-    context = AsyncMock()
-    context.__aenter__.return_value = client
-    monkeypatch.setattr(webhook_handler.httpx, "AsyncClient", lambda **_kwargs: context)
+    # The handler now posts through one pooled client instead of building its own.
+    monkeypatch.setattr(webhook_handler, "shared_client", lambda: client)
     assert (
         await webhook_handler.SlackWebhookHandler("https://hooks.example.invalid/test").send(event)
         is True

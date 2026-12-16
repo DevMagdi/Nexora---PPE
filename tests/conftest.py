@@ -27,6 +27,15 @@ def anyio_backend():
 
 
 @pytest.fixture(autouse=True)
+async def _reset_webhook_client():
+    """The webhook client is process-wide by design; do not leak it between tests."""
+    yield
+    from app.alerts.webhook_handler import aclose_shared_client
+
+    await aclose_shared_client()
+
+
+@pytest.fixture(autouse=True)
 def camera_credential_key(monkeypatch):
     """A real deployment always has this key; tests that check a missing key clear it."""
     import base64

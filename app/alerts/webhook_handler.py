@@ -11,6 +11,31 @@ from app.core.violation_checker import ViolationEvent
 
 logger = get_logger(__name__)
 
+_shared_client: httpx.AsyncClient | None = None
+
+
+def shared_client() -> httpx.AsyncClient:
+    """One pooled client for every webhook alert.
+
+    A fresh client per alert meant a new TCP handshake, a new TLS handshake and a new
+    connection pool for every violation, on a site that can produce hundreds an hour.
+    """
+    global _shared_client
+    if _shared_client is None or _shared_client.is_closed:
+        _shared_client = httpx.AsyncClient(
+            timeout=settings.WEBHOOK_TIMEOUT_SECONDS,
+            limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+        )
+    return _shared_client
+
+
+async def aclose_shared_client() -> None:
+    """Close the pooled client on shutdown so its sockets do not outlive the app."""
+    global _shared_client
+    client, _shared_client = _shared_client, None
+    if client is not None and not client.is_closed:
+        await client.aclose()
+
 
 class WebhookHandler(AlertHandler):
     handler_type = "webhook"
@@ -28,9 +53,8 @@ class WebhookHandler(AlertHandler):
             "frame_path": violation.frame_path,
         }
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                resp = await client.post(self.url, json=payload)
-                resp.raise_for_status()
+            resp = await shared_client().post(self.url, json=payload, timeout=self.timeout)
+            resp.raise_for_status()
             logger.info("Webhook alert sent")
             return True
         except Exception as exc:
@@ -56,9 +80,8 @@ class SlackWebhookHandler(AlertHandler):
             )
         }
         try:
-            async with httpx.AsyncClient(timeout=self.timeout) as client:
-                resp = await client.post(self.url, json=payload)
-                resp.raise_for_status()
+            resp = await shared_client().post(self.url, json=payload, timeout=self.timeout)
+            resp.raise_for_status()
             logger.info("Slack alert sent for camera %d", violation.camera_id)
             return True
         except Exception as exc:
