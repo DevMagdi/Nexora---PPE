@@ -45,6 +45,41 @@ async def upgrade_database() -> None:
     await asyncio.to_thread(_upgrade_database_sync)
 
 
+async def _database_startup(step_name: str, step) -> None:  # noqa: ANN001
+    """Run one database startup step, tolerating a database that is not up yet.
+
+    A client install starts the API and the database together, and a managed
+    instance can refuse the first connections. Waiting a few seconds turns that
+    race into a normal start instead of a dead container that needs a human.
+    """
+    attempts = settings.DB_STARTUP_RETRY_ATTEMPTS
+    delay = settings.DB_STARTUP_RETRY_DELAY_SECONDS
+    last: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        try:
+            await step()
+            if attempt > 1:
+                logger.info("%s succeeded on attempt %d/%d", step_name, attempt, attempts)
+            return
+        except Exception as exc:  # noqa: BLE001 - retried, then re-raised below
+            last = exc
+            if attempt >= attempts:
+                break
+            logger.warning(
+                "%s failed (attempt %d/%d, %s); retrying in %.1fs",
+                step_name,
+                attempt,
+                attempts,
+                type(exc).__name__,
+                delay,
+            )
+            if delay > 0:
+                await asyncio.sleep(delay)
+    logger.error("%s failed after %d attempt(s)", step_name, attempts)
+    assert last is not None
+    raise last
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     configure_root_logger(settings.LOG_LEVEL)
@@ -80,7 +115,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Fail closed: schema updates are versioned and applied before the app starts.
     logger.info("Applying database migrations...")
     try:
-        await upgrade_database()
+        await _database_startup("database migrations", upgrade_database)
     except Exception:
         logger.exception(
             "Database migration failed; API startup is stopping before camera initialization."
@@ -89,7 +124,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Database migrations applied")
     logger.info("Verifying application database connection and schema...")
     try:
-        await init_db()
+        await _database_startup("database schema verification", init_db)
     except Exception:
         logger.exception(
             "Database schema verification failed after Alembic; API startup is stopping."
@@ -125,6 +160,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     logger.info("Shutting down camera manager...")
     await app.state.camera_manager.stop()
+    # Release pooled connections and their worker threads so a restarted process
+    # does not inherit half-open connections (and SQLite leaves no stray threads).
+    from app.db.session import engine
+
+    await engine.dispose()
     logger.info("Shutdown complete")
 
 
