@@ -72,6 +72,11 @@ class CameraManager:
         )
 
         self._dispatcher = AlertDispatcher(self._build_alert_handlers())
+        # Alerts leave the frame loop through this bounded queue: a slow mail server
+        # must never hold up frame processing. When it is full the alert is dropped
+        # and recorded instead of growing without limit.
+        self._alert_queue: asyncio.Queue = asyncio.Queue(maxsize=settings.ALERT_QUEUE_MAX)
+        self._alert_task: asyncio.Task | None = None
 
     def _build_alert_handlers(self) -> list[AlertHandler]:
         handlers: list[AlertHandler] = []
@@ -151,6 +156,11 @@ class CameraManager:
                     await entry.task
             await entry.source.release()
         self._entries.clear()
+        if self._alert_task is not None:
+            self._alert_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._alert_task
+            self._alert_task = None
         self._inference.shutdown()
 
     # ------------------------------------------------------------------
@@ -459,7 +469,7 @@ class CameraManager:
                 error_msg=None if violation_id is not None else "Failed to persist violation row",
             )
 
-            await self._dispatcher.dispatch(violation)
+            await self._enqueue_alert(violation)
 
     async def _recover_source(self, entry: _CameraEntry, message: str) -> bool:
         """Reopen a source that outlived the fast reconnect budget.
@@ -504,6 +514,40 @@ class CameraManager:
                 return True
             await self._broadcast(camera_id, {"source_status": "retrying"})
             delay = min(delay * 2, settings.CAMERA_RECOVERY_BACKOFF_MAX_SECONDS)
+
+    def _ensure_alert_worker(self) -> None:
+        if self._alert_task is None or self._alert_task.done():
+            self._alert_task = asyncio.create_task(self._alert_worker(), name="alert-dispatch")
+
+    async def _enqueue_alert(self, violation) -> None:
+        self._ensure_alert_worker()
+        try:
+            self._alert_queue.put_nowait(violation)
+        except asyncio.QueueFull:
+            logger.warning(
+                "Alert queue is full (%d); dropping dispatch for violation %s",
+                self._alert_queue.maxsize,
+                getattr(violation, "violation_id", None),
+            )
+            await record_alert_log(
+                violation_id=getattr(violation, "violation_id", None),
+                handler_type="queue",
+                success=False,
+                error_msg="Alert queue full; dispatch dropped",
+            )
+
+    async def _alert_worker(self) -> None:
+        """Send alerts off the frame loop, one at a time, until the manager stops."""
+        while True:
+            violation = await self._alert_queue.get()
+            try:
+                await self._dispatcher.dispatch(violation)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # a handler failure must not kill the worker
+                logger.warning("Alert dispatch failed (%s)", type(exc).__name__)
+            finally:
+                self._alert_queue.task_done()
 
     async def _process_loop(self, entry: _CameraEntry) -> None:
         camera_id = entry.camera_id

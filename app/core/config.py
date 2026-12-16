@@ -111,6 +111,15 @@ class Settings(BaseSettings):
     VIOLATION_PERSIST_SECONDS: int = 8
     VIOLATION_PERSIST_FLOOR_SECONDS: int = 8
     ALERT_DISPLAY_SECONDS: float = 3.0
+    # Alert dispatch runs off the frame loop through this bounded queue. When it is
+    # full the alert is dropped and logged instead of stalling the camera.
+    ALERT_QUEUE_MAX: int = Field(default=32, ge=1, le=1000)
+    # One CSV export may not exceed this many rows; the API answers with a clear error
+    # naming the limit so the caller narrows the range instead of exhausting memory.
+    EXPORT_MAX_ROWS: int = Field(default=50_000, ge=1, le=1_000_000)
+    # Equipment-to-person association distance as a multiple of the person's larger
+    # side. 0 keeps the historical unbounded nearest-person behaviour.
+    ASSOCIATION_MAX_DISTANCE_RATIO: float = Field(default=0.0, ge=0, le=10)
 
     # Camera loop timing
     FRAME_READ_RETRY_DELAY_SECONDS: float = 0.05
