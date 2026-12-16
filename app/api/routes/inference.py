@@ -87,7 +87,9 @@ async def infer_image(
     detections = resolve_ppe_conflicts(detections)
     allowed = display_classes(rules)
     detections = [d for d in detections if d.class_name in allowed]
-    annotated = await asyncio.to_thread(annotate_frame, frame, detections, [])
+    annotated = await asyncio.to_thread(
+        annotate_frame, frame, detections, [], already_resolved=True
+    )
     scale = min(1.0, 1600 / max(annotated.shape[:2]))
     if scale < 1:
         annotated = cv2.resize(annotated, None, fx=scale, fy=scale)

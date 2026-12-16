@@ -47,9 +47,11 @@ class ViolationChecker:
         detections: list[Detection],
         enabled_classes: list[str] | None = None,
         supported_negative_rules: frozenset[str] | None = None,
+        already_resolved: bool = False,
     ) -> list[ViolationEvent]:
         enabled = sanitize_enabled_classes(enabled_classes)
-        detections = resolve_ppe_conflicts(detections)
+        if not already_resolved:
+            detections = resolve_ppe_conflicts(detections)
         threshold = negative_threshold()
         now = time.monotonic()
         events: list[ViolationEvent] = []

@@ -66,10 +66,15 @@ def annotate_frame(
     detections: list[Detection],
     stats_lines: list[str],
     show_alert_sent: bool = False,
+    *,
+    already_resolved: bool = False,
 ) -> np.ndarray:
+    """Draw the detections. Pass already_resolved=True when the caller has resolved
+    conflicts once for this frame; the resolution is deterministic and idempotent, so
+    repeating it only costs time on every frame of every camera."""
     annotated = frame.copy()
 
-    for det in resolve_ppe_conflicts(detections):
+    for det in detections if already_resolved else resolve_ppe_conflicts(detections):
         cv2.rectangle(annotated, (det.x1, det.y1), (det.x2, det.y2), det.color, 2)
         label = f"{det.class_name} ({det.confidence:.2f})"
 

@@ -179,6 +179,9 @@ class CameraManager:
                 await self._alert_task
             self._alert_task = None
         self._inference.shutdown()
+        from app.alerts.webhook_handler import aclose_shared_client
+
+        await aclose_shared_client()
 
     # ------------------------------------------------------------------
     # Source building & validation
@@ -711,14 +714,19 @@ class CameraManager:
                 supported = getattr(detector, "supported_negative_rules", None)
                 if not isinstance(supported, frozenset):
                     supported = None  # Explicit detector doubles may not have checkpoint metadata.
+                # Conflicts were resolved once above; every consumer below reuses that
+                # result instead of resolving the same frame again.
                 violations = checker.check(
                     camera_id,
                     detections,
                     enabled_classes=entry.enabled_classes,
                     supported_negative_rules=supported,
+                    already_resolved=True,
                 )
                 if violations:
-                    evidence = annotate_frame(frame, display_detections, [])
+                    evidence = annotate_frame(
+                        frame, display_detections, [], already_resolved=True
+                    )
                     try:
                         await self._handle_violations(entry, violations, evidence)
                     except asyncio.CancelledError:
@@ -740,6 +748,7 @@ class CameraManager:
                     display_detections,
                     stats_lines=self._stats_lines(display_counts),
                     show_alert_sent=show_alert,
+                    already_resolved=True,
                 )
                 # Letterbox, never stretch: the preview must keep the camera's geometry
                 # so a box drawn on it means the same thing as on the saved evidence.
