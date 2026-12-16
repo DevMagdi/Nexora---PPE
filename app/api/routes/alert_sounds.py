@@ -14,6 +14,7 @@ from app.core.alert_sounds import (
     validate_sound,
 )
 from app.core.auth import get_current_user, require_roles
+from app.core.ppe import PPE_CLASSES, supported_negative_rules
 from app.core.rate_limit import get_client_ip
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import AlertSoundSetting, Camera, Site, User
@@ -85,9 +86,26 @@ async def _overrides(db: AsyncSession, user: User) -> list[AlertSoundSetting]:
     return list((await db.execute(query)).scalars().all())
 
 
+def _supported_rules(request: Request) -> frozenset[str] | None:
+    """Which negative rules the loaded checkpoint can actually raise."""
+    names = getattr(getattr(request.app.state, "detector", None), "class_names", None)
+    if not isinstance(names, dict | list):
+        return None
+    return supported_negative_rules(names)
+
+
+def _rule_for(alert_type: str) -> str | None:
+    for key, config in PPE_CLASSES.items():
+        if config["negative"] == alert_type:
+            return key
+    return None
+
+
 @router.get("", response_model=AlertSoundSettings)
 async def read_alert_sounds(
-    db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
     """The whole matrix, resolved server-side: one source of truth for the UI.
 
@@ -98,7 +116,12 @@ async def read_alert_sounds(
     cameras = await _visible_cameras(db, user)
     rows = await _overrides(db, user)
     overrides = [_override(row) for row in rows]
-    alert_types = [item["key"] for item in alert_type_catalogue()]
+    catalogue = alert_type_catalogue()
+    supported = _supported_rules(request)
+    for item in catalogue:
+        rule = _rule_for(item["key"])
+        item["supported"] = None if supported is None or rule is None else rule in supported
+    alert_types = [item["key"] for item in catalogue]
 
     def matrix(**target: int | None) -> dict[str, EffectiveSound]:
         return {
@@ -110,7 +133,7 @@ async def read_alert_sounds(
 
     return AlertSoundSettings(
         sounds=[dict(item) for item in sound_catalogue()],
-        alert_types=alert_type_catalogue(),
+        alert_types=catalogue,
         overrides=[_entry(row) for row in rows],
         defaults=matrix(),
         sites={site.id: matrix(site_id=site.id) for site in sites},

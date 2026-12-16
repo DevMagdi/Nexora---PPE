@@ -62,6 +62,9 @@ class AlertTypeOption(BaseModel):
     label_ar: str
     label_en: str
     default_sound: str
+    # False when the loaded checkpoint exports no such class, so the alert can
+    # never fire. None when the capabilities are unknown (no detector yet).
+    supported: bool | None = None
 
 
 class AlertSoundSettings(BaseModel):

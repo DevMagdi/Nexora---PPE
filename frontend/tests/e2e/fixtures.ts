@@ -17,6 +17,7 @@ export async function mockApi(
     usb?: boolean
     cameraFailure?: boolean
     missingNegativeVest?: boolean
+    unsupportedAlerts?: string[]
     conflictResolvedPreview?: boolean
   } = {},
 ) {
@@ -379,6 +380,7 @@ export async function mockApi(
           url: "/sounds/alarm.wav",
         },
       ].map((option) => ({ ...option, description_ar: "نغمة مولّدة داخل المشروع." }))
+      const unsupportedAlerts = options.unsupportedAlerts ?? ["NO-Gloves", "NO-Boot"]
       const alertTypes = [
         {
           key: "NO-Hardhat",
@@ -405,7 +407,7 @@ export async function mockApi(
           label_en: "No Goggles",
           default_sound: "alarm",
         },
-      ]
+      ].map((type) => ({ ...type, supported: !unsupportedAlerts.includes(type.key) }))
       const builtin: Record<string, string> = Object.fromEntries(
         alertTypes.map((type) => [type.key, type.default_sound]),
       )

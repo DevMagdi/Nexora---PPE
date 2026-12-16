@@ -201,6 +201,7 @@ export interface AlertTypeOption {
   label_ar: string
   label_en: string
   default_sound: string
+  supported?: boolean | null
 }
 export interface AlertSoundEntry {
   scope: AlertSoundScope

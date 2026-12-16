@@ -33,6 +33,16 @@ test("each alert type has its own sound, and a site or camera override changes o
   await expect(helmet(page)).toBeDisabled()
   await expect(helmetRow(page)).toContainText("الافتراضي المدمج")
 
+  // 1b. A rule the shipped checkpoint cannot raise is visible but not editable:
+  //     nobody configures a sound for an alert that can never fire.
+  const glovesRow = page.getByRole("row").filter({ hasText: "NO-Gloves" })
+  await expect(glovesRow).toContainText("غير مدعوم")
+  await expect(
+    glovesRow.getByRole("combobox", { name: "صوت بدون قفازات عمل", exact: true }),
+  ).toBeDisabled()
+  await expect(glovesRow).toContainText("الوزن الحالي لا يصدّر هذه الفئة")
+  await expect(glovesRow.getByRole("button", { name: "تخصيص هنا" })).toHaveCount(0)
+
   // 2. Tenant default: the helmet gets a new sound, the vest keeps its own.
   await helmetRow(page).getByRole("button", { name: "تخصيص هنا" }).click()
   await expect(helmet(page)).toBeEnabled()

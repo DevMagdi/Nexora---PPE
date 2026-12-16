@@ -260,6 +260,7 @@ export default function AlertSoundPage({
                 const sound = override?.sound ?? effective.sound
                 const enabled = override?.enabled ?? effective.enabled
                 const busy = save.isPending || clear.isPending
+                const unsupported = alert.supported === false
                 return (
                   <tr key={alert.key}>
                     <td>
@@ -270,16 +271,18 @@ export default function AlertSoundPage({
                     </td>
                     <td>
                       <select
+                        dir="rtl"
+                        lang="ar"
                         className="field !h-9 min-w-56"
                         aria-label={`صوت ${alert.label_ar}`}
                         value={sound}
-                        disabled={!override || !canEdit || busy}
+                        disabled={unsupported || !override || !canEdit || busy}
                         onChange={(event) =>
                           change(alert.key, { sound, enabled }, { sound: event.target.value })
                         }
                       >
                         {settings.sounds.map((option) => (
-                          <option key={option.key} value={option.key}>
+                          <option key={option.key} value={option.key} dir="rtl" lang="ar">
                             {option.label_ar}
                           </option>
                         ))}
@@ -297,17 +300,25 @@ export default function AlertSoundPage({
                       </Button>
                     </td>
                     <td>
-                      <span className={`badge ${enabled ? "badge-success" : ""}`}>
-                        <span className="status-dot" />
-                        {enabled ? "مفعّل" : "مكتوم"}
-                      </span>
+                      {unsupported ? (
+                        <span className="badge">غير مدعوم</span>
+                      ) : (
+                        <span className={`badge ${enabled ? "badge-success" : ""}`}>
+                          <span className="status-dot" />
+                          {enabled ? "مفعّل" : "مكتوم"}
+                        </span>
+                      )}
                     </td>
                     <td className="text-[11px] text-muted-foreground">
-                      {SOURCE_LABEL[effective.source]}
+                      {unsupported ? "—" : SOURCE_LABEL[effective.source]}
                       {!override && <p className="mt-1 text-[10px] text-muted-foreground">موروث</p>}
                     </td>
                     <td>
-                      {!canEdit ? (
+                      {unsupported ? (
+                        <span className="text-[10px] leading-relaxed text-muted-foreground">
+                          الوزن الحالي لا يصدّر هذه الفئة، فلا يمكن أن يصدر هذا الإنذار.
+                        </span>
+                      ) : !canEdit ? (
                         <span className="text-[10px] text-muted-foreground">قراءة فقط</span>
                       ) : override ? (
                         <div className="flex gap-2">
