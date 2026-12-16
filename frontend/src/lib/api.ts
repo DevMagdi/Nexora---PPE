@@ -101,7 +101,10 @@ export async function setCameraZoneMode(
 ): Promise<Camera> {
   return (await api.patch(`/cameras/${id}/zone-mode`, { zone_mode })).data
 }
-
+/** A person looked at the current picture: the zones still describe the real area. */
+export async function confirmCameraView(id: number): Promise<void> {
+  await api.post(`/cameras/${id}/view/confirm`)
+}
 export async function getSites(): Promise<Site[]> {
   return (await api.get("/sites")).data
 }

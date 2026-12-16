@@ -16,6 +16,7 @@ inventing a drift of zero.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ssl
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -92,10 +93,8 @@ async def probe_rtsp_clock(uri: str, timeout: float = 4.0) -> datetime | None:
     finally:
         if writer is not None:
             writer.close()
-            try:
+            with contextlib.suppress(Exception):
                 await writer.wait_closed()
-            except Exception:
-                pass
 
 
 def drift_seconds(device_time: datetime, server_time: datetime | None = None) -> float:

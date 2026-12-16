@@ -28,3 +28,6 @@ Pillow>=10.4.0
 
 # FFmpeg bindings used only by the isolated, network-disabled HLS decoder.
 av>=18.1.0,<19
+# Zoneinfo data for Windows hosts: alert times are rendered in Africa/Cairo, and a
+# host without the system tz database would otherwise fail or fall back to UTC.
+tzdata>=2024.1

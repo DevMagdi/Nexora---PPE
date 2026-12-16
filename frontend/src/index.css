@@ -218,6 +218,12 @@
     background: var(--destructive-light);
     border-color: var(--destructive-border);
   }
+  /* A camera that needs a person to look at it: not a fault yet, never a silent state. */
+  .badge-warning {
+    color: var(--gold);
+    background: var(--navy-deep);
+    border-color: var(--gold-hairline-focus);
+  }
   .status-quiet {
     border: 0;
     background: transparent;

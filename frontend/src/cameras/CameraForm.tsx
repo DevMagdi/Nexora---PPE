@@ -4,7 +4,12 @@ import { Loader2, Save } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InlineError } from "@/components/Feedback"
 import RulePicker from "@/components/RulePicker"
-import { SOURCE_OPTIONS, validateSourceInput } from "@/cameras/sources"
+import {
+  DVR_STREAM_OPTIONS,
+  SOURCE_OPTIONS,
+  buildDvrUri,
+  validateSourceInput,
+} from "@/cameras/sources"
 import { createCamera, updateCamera } from "@/lib/api"
 import type {
   Camera,
@@ -26,9 +31,20 @@ export default function CameraForm({
   meta?: SystemMeta
   onSuccess: () => void
 }) {
-  const [kind, setKind] = useState<CameraSourceType>(camera?.source_type ?? "rtsp")
+  const [kind, setKind] = useState<CameraSourceType>(camera?.source_type ?? "dvr")
   const [name, setName] = useState(camera?.name ?? "")
-  const [uri, setUri] = useState("")
+  // For a DVR this field holds the DVR address, not a full URL: the path is derived.
+  const [uri, setUri] = useState(() => {
+    if (camera?.source_type !== "dvr") return ""
+    try {
+      return new URL(camera.source_uri).hostname
+    } catch {
+      return ""
+    }
+  })
+  const [dvrVendor, setDvrVendor] = useState(camera?.dvr_vendor ?? "hikvision")
+  const [dvrChannel, setDvrChannel] = useState(camera?.dvr_channel ?? 1)
+  const [dvrStream, setDvrStream] = useState<"main" | "sub">(camera?.dvr_stream ?? "main")
   const [port, setPort] = useState("")
   const [device, setDevice] = useState(camera?.device_index ?? meta?.usb_device_indices[0] ?? 0)
   const [username, setUsername] = useState("")
@@ -40,6 +56,8 @@ export default function CameraForm({
   const [rules, setRules] = useState<RuleKey[]>(camera?.enabled_classes ?? ["helmet", "vest"])
   const [formError, setFormError] = useState<string | null>(null)
   const network = !["file", "usb"].includes(kind)
+  const isDvr = kind === "dvr"
+  const dvrUri = isDvr ? buildDvrUri(dvrVendor, uri, port, dvrChannel, dvrStream) : ""
   const http = kind === "http_mjpeg" || kind === "hls"
   const changedType = Boolean(camera && camera.source_type !== kind)
   const option = SOURCE_OPTIONS.find((item) => item.value === kind)!
@@ -47,7 +65,16 @@ export default function CameraForm({
   const mutation = useMutation({
     mutationFn: () => {
       const source: CameraSourceFields = {
-        ...(uri ? { source_uri: uri.trim() } : {}),
+        ...(isDvr
+          ? {
+              ...(dvrUri ? { source_uri: dvrUri } : {}),
+              dvr_vendor: dvrVendor,
+              dvr_channel: dvrChannel,
+              dvr_stream: dvrStream,
+            }
+          : uri
+            ? { source_uri: uri.trim() }
+            : {}),
         ...(kind === "usb" ? { device_index: device } : {}),
         ...(network && port ? { port: Number(port) } : {}),
         ...(network && username && !clearCredentials
@@ -79,7 +106,11 @@ export default function CameraForm({
       aria-busy={mutation.isPending}
       onSubmit={(event) => {
         event.preventDefault()
-        const error = validateSourceInput(kind, uri.trim())
+        const error = validateSourceInput(isDvr ? "dvr" : kind, isDvr ? dvrUri : uri.trim())
+        if (isDvr && !uri.trim() && !camera) {
+          setFormError("أدخل عنوان الـDVR (IP الجهاز) الذي عليه الكاميرا.")
+          return
+        }
         if (error) {
           setFormError(error)
           return
@@ -197,10 +228,70 @@ export default function CameraForm({
         </div>
       ) : (
         <div>
+          {isDvr && (
+            <div className="mb-6 grid gap-6 sm:grid-cols-3">
+              <div>
+                <label htmlFor="camera-dvr-vendor" className="field-label">
+                  نوع جهاز التسجيل
+                </label>
+                <select
+                  id="camera-dvr-vendor"
+                  className="field"
+                  value={dvrVendor}
+                  onChange={(e) => setDvrVendor(e.target.value)}
+                >
+                  {(meta?.dvr_vendors ?? [
+                    { key: "hikvision", label: "Hikvision / HiLook", note: "" },
+                    { key: "dahua", label: "Dahua / CP Plus", note: "" },
+                    { key: "uniview", label: "Uniview (UNV)", note: "" },
+                  ]).map((vendor) => (
+                    <option key={vendor.key} value={vendor.key}>
+                      {vendor.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="camera-dvr-channel" className="field-label">
+                  رقم القناة على الـDVR
+                </label>
+                <input
+                  id="camera-dvr-channel"
+                  className="field latin"
+                  dir="ltr"
+                  type="number"
+                  min={1}
+                  max={64}
+                  step={1}
+                  value={dvrChannel}
+                  onChange={(e) => setDvrChannel(Number(e.target.value))}
+                />
+              </div>
+              <div>
+                <label htmlFor="camera-dvr-stream" className="field-label">
+                  الستريم
+                </label>
+                <select
+                  id="camera-dvr-stream"
+                  className="field"
+                  value={dvrStream}
+                  onChange={(e) => setDvrStream(e.target.value as "main" | "sub")}
+                >
+                  {DVR_STREAM_OPTIONS.map((item) => (
+                    <option key={item.value} value={item.value}>
+                      {item.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
           <label htmlFor="camera-uri" className="field-label">
-            {kind === "file"
-              ? "مسار ملف الفيديو على الخادم"
-              : `رابط ${kind === "http_mjpeg" ? "MJPEG" : kind.toUpperCase()}`}
+            {isDvr
+              ? "عنوان الـDVR (IP الجهاز)"
+              : kind === "file"
+                ? "مسار ملف الفيديو على الخادم"
+                : `رابط ${kind === "http_mjpeg" ? "MJPEG" : kind.toUpperCase()}`}
             {camera && !changedType ? " (اختياري للتغيير)" : ""}
           </label>
           <input
@@ -215,11 +306,27 @@ export default function CameraForm({
             autoComplete="off"
             aria-describedby="camera-uri-help"
           />
+          {isDvr && dvrUri && (
+            <p className="source-help mt-2">
+              الرابط الذي سيُفتح فعليًا:{" "}
+              <span className="latin" dir="ltr">
+                {dvrUri}
+              </span>
+              {dvrStream === "sub" && (
+                <span className="notice notice-error mt-3 block" role="alert">
+                  الستريم الفرعي يصغّر الشخص إلى نحو ثلث حجمه، والكشف عن بعد يتدهور معه. لا
+                  تختره إلا للعرض.
+                </span>
+              )}
+            </p>
+          )}
           <p id="camera-uri-help" className="source-help mt-2">
             {camera && !changedType
               ? "لا نعرض الرابط أو المسار الأصلي. اترك الحقل فارغًا للاحتفاظ به؛ تغيير المصدر يوقف البث حتى تشغيله مجددًا."
               : network
-                ? "العنوان وكل موارد HLS يجب أن تقع داخل القائمة المسموحة. لا تُقبل إعادة توجيه HTTP."
+                ? isDvr
+                  ? "المسار يُبنى من نوع الجهاز ورقم القناة، والستريم الرئيسي هو الافتراضي. لا يلزم أن يعرف أحد على الموقع مسار RTSP."
+                  : "العنوان وكل موارد HLS يجب أن تقع داخل القائمة المسموحة. لا تُقبل إعادة توجيه HTTP."
                 : "هذا مسار على الخادم وليس على جهاز المتصفح."}
           </p>
         </div>
@@ -358,7 +465,7 @@ export default function CameraForm({
       <Button
         type="submit"
         className="w-full"
-        disabled={mutation.isPending || !rules.length || usbDisabled}
+        disabled={mutation.isPending || !rules.length || usbDisabled || (isDvr && !dvrUri)}
       >
         {mutation.isPending ? <Loader2 /> : <Save />}
         {mutation.isPending ? "جارٍ الحفظ…" : camera ? "حفظ التعديلات" : "إضافة الكاميرا"}

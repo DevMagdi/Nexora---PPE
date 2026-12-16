@@ -7,6 +7,12 @@ export const SOURCE_OPTIONS: {
   placeholder: string
 }[] = [
   {
+    value: "dvr",
+    label: "DVR — قناة من الـDVR الموجود في المصنع (الموصى به)",
+    hint: "اختر نوع جهاز التسجيل ورقم القناة، ويكوّن النظام مسار الستريم الرئيسي تلقائيًا. الستريم الرئيسي يعطي شخصًا بحجم 350 بكسل على مسافة 10 متر مقابل 116 بكسل على الفرعي، والفرق هو الفرق بين رصد المخالفة وعدم رصدها.",
+    placeholder: "192.168.10.40",
+  },
+  {
     value: "rtsp",
     label: "RTSP — الموصى به للمصانع والمواقع",
     hint: "الخيار الافتراضي للإنتاج. فعّل RTSP في الكاميرا وتأكد أن الخادم يصل إليها داخل الشبكة المسموحة.",
@@ -51,9 +57,39 @@ export const SOURCE_LABEL = Object.fromEntries(
       ? "VIDEO FILE"
       : item.value === "http_mjpeg"
         ? "MJPEG"
-        : item.value.toUpperCase(),
+        : item.value === "dvr"
+          ? "DVR"
+          : item.value.toUpperCase(),
   ]),
 ) as Record<CameraSourceType, string>
+
+export const DVR_STREAM_OPTIONS: { value: "main" | "sub"; label: string }[] = [
+  { value: "main", label: "الستريم الرئيسي (Main) — المطلوب للكشف" },
+  { value: "sub", label: "الستريم الفرعي (Sub) — للعرض فقط، لا يكفي للكشف" },
+]
+
+/**
+ * The same path the server builds, shown in the form so the installer can see the
+ * exact URL before saving instead of trusting a black box.
+ */
+export function buildDvrUri(
+  vendor: string,
+  host: string,
+  port: string,
+  channel: number,
+  stream: "main" | "sub",
+): string {
+  const address = host.trim()
+  if (!address) return ""
+  const suffix = port.trim() ? `:${port.trim()}` : ":554"
+  const base = `rtsp://${address}${suffix}`
+  if (vendor === "hikvision") return `${base}/Streaming/Channels/${channel}${stream === "main" ? "01" : "02"}`
+  if (vendor === "dahua")
+    return `${base}/cam/realmonitor?channel=${channel}&subtype=${stream === "main" ? 0 : 1}`
+  if (vendor === "uniview")
+    return `${base}/media/video${stream === "main" ? channel * 2 - 1 : channel * 2}`
+  return ""
+}
 
 export function sourceIsBusy(camera: Camera): boolean {
   return (
@@ -70,6 +106,10 @@ export function validateSourceInput(kind: CameraSourceType, value: string): stri
       ? null
       : "المسموح ملف MP4 أو AVI داخل مجلد الفيديو على الخادم."
   if (kind === "usb") return null
+  if (kind === "dvr")
+    return /^rtsp:\/\/[^\s/]+\//.test(value) && value.includes("/")
+      ? null
+      : "عنوان قناة الـDVR غير مكتمل."
   try {
     const uri = new URL(value)
     if (

@@ -3,7 +3,14 @@ export type RangeKey = "24h" | "7d"
 export type TabKey =
   "overview" | "live" | "cameras" | "uploads" | "violations" | "sites" | "users" | "alerts"
 export type SiteKind = "factory" | "construction" | "workshop" | "warehouse" | "industrial"
-export type CameraSourceType = "rtsp" | "rtsps" | "http_mjpeg" | "hls" | "file" | "usb"
+export type CameraSourceType =
+  | "dvr"
+  | "rtsp"
+  | "rtsps"
+  | "http_mjpeg"
+  | "hls"
+  | "file"
+  | "usb"
 export type ConnectionStatus =
   "starting" | "running" | "retrying" | "stopped" | "completed" | "error"
 export type RuleKey = "helmet" | "vest" | "gloves" | "boots" | "goggles"
@@ -30,6 +37,16 @@ export interface SitePayload {
   kind: SiteKind
   location: string
 }
+export type CameraHealthState = "ok" | "degraded" | "blind" | "off"
+export interface CameraHealth {
+  state: CameraHealthState
+  reasons: string[]
+  frame_age_seconds: number | null
+  last_frame_at: string | null
+  resolution: { width: number; height: number } | null
+  view_changed: boolean
+  clock_drift_seconds: number | null
+}
 export interface Camera {
   id: number
   name: string
@@ -47,6 +64,11 @@ export interface Camera {
   auth_mode: "basic" | "digest"
   onvif_device_uri: string | null
   zone_mode: "silent" | "whole_frame"
+  dvr_vendor: string | null
+  dvr_channel: number | null
+  dvr_stream: "main" | "sub" | null
+  health: CameraHealth | null
+  zones_stale: boolean
 }
 
 export type ZoneKind = "work" | "ignore"
@@ -68,6 +90,9 @@ export interface CameraSourceFields {
   clear_credentials?: boolean
   auth_mode?: "basic" | "digest"
   onvif_device_uri?: string | null
+  dvr_vendor?: string
+  dvr_channel?: number
+  dvr_stream?: "main" | "sub"
 }
 export interface CameraCreatePayload extends CameraSourceFields {
   name: string
@@ -134,7 +159,8 @@ export interface SystemMeta {
   max_upload_mb: number
   max_video_seconds: number
   supported_source_types: CameraSourceType[]
-  recommended_source_type: "rtsp"
+  recommended_source_type: CameraSourceType
+  dvr_vendors?: { key: string; label: string; note: string }[]
   rtsp_sources_enabled: boolean
   http_sources_enabled: boolean
   file_sources_enabled: boolean

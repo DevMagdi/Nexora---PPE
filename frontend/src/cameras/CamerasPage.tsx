@@ -8,9 +8,16 @@ import CameraForm from "@/cameras/CameraForm"
 import ZoneEditor from "@/cameras/ZoneEditor"
 import { CONNECTION_LABEL, SOURCE_LABEL, sourceIsBusy } from "@/cameras/sources"
 import { getErrorMessage } from "@/lib/utils"
-import { deleteCamera, startCamera, stopCamera } from "@/lib/api"
+import { confirmCameraView, deleteCamera, startCamera, stopCamera } from "@/lib/api"
 import { RULE_LABEL, num } from "@/lib/formatters"
-import type { Camera, Site, SystemMeta } from "@/types"
+import type { Camera, CameraHealthState, Site, SystemMeta } from "@/types"
+
+const HEALTH_LABEL: Record<CameraHealthState, string> = {
+  ok: "سليمة",
+  degraded: "تحتاج مراجعة",
+  blind: "لا تبث فيديو",
+  off: "متوقفة",
+}
 
 export default function CamerasPage({
   cameras,
@@ -42,6 +49,17 @@ export default function CamerasPage({
     },
     onError: async (error) => {
       notify(getErrorMessage(error, "تعذّر تشغيل المصدر"), true)
+      await refresh()
+    },
+  })
+  const confirmView = useMutation({
+    mutationFn: (id: number) => confirmCameraView(id),
+    onSuccess: async () => {
+      await refresh()
+      notify("تم تأكيد زاوية التصوير، وأصبحت المناطق صالحة")
+    },
+    onError: async (error) => {
+      notify(getErrorMessage(error, "تعذّر تأكيد الزاوية"), true)
       await refresh()
     },
   })
@@ -106,12 +124,27 @@ export default function CamerasPage({
               <div className="camera-preview">
                 <Cctv />
                 <span
-                  className={`badge absolute start-4 top-4 ${camera.connection_status === "error" ? "badge-danger" : camera.is_running ? "badge-success" : ""}`}
+                  className={`badge absolute start-4 top-4 ${
+                    camera.health?.state === "blind" || camera.connection_status === "error"
+                      ? "badge-danger"
+                      : camera.health?.state === "degraded"
+                        ? "badge-warning"
+                        : camera.is_running
+                          ? "badge-success"
+                          : ""
+                  }`}
                 >
                   <span className="status-dot" />
-                  {CONNECTION_LABEL[camera.connection_status] ??
-                    (camera.is_running ? "متصلة" : "متوقفة")}
+                  {camera.health && camera.health.state !== "ok"
+                    ? HEALTH_LABEL[camera.health.state]
+                    : (CONNECTION_LABEL[camera.connection_status] ??
+                      (camera.is_running ? "متصلة" : "متوقفة"))}
                 </span>
+                {camera.health?.resolution && (
+                  <span className="badge latin absolute bottom-4 start-4 text-[9px]" dir="ltr">
+                    {camera.health.resolution.width}×{camera.health.resolution.height}
+                  </span>
+                )}
                 <span className="latin absolute bottom-4 end-4 text-[9px] text-muted-foreground">
                   CAM-{String(camera.id).padStart(3, "0")}
                 </span>
@@ -136,6 +169,31 @@ export default function CamerasPage({
                   <p className="notice notice-error mb-5" role="alert">
                     {camera.last_error}
                   </p>
+                )}
+                {camera.health && camera.health.state !== "ok" && (
+                  <div
+                    className={`mb-5 ${camera.health.state === "blind" ? "notice notice-error" : "notice"}`}
+                    role="status"
+                  >
+                    <p className="text-xs font-medium">{HEALTH_LABEL[camera.health.state]}</p>
+                    {camera.health.reasons.map((reason) => (
+                      <p key={reason} className="mt-1.5 text-[11px] text-muted-foreground">
+                        {reason}
+                      </p>
+                    ))}
+                    {camera.zones_stale && canOperate && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="mt-3"
+                        disabled={confirmView.isPending}
+                        onClick={() => confirmView.mutate(camera.id)}
+                      >
+                        {confirmView.isPending && <Loader2 />}
+                        الزوايا صحيحة — تأكيد
+                      </Button>
+                    )}
+                  </div>
                 )}
                 {camera.source_type === "usb" && (
                   <p className="source-help mb-5">
