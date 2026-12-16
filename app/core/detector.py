@@ -80,7 +80,7 @@ def require_model_file(model_path: str | None = None) -> Path:
 
 def weight_fingerprint(path: str | Path) -> dict[str, object]:
     return {
-        "filename": MODEL_FILENAME,
+        "filename": Path(path).name,
         "size_bytes": Path(path).stat().st_size,
         "sha256": sha256_file(path),
     }

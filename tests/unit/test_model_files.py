@@ -265,3 +265,20 @@ def test_checkpoint_without_mask_still_starts(mock_checkpoint):
     assert detector.supported_negative_rules == frozenset(
         {"helmet", "vest", "gloves", "boots", "goggles"}
     )
+
+
+def test_fingerprint_names_the_file_that_was_actually_loaded(tmp_path):
+    """The startup log must name the real checkpoint, not the historical default.
+
+    An operator doing a model swap reads that line to confirm which file is live. When
+    the fingerprint reported the MODEL_FILENAME constant it said "ppe.pt" while the
+    process was running best_int8.onnx, which is exactly the kind of label that makes a
+    swap impossible to verify from the logs.
+    """
+    checkpoint = tmp_path / "best_int8.onnx"
+    checkpoint.write_bytes(b"int8-export-fixture")
+
+    fingerprint = weight_fingerprint(checkpoint)
+
+    assert fingerprint["filename"] == "best_int8.onnx"
+    assert fingerprint["size_bytes"] == checkpoint.stat().st_size
