@@ -91,7 +91,9 @@ test("each alert type has its own sound, and a site or camera override changes o
   })
 })
 
-test("the sound picker lists every sound with a description and a preview", async ({ page }) => {
+test("the sound picker lists every sound with a description and a preview", async ({
+  page,
+}, info) => {
   await mockApi(page)
   await openAlerts(page)
   await row(page, "NO-Hardhat").getByRole("button", { name: "تخصيص هنا" }).click()
@@ -102,6 +104,10 @@ test("the sound picker lists every sound with a description and a preview", asyn
     await expect(dialog.getByRole("button", { name: sound, exact: true })).toBeVisible()
   await expect(dialog).toContainText("ثلاث صفرات قصيرة متساوية")
   await expect(dialog.getByRole("button", { name: "معاينة إنذار صاعد" })).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  await page.screenshot({
+    path: `test-results/screenshots/alert-sound-picker-${info.project.name}.png`,
+  })
   await page.keyboard.press("Escape")
   await expect(dialog).toBeHidden()
 })
