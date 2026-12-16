@@ -198,6 +198,30 @@ def validate_camera_source(
     raise ValueError(f"Unknown source_type: {source_type!r}")
 
 
+def split_uri_credentials(uri: str) -> tuple[str, str, str]:
+    """Return (uri without userinfo, username, password).
+
+    Used when persisting: the row keeps a clean URI and the credentials go to the
+    encrypted column. Never returns a URI that still carries the secret.
+    """
+    parsed = urlsplit(uri)
+    if parsed.username is None and parsed.password is None:
+        return uri, "", ""
+    host = f"[{parsed.hostname}]" if parsed.hostname and ":" in parsed.hostname else parsed.hostname
+    netloc = host or ""
+    if parsed.port:
+        netloc = f"{netloc}:{parsed.port}"
+    clean = urlunsplit((parsed.scheme, netloc, parsed.path, parsed.query, parsed.fragment))
+    return clean, unquote(parsed.username or ""), unquote(parsed.password or "")
+
+
+def merge_uri_credentials(uri: str, username: str | None, password: str | None) -> str:
+    """Put decrypted credentials back into the URI, in memory, for opening only."""
+    if not username and not password:
+        return uri
+    return apply_network_credentials(uri, username=username, password=password)
+
+
 def apply_network_credentials(
     uri: str,
     *,

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import secrets
 import sqlite3
 
 from alembic import command
@@ -44,7 +45,8 @@ def test_migration_upgrades_unversioned_installation_and_removes_obsolete_scope(
     _upgrade_database_sync()
     with sqlite3.connect(path) as db:
         assert (
-            db.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "20261216scope"
+            db.execute("SELECT version_num FROM alembic_version").fetchone()[0]
+            == "20261217camcred"
         )
         assert db.execute(
             "SELECT username,role,is_active,must_change_password,token_version FROM users ORDER BY id"
@@ -84,6 +86,7 @@ def test_existing_operator_becomes_supervisor_without_losing_admin(tmp_path, mon
 def test_typed_source_migration_is_additive_and_preserves_existing_streams(tmp_path, monkeypatch):
     path = tmp_path / "typed.db"
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{path}")
+    monkeypatch.setattr(settings, "CAMERA_CREDENTIAL_KEY", secrets.token_urlsafe(32))
     config = Config("alembic.ini")
     command.upgrade(config, "20261024ind")
     with sqlite3.connect(path) as db:
@@ -107,12 +110,20 @@ def test_typed_source_migration_is_additive_and_preserves_existing_streams(tmp_p
     command.upgrade(config, "head")
     command.upgrade(config, "head")
     with sqlite3.connect(path) as db:
-        assert (
-            db.execute(
-                "SELECT id,name,source_uri,enabled_classes,is_active,site_id FROM cameras ORDER BY id"
-            ).fetchall()
-            == before
-        )
+        # Everything about the row is preserved except the credential, which moved out
+        # of the URI into the encrypted column (that is the point of the last upgrade).
+        after = db.execute(
+            "SELECT id,name,source_uri,enabled_classes,is_active,site_id FROM cameras ORDER BY id"
+        ).fetchall()
+        assert [row[:2] + row[3:] for row in after] == [row[:2] + row[3:] for row in before]
+        assert [row[2] for row in after] == [
+            "rtsp://192.168.10.20/live",
+            "rtsps://192.168.10.21/live",
+        ]
+        encrypted = [row[0] for row in db.execute(
+            "SELECT source_credentials_enc FROM cameras ORDER BY id"
+        ).fetchall()]
+        assert all(value and "secret" not in value for value in encrypted)
         assert db.execute(
             "SELECT source_type,auth_mode,device_index,onvif_device_uri,last_error FROM cameras ORDER BY id"
         ).fetchall() == [("rtsp", "basic", None, None, None), ("rtsps", "basic", None, None, None)]

@@ -8,9 +8,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import apply_site_scope, get_camera_manager, require_visible_camera
+from app.camera.credential_store import effective_source_uri
 from app.camera.manager import CameraManager
 from app.camera.source_security import (
     apply_network_credentials,
+    split_uri_credentials,
     validate_camera_source,
     validate_onvif_device_uri,
 )
@@ -20,6 +22,7 @@ from app.core.ppe import sanitize_enabled_classes
 from app.core.rate_limit import get_client_ip
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import Camera, Site, User
+from app.db.secret_box import encrypt_credentials
 from app.db.session import get_db
 from app.schemas.camera import CameraCreate, CameraResponse, CameraUpdate
 
@@ -75,6 +78,14 @@ _SOURCE_FIELDS = {
     "auth_mode",
     "onvif_device_uri",
 }
+
+
+def _same_authority(old_uri: str, new_uri: str) -> bool:
+    old, new = urlsplit(old_uri), urlsplit(new_uri)
+    try:
+        return (old.hostname, old.port, old.scheme) == (new.hostname, new.port, new.scheme)
+    except ValueError:
+        return False
 
 
 def _source_values(body: CameraCreate | CameraUpdate, existing: Camera | None = None) -> dict:
@@ -145,10 +156,29 @@ def _source_values(body: CameraCreate | CameraUpdate, existing: Camera | None = 
     if kind != "usb" and body.device_index is not None:
         raise ValueError("Device index is only valid for USB")
     uri = validate_camera_source(kind, uri, device_index=index)
+    # Persist a clean URI and the credential pair separately, encrypted.
+    uri, credential_user, credential_password = split_uri_credentials(uri)
     onvif = validate_onvif_device_uri(onvif, kind) if network else None
+    if credential_user or credential_password:
+        credentials_enc = encrypt_credentials(credential_user, credential_password)
+    elif (
+        existing is not None
+        and not changed_type
+        and not body.clear_credentials
+        and body.source_username is None
+        and body.source_password is None
+        and _same_authority(existing.source_uri, uri)
+    ):
+        # Editing the path of the same camera must not silently drop the stored
+        # password. A different host or port does not inherit it: a credential is
+        # never sent to a device it was not entered for.
+        credentials_enc = existing.source_credentials_enc
+    else:
+        credentials_enc = None
     return {
         "source_type": kind,
         "source_uri": uri,
+        "source_credentials_enc": credentials_enc,
         "device_index": index if kind == "usb" else None,
         "auth_mode": auth_mode,
         "onvif_device_uri": onvif,
@@ -329,7 +359,7 @@ async def start_camera(
         ok = await manager.start_camera(
             camera_id,
             cam.source_type,
-            cam.source_uri,
+            effective_source_uri(cam),
             cam.enabled_classes,
             **({"auth_mode": cam.auth_mode} if cam.auth_mode != "basic" else {}),
         )

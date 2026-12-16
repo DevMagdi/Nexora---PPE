@@ -75,6 +75,8 @@ class Settings(BaseSettings):
     BOOTSTRAP_USERNAME: str = "admin"
     BOOTSTRAP_PASSWORD: str = Field(default_factory=generate_password)
     BACKUP_ENCRYPTION_KEY: str = ""
+    # Encrypts camera credentials at rest. Never stored in the database, never logged.
+    CAMERA_CREDENTIAL_KEY: str = ""
     BACKUP_DIR: str = "backups"
 
     # Source security (SSRF & path traversal protection)
@@ -241,7 +243,12 @@ class Settings(BaseSettings):
 
         missing_secrets = [
             name
-            for name in ("JWT_SECRET", "BOOTSTRAP_PASSWORD", "BACKUP_ENCRYPTION_KEY")
+            for name in (
+                "JWT_SECRET",
+                "BOOTSTRAP_PASSWORD",
+                "BACKUP_ENCRYPTION_KEY",
+                "CAMERA_CREDENTIAL_KEY",
+            )
             if name not in self.model_fields_set
         ]
         if missing_secrets:
@@ -263,6 +270,16 @@ class Settings(BaseSettings):
             raise ValueError("BACKUP_ENCRYPTION_KEY must be a URL-safe base64 256-bit key") from exc
         if len(backup_key) != 32:
             raise ValueError("BACKUP_ENCRYPTION_KEY must decode to exactly 32 bytes")
+        try:
+            camera_key = base64.urlsafe_b64decode(
+                self.CAMERA_CREDENTIAL_KEY + "=" * (-len(self.CAMERA_CREDENTIAL_KEY) % 4)
+            )
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError(
+                "CAMERA_CREDENTIAL_KEY must be a URL-safe base64 256-bit key"
+            ) from exc
+        if len(camera_key) != 32:
+            raise ValueError("CAMERA_CREDENTIAL_KEY must decode to exactly 32 bytes")
 
         if not 60 <= self.ACCESS_TOKEN_EXPIRE_MINUTES <= 480:
             raise ValueError("Production access tokens must expire between 60 and 480 minutes")

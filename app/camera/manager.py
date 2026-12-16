@@ -13,6 +13,7 @@ from app.alerts.base import AlertHandler
 from app.alerts.dispatcher import AlertDispatcher
 from app.alerts.email_handler import EmailHandler
 from app.alerts.webhook_handler import SlackWebhookHandler, WebhookHandler
+from app.camera.credential_store import CredentialError, effective_source_uri
 from app.camera.http_client import SourceError
 from app.camera.source import CameraSource
 from app.camera.source_security import validate_camera_source
@@ -125,18 +126,29 @@ class CameraManager:
                 opened = await self._launch_camera(
                     cam.id,
                     cam.source_type,
-                    cam.source_uri,
+                    effective_source_uri(cam),
                     cam.enabled_classes,
                     **({"auth_mode": cam.auth_mode} if cam.auth_mode != "basic" else {}),
                 )
                 if not opened:
-                    await self._mark_inactive(cam.id, self.get_last_error(cam.id))
+                    await self._record_camera_error(cam.id, self.get_last_error(cam.id))
             except Exception as exc:
-                message = (
-                    self.get_last_error(cam.id) or "تعذّرت استعادة المصدر؛ راجع نوعه وسياسة التشغيل."
-                )
+                if isinstance(exc, CredentialError):
+                    # The row is intact but this process cannot read it. Say so plainly:
+                    # the fix is the key, not the camera.
+                    message = (
+                        "بيانات اعتماد الكاميرا غير قابلة للفك؛ تحقق من CAMERA_CREDENTIAL_KEY "
+                        "على الخادم ثم أعد التشغيل."
+                    )
+                else:
+                    message = (
+                        self.get_last_error(cam.id)
+                        or "تعذّرت استعادة المصدر؛ راجع نوعه وسياسة التشغيل."
+                    )
                 self._states[cam.id] = ("error", message)
-                await self._mark_inactive(cam.id, message)
+                # Same rule as the processing loop: a technical failure is recorded,
+                # not turned into "the operator switched this camera off".
+                await self._record_camera_error(cam.id, message)
                 logger.warning(
                     "Failed to restore camera %d on startup (%s)", cam.id, type(exc).__name__
                 )

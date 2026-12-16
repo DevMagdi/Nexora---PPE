@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from urllib.parse import unquote, urlsplit
+from urllib.parse import urlsplit
 
 import pytest
 from sqlalchemy import select
@@ -77,7 +77,15 @@ async def test_network_passwords_are_write_only_and_never_copied_to_replacement_
     assert result.status_code == 201
     camera_id = result.json()["id"]
     camera = await db_session.get(Camera, camera_id)
-    assert unquote(urlsplit(camera.source_uri).password) == "OriginalPrivateValue!"
+    # The URI in the row carries no userinfo; the credential lives encrypted beside it.
+    assert urlsplit(camera.source_uri).password is None
+    assert "OriginalPrivateValue" not in (camera.source_credentials_enc or "")
+    from app.db.secret_box import decrypt_credentials
+
+    assert decrypt_credentials(camera.source_credentials_enc) == (
+        "private-operator",
+        "OriginalPrivateValue!",
+    )
     for response in [
         result,
         await test_client.get("/api/v1/cameras"),

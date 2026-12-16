@@ -169,6 +169,7 @@ def setup(
         "ALLOWED_VIDEO_DIR": "/var/nexora/videos",
         "UPLOADS_DIR": "/var/nexora/videos/uploads",
         "BACKUP_ENCRYPTION_KEY": secrets.token_urlsafe(32),
+        "CAMERA_CREDENTIAL_KEY": secrets.token_urlsafe(32),
         "BACKUP_DIR": "/var/nexora/backups",
         "POSTGRES_USER": "nexora",
         "POSTGRES_DB": "ppe_detection",

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
@@ -76,6 +76,9 @@ class Camera(Base):
         String(16), default="basic", server_default="basic", nullable=False
     )
     onvif_device_uri: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Encrypted username/password (see app/db/secret_box.py). source_uri never carries
+    # userinfo; the credentials are merged into the URI only in memory, at open time.
+    source_credentials_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_error: Mapped[str | None] = mapped_column(String(255), nullable=True)
     site_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("sites.id", ondelete="RESTRICT"), nullable=True, index=True

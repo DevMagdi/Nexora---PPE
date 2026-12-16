@@ -57,4 +57,10 @@ async def test_camera_source_credentials_are_not_returned_to_frontend(
     assert "camera-user" not in body["source_uri"]
     assert "profile=main" not in body["source_uri"]
     camera = await db_session.get(Camera, body["id"])
-    assert camera.source_uri == private_uri
+    # Stored: a clean URI plus one encrypted credential value. The password is not in
+    # the row the way it used to be, and the query string survives untouched.
+    assert camera.source_uri == "rtsp://192.168.10.20:554/stream?profile=main"
+    assert "CameraSecret" not in (camera.source_credentials_enc or "")
+    from app.db.secret_box import decrypt_credentials
+
+    assert decrypt_credentials(camera.source_credentials_enc) == ("camera-user", "CameraSecret!")

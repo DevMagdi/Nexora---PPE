@@ -14,6 +14,7 @@ def _production_values() -> dict[str, str]:
         "JWT_SECRET": secrets.token_urlsafe(48),
         "BOOTSTRAP_PASSWORD": "StrongPass!2026-FirstRun",
         "BACKUP_ENCRYPTION_KEY": secrets.token_urlsafe(32),
+        "CAMERA_CREDENTIAL_KEY": secrets.token_urlsafe(32),
         "CORS_ORIGINS": "https://nexora.example",
         "ALLOWED_HOSTS": "nexora.example",
         "ALLOWED_RTSP_PREFIXES": "rtsp://192.168.10.,rtsp://10.10.0.",

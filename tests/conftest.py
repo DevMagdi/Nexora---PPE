@@ -26,6 +26,22 @@ def anyio_backend():
     return "asyncio"
 
 
+@pytest.fixture(autouse=True)
+def camera_credential_key(monkeypatch):
+    """A real deployment always has this key; tests that check a missing key clear it."""
+    import base64
+    import secrets as _secrets
+
+    from app.core.config import settings
+
+    if not settings.CAMERA_CREDENTIAL_KEY:
+        monkeypatch.setattr(
+            settings,
+            "CAMERA_CREDENTIAL_KEY",
+            base64.urlsafe_b64encode(_secrets.token_bytes(32)).decode().rstrip("="),
+        )
+
+
 @pytest.fixture
 async def db_session():
     engine = create_async_engine(TEST_DATABASE_URL, future=True)
