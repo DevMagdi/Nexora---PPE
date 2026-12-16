@@ -786,9 +786,27 @@ class CameraManager:
                 if error:
                     await self._broadcast(camera_id, {"source_status": "error"})
                     entry.latest_frame, entry.latest_counts, entry.last_frame_at = None, {}, 0.0
-                    await self._mark_inactive(camera_id, error)
+                    # An error is a technical state, not the operator's decision. Marking
+                    # the camera inactive here used to mean a transient fault kept it off
+                    # after the next restart, because startup only restores active rows.
+                    await self._record_camera_error(camera_id, error)
                 else:
                     await self._mark_inactive(camera_id)
+
+    @staticmethod
+    async def _record_camera_error(camera_id: int, last_error: str | None) -> None:
+        """Persist the technical error without touching the operator's intent."""
+        from app.db.models import Camera
+        from app.db.session import AsyncSessionLocal
+
+        try:
+            async with AsyncSessionLocal() as session:
+                camera = await session.get(Camera, camera_id)
+                if camera:
+                    camera.last_error = last_error
+                    await session.commit()
+        except Exception:
+            logger.warning("Could not record the error for camera %d", camera_id)
 
     @staticmethod
     async def _mark_inactive(camera_id: int, last_error: str | None = None) -> None:

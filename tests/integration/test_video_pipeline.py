@@ -171,7 +171,7 @@ async def test_shutdown_releases_sources_but_keeps_explicitly_active_restart_int
     assert not manager._entries
 
 
-async def test_inference_failure_releases_source_and_marks_camera_inactive(
+async def test_inference_failure_releases_source_and_records_the_error(
     db_session, monkeypatch, tmp_path
 ):
     import app.db.session as database
@@ -197,7 +197,11 @@ async def test_inference_failure_releases_source_and_marks_camera_inactive(
     entry = manager._entries[camera.id]
     await asyncio.wait_for(entry.task, timeout=3)
     await db_session.refresh(camera)
-    assert not camera.is_active
+    # The error is recorded, but the operator's intent to run this camera is kept:
+    # startup restores active cameras, so clearing it here would keep the camera off
+    # after the next restart for a fault that may already be gone.
+    assert camera.is_active
+    assert camera.last_error
     assert not entry.source.is_open
     assert not manager.is_running(camera.id)
     assert not manager._checker._states
