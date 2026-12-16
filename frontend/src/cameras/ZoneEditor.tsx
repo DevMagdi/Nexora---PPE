@@ -8,6 +8,7 @@ import {
   deleteCameraZone,
   getCameraZones,
   getMjpegStreamUrl,
+  setCameraZoneMode,
 } from "@/lib/api"
 import { getErrorMessage } from "@/lib/utils"
 import type { Camera, ZoneKind } from "@/types"
@@ -35,6 +36,9 @@ export default function ZoneEditor({
   const [kind, setKind] = useState<ZoneKind>("work")
   const [name, setName] = useState("منطقة العمل")
   const [error, setError] = useState<string | null>(null)
+  // Local copy: the camera object handed in is a snapshot, so after a successful save the
+  // radio would keep showing the old policy until the whole list refetched.
+  const [mode, setLocalMode] = useState<"silent" | "whole_frame">(camera.zone_mode)
 
   const zones = useQuery({
     queryKey: ["camera-zones", camera.id],
@@ -49,6 +53,16 @@ export default function ZoneEditor({
       setPoints([])
       setError(null)
       queryClient.invalidateQueries({ queryKey: ["camera-zones", camera.id] })
+      queryClient.invalidateQueries({ queryKey: ["cameras"] })
+    },
+    onError: (err) => setError(getErrorMessage(err)),
+  })
+
+  const setMode = useMutation({
+    mutationFn: (mode: "silent" | "whole_frame") => setCameraZoneMode(camera.id, mode),
+    onSuccess: (_data, saved) => {
+      setError(null)
+      setLocalMode(saved)
       queryClient.invalidateQueries({ queryKey: ["cameras"] })
     },
     onError: (err) => setError(getErrorMessage(err)),
@@ -236,10 +250,52 @@ export default function ZoneEditor({
             )}
           </div>
 
+          <div className="space-y-2 rounded-lg border border-border p-3">
+            <p className="text-xs font-medium">وضع المنطقة</p>
+            <label className="flex items-start gap-2 text-xs">
+              <input
+                type="radio"
+                name="zone-mode"
+                className="mt-0.5"
+                checked={mode === "silent"}
+                disabled={setMode.isPending}
+                onChange={() => setMode.mutate("silent")}
+              />
+              <span>
+                <span className="font-medium">صامتة حتى تُرسم منطقة عمل</span>
+                <span className="block text-muted-foreground">
+                  لا إنذارات إطلاقًا من هذه الكاميرا قبل رسم منطقة. هذا هو الوضع الافتراضي
+                  للكاميرات الجديدة، واختياره يعني أن الكاميرا تراقب ولا تنبّه.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-xs">
+              <input
+                type="radio"
+                name="zone-mode"
+                className="mt-0.5"
+                checked={mode === "whole_frame"}
+                disabled={setMode.isPending}
+                onChange={() => setMode.mutate("whole_frame")}
+              />
+              <span>
+                <span className="font-medium">الإطار كله عند غياب المنطقة</span>
+                <span className="block text-muted-foreground">
+                  تُحتسب الإنذارات في أي مكان بالصورة قبل رسم منطقة — وهو سلوك الكاميرات
+                  القديمة، ويُنتج إنذارات على الزائرين والمارة. بمجرد رسم منطقة عمل يعود
+                  الحساب داخلها فقط.
+                </span>
+              </span>
+            </label>
+            {setMode.isPending && <p className="text-xs text-muted-foreground">جارٍ الحفظ…</p>}
+          </div>
+
           {workZones.length === 0 && (
             <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-              هذه الكاميرا بلا منطقة عمل. حسب الإعداد الحالي فهي إمّا صامتة تمامًا، وإمّا تحتسب
-              الإنذار على الإطار كله — راجع «وضع المنطقة» في بطاقة الكاميرا.
+              هذه الكاميرا بلا منطقة عمل، والوضع الحالي:{" "}
+              {mode === "silent"
+                ? "صامتة — لا إنذارات حتى تُرسم منطقة."
+                : "الإطار كله — إنذارات على أي شخص في الصورة، بما فيهم الزائرون."}
             </p>
           )}
           <p className="rounded-lg border border-border px-3 py-2 text-xs text-muted-foreground">
