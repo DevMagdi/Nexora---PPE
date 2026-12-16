@@ -527,13 +527,23 @@ class CameraManager:
                     continue
 
                 self._states[camera_id] = ("running", None)
-                if entry.consecutive_read_failures:
-                    logger.info(
-                        "Camera %d recovered frame input after %d failed read(s)",
-                        camera_id,
-                        entry.consecutive_read_failures,
-                    )
+                if entry.consecutive_read_failures or entry.reconnect_attempts:
+                    if entry.consecutive_read_failures:
+                        logger.info(
+                            "Camera %d recovered frame input after %d failed read(s)",
+                            camera_id,
+                            entry.consecutive_read_failures,
+                        )
+                    if entry.reconnect_attempts:
+                        logger.info(
+                            "Camera %d delivered a frame again; %d reconnect attempt(s) released",
+                            camera_id,
+                            entry.reconnect_attempts,
+                        )
+                    # A delivered frame proves the source works again, so a later outage
+                    # starts from a fresh reconnect budget instead of an exhausted one.
                     entry.consecutive_read_failures = 0
+                    entry.reconnect_attempts = 0
 
                 inference_started = time.perf_counter()
                 detections = await loop.run_in_executor(None, detector.detect, frame)
