@@ -15,6 +15,8 @@ import type {
   UserAccount,
   UserRole,
   Violation,
+  ZoneKind,
+  CameraZone,
   ViolationFilters,
   ViolationListResponse,
 } from "@/types"
@@ -78,6 +80,25 @@ export async function startCamera(id: number): Promise<void> {
 export async function stopCamera(id: number): Promise<void> {
   await api.post(`/cameras/${id}/stop`)
 }
+export async function getCameraZones(id: number): Promise<CameraZone[]> {
+  return (await api.get(`/cameras/${id}/zones`)).data
+}
+export async function createCameraZone(
+  id: number,
+  payload: { name: string; kind: ZoneKind; polygon: number[][] },
+): Promise<CameraZone> {
+  return (await api.post(`/cameras/${id}/zones`, payload)).data
+}
+export async function deleteCameraZone(id: number, zoneId: number): Promise<void> {
+  await api.delete(`/cameras/${id}/zones/${zoneId}`)
+}
+export async function setCameraZoneMode(
+  id: number,
+  zone_mode: "silent" | "whole_frame",
+): Promise<Camera> {
+  return (await api.patch(`/cameras/${id}/zone-mode`, { zone_mode })).data
+}
+
 export async function getSites(): Promise<Site[]> {
   return (await api.get("/sites")).data
 }

@@ -45,6 +45,18 @@ export interface Camera {
   port: number | null
   auth_mode: "basic" | "digest"
   onvif_device_uri: string | null
+  zone_mode: "silent" | "whole_frame"
+}
+
+export type ZoneKind = "work" | "ignore"
+
+export interface CameraZone {
+  id: number
+  camera_id: number
+  name: string
+  kind: ZoneKind
+  polygon: number[][]
+  is_enabled: boolean
 }
 export interface CameraSourceFields {
   source_uri?: string

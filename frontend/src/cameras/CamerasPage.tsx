@@ -1,10 +1,11 @@
 import { useState } from "react"
 import { useMutation } from "@tanstack/react-query"
-import { Cctv, Loader2, Pencil, Play, Plus, Search, Square, Trash2 } from "lucide-react"
+import { Cctv, Loader2, Map, Pencil, Play, Plus, Search, Square, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Empty, InlineError } from "@/components/Feedback"
 import Modal from "@/components/Modal"
 import CameraForm from "@/cameras/CameraForm"
+import ZoneEditor from "@/cameras/ZoneEditor"
 import { CONNECTION_LABEL, SOURCE_LABEL, sourceIsBusy } from "@/cameras/sources"
 import { getErrorMessage } from "@/lib/utils"
 import { deleteCamera, startCamera, stopCamera } from "@/lib/api"
@@ -31,6 +32,7 @@ export default function CamerasPage({
   const [query, setQuery] = useState("")
   const [form, setForm] = useState<Camera | "new" | null>(null)
   const [target, setTarget] = useState<Camera | null>(null)
+  const [zonesFor, setZonesFor] = useState<Camera | null>(null)
   const toggle = useMutation({
     mutationFn: (camera: Camera) =>
       sourceIsBusy(camera) ? stopCamera(camera.id) : startCamera(camera.id),
@@ -179,6 +181,14 @@ export default function CamerasPage({
                       <Button
                         variant="ghost"
                         size="icon"
+                        aria-label={`مناطق ${camera.name}`}
+                        onClick={() => setZonesFor(camera)}
+                      >
+                        <Map />
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
                         aria-label={`تعديل ${camera.name}`}
                         onClick={() => setForm(camera)}
                       >
@@ -220,6 +230,9 @@ export default function CamerasPage({
           />
         )}
       </Modal>
+      {zonesFor && (
+        <ZoneEditor camera={zonesFor} open onClose={() => setZonesFor(null)} />
+      )}
       <Modal
         open={target !== null}
         onClose={() => {
