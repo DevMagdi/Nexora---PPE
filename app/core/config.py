@@ -179,6 +179,42 @@ class Settings(BaseSettings):
     WEBHOOK_URL: str = ""
     WEBHOOK_TIMEOUT_SECONDS: float = 10.0
 
+    # A rule that keeps alerting every cooldown for one continuous incident gets the
+    # channel muted, which is the same as having no alert. After an alert, the rule must
+    # be seen clear for this long before it may alert again. 0 = cooldown only.
+    ALERT_REARM_SECONDS: int = Field(default=180, ge=0, le=86_400)
+
+    # Telegram is the default supervisor channel: a bot is free, needs no business
+    # account and carries a photo. WhatsApp Business API stays an optional configured
+    # channel because the client pays for it.
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_CHAT_ID: str = ""
+    TELEGRAM_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0, le=60)
+
+    # Camera health. A camera that goes blind must say so instead of leaving a calm
+    # dashboard behind, so the manager checks every camera on this cadence.
+    CAMERA_HEALTH_INTERVAL_SECONDS: float = Field(default=15.0, gt=0, le=300)
+    # No frame for this long is reported as "not broadcasting", not as a healthy camera.
+    CAMERA_HEALTH_STALE_SECONDS: float = Field(default=20.0, gt=0, le=3600)
+    # A work zone is only meaningful if the camera still points where it did. The guard
+    # compares the live view with a stored reference; a material change flags the zones
+    # for confirmation instead of scoring against stale geometry.
+    VIEW_GUARD_ENABLED: bool = True
+    VIEW_GUARD_INTERVAL_SECONDS: float = Field(default=30.0, gt=0, le=3600)
+    # Fraction of frame blocks that must differ before a view counts as changed.
+    VIEW_GUARD_CHANGE_THRESHOLD: float = Field(default=0.40, gt=0.05, lt=1.0)
+    VIEW_GUARD_CONSECUTIVE_CHECKS: int = Field(default=2, ge=1, le=10)
+    # Clock drift: a device clock that disagrees with the server makes every timestamp
+    # in an inspection report wrong.
+    CLOCK_PROBE_ENABLED: bool = True
+    CLOCK_PROBE_INTERVAL_SECONDS: float = Field(default=900.0, gt=0, le=86_400)
+    CLOCK_PROBE_TIMEOUT_SECONDS: float = Field(default=4.0, gt=0, le=30)
+    CLOCK_DRIFT_WARN_SECONDS: float = Field(default=60.0, gt=0, le=86_400)
+    # Below this the stream is the DVR's substream, where a person at 10 m is ~131 px
+    # instead of ~350 px. The product says so instead of quietly scoring a weak picture.
+    STREAM_MIN_WIDTH: int = Field(default=960, ge=320, le=7680)
+    STREAM_MIN_HEIGHT: int = Field(default=540, ge=240, le=4320)
+
     @model_validator(mode="after")
     def validate_production_security(self) -> Settings:
         from app.core.model_policy import validate_model_path

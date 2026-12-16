@@ -183,6 +183,12 @@ def validate_camera_source(
         if urlsplit(source_uri).scheme != source_type:
             raise ValueError("Camera source type must match the URI scheme")
         return source_uri.strip()
+    if source_type == "dvr":
+        # A DVR channel is opened over plain RTSP; the vendor path is built for it.
+        validate_rtsp_uri(source_uri)
+        if urlsplit(source_uri).scheme != "rtsp":
+            raise ValueError("DVR channel sources must use rtsp://")
+        return source_uri.strip()
     if source_type in {"http_mjpeg", "hls"}:
         validate_http_uri(source_uri)
         is_playlist = unquote(urlsplit(source_uri).path).lower().endswith(".m3u8")

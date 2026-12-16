@@ -16,6 +16,9 @@ from pydantic import (
 from app.camera.types import NETWORK_TYPES, SourceType
 from app.core.ppe import sanitize_enabled_classes
 
+DvrVendor = Literal["hikvision", "dahua", "uniview"]
+DvrStream = Literal["main", "sub"]
+
 ConnectionStatus = Literal["starting", "running", "retrying", "stopped", "completed", "error"]
 
 
@@ -33,6 +36,11 @@ class CameraCreate(BaseModel):
     clear_credentials: bool = False
     auth_mode: Literal["basic", "digest"] = "basic"
     onvif_device_uri: str | None = Field(default=None, max_length=500)
+    # A DVR channel: the vendor path is built from these, so the same person stays
+    # 350 px on the main stream instead of 131 px on the substream.
+    dvr_vendor: DvrVendor | None = None
+    dvr_channel: int | None = Field(default=None, ge=1, le=64, strict=True)
+    dvr_stream: DvrStream | None = None
     site_id: int | None = Field(default=None, gt=0)
     enabled_classes: list[str] | None = None
 
@@ -50,6 +58,11 @@ class CameraCreate(BaseModel):
             raise ValueError(
                 "This source type requires source_uri and does not accept device_index"
             )
+        if self.source_type == "dvr":
+            if self.dvr_vendor is None or self.dvr_channel is None:
+                raise ValueError("DVR sources require dvr_vendor and dvr_channel")
+        elif self.dvr_vendor or self.dvr_channel or self.dvr_stream:
+            raise ValueError("DVR fields are only valid for DVR channel sources")
         if self.source_type not in NETWORK_TYPES and (
             self.port is not None
             or self.source_username is not None
@@ -78,6 +91,11 @@ class CameraUpdate(BaseModel):
     clear_credentials: bool = False
     auth_mode: Literal["basic", "digest"] | None = None
     onvif_device_uri: str | None = Field(default=None, max_length=500)
+    # A DVR channel: the vendor path is built from these, so the same person stays
+    # 350 px on the main stream instead of 131 px on the substream.
+    dvr_vendor: DvrVendor | None = None
+    dvr_channel: int | None = Field(default=None, ge=1, le=64, strict=True)
+    dvr_stream: DvrStream | None = None
     site_id: int | None = Field(default=None, gt=0)
     enabled_classes: list[str] | None = None
 
@@ -97,11 +115,20 @@ class CameraResponse(BaseModel):
     port: int | None = None
     auth_mode: Literal["basic", "digest"] = "basic"
     onvif_device_uri: str | None = None
+    dvr_vendor: str | None = None
+    dvr_channel: int | None = None
+    dvr_stream: str | None = None
     site_id: int | None
     enabled_classes: list[str]
     # "silent" means the camera alerts nowhere until a work zone is drawn; "whole_frame"
     # is the grandfathered behaviour and the UI must mark those cameras as unzoned.
     zone_mode: Literal["silent", "whole_frame"] = "whole_frame"
+    # The camera's own health, stated rather than implied by a calm screen: blind,
+    # moved, wrong clock or too small a picture.
+    health: dict | None = None
+    # True while a detected view change means the drawn zones need a person to confirm
+    # them before violations count again.
+    zones_stale: bool = False
     is_active: bool
     created_at: datetime
     is_running: bool = False

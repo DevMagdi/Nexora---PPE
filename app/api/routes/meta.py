@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
 
+from app.camera.dvr import VENDORS
 from app.camera.types import SOURCE_TYPES
 from app.core.auth import get_current_user
 from app.core.config import settings
@@ -64,7 +65,14 @@ def system_meta(request: Request, user: User = Depends(get_current_user)):
         "max_video_seconds": settings.MAX_UPLOAD_VIDEO_SECONDS,
         "rules": classes["items"],
         "supported_source_types": list(SOURCE_TYPES),
-        "recommended_source_type": "rtsp",
+        "recommended_source_type": "dvr",
+        # The DVR families a plant is likely to already own, with the channel path each
+        # one uses. The form builds the URL from these; nobody has to type a path.
+        "dvr_vendors": [
+            {"key": vendor.key, "label": vendor.label, "note": vendor.note}
+            for vendor in VENDORS.values()
+        ],
+        "stream_profiles": ["main", "sub"],
         "rtsp_sources_enabled": bool(settings.rtsp_prefixes),
         "http_sources_enabled": bool(settings.http_camera_prefixes),
         "file_sources_enabled": bool(settings.ALLOWED_VIDEO_DIR),

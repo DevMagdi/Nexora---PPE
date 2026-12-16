@@ -30,6 +30,73 @@ async def save_violation(violation: ViolationEvent) -> int | None:
         return None
 
 
+_LABEL_TTL_SECONDS = 60.0
+_label_cache: dict[int, tuple[float, str, str | None]] = {}
+
+
+async def camera_label(camera_id: int) -> tuple[str, str | None]:
+    """Camera name and site name for a human-facing message.
+
+    Cached briefly: an alert is rare and deduplicated, but a renamed camera must not
+    keep announcing its old name for the rest of the shift.
+    """
+    import time as _time
+
+    cached = _label_cache.get(camera_id)
+    now = _time.monotonic()
+    if cached and now - cached[0] < _LABEL_TTL_SECONDS:
+        return cached[1], cached[2]
+    name, site_name = f"كاميرا {camera_id}", None
+    try:
+        from app.db.models import Camera, Site
+        from app.db.session import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as session:
+            camera = await session.get(Camera, camera_id)
+            if camera is not None:
+                name = camera.name
+                if camera.site_id:
+                    site = await session.get(Site, camera.site_id)
+                    site_name = site.name if site is not None else None
+    except Exception as exc:
+        logger.warning("Could not read camera label (%s)", type(exc).__name__)
+    _label_cache[camera_id] = (now, name, site_name)
+    return name, site_name
+
+
+def forget_camera_label(camera_id: int) -> None:
+    _label_cache.pop(camera_id, None)
+
+
+async def record_health_event(
+    camera_id: int,
+    kind: str,
+    severity: str,
+    message: str,
+    details: dict | None = None,
+) -> int | None:
+    """Write one camera-health event. Returns its id, or None if it could not be stored."""
+    try:
+        from app.db.models import CameraHealthEvent
+        from app.db.session import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as session:
+            row = CameraHealthEvent(
+                camera_id=camera_id,
+                kind=kind,
+                severity=severity,
+                message=message[:500],
+                details=details or None,
+            )
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+            return row.id
+    except Exception as exc:
+        logger.error("Failed to record camera health event (%s)", type(exc).__name__)
+        return None
+
+
 async def record_alert_log(
     violation_id: int | None,
     handler_type: str,

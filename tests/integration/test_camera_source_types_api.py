@@ -203,7 +203,17 @@ async def test_system_meta_does_not_advertise_discovery_or_production_usb(
 ):
     monkeypatch.setattr(settings, "APP_ENV", "prod")
     body = (await test_client.get("https://test/api/v1/meta/system")).json()
-    assert body["supported_source_types"] == ["rtsp", "rtsps", "http_mjpeg", "hls", "file", "usb"]
-    assert body["recommended_source_type"] == "rtsp"
+    assert body["supported_source_types"] == [
+        "rtsp",
+        "rtsps",
+        "dvr",
+        "http_mjpeg",
+        "hls",
+        "file",
+        "usb",
+    ]
+    # A DVR channel is the recommended source: most Egyptian plants already own a DVR,
+    # and its main stream keeps a person large enough in frame to be detected.
+    assert body["recommended_source_type"] == "dvr"
     assert body["onvif_mode"] == "metadata_only"
     assert not body["usb_sources_enabled"] and not body["usb_device_indices"]

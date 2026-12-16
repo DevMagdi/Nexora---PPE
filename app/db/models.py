@@ -11,6 +11,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -91,6 +92,17 @@ class Camera(Base):
         String(16), default="basic", server_default="basic", nullable=False
     )
     onvif_device_uri: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # DVR channel fields. source_uri holds the exact RTSP URL those fields derive, so
+    # every reader downstream still opens one URI and nothing has to know the vendor.
+    dvr_vendor: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    dvr_channel: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    dvr_stream: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    # A small grayscale reference of the camera view, used to detect that the camera
+    # was moved or knocked. A moved camera makes every drawn zone wrong.
+    view_ref_jpeg: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    view_ref_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Set when a view change invalidates the zones; cleared only by a person confirming.
+    zones_stale_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # Encrypted username/password (see app/db/secret_box.py). source_uri never carries
     # userinfo; the credentials are merged into the URI only in memory, at open time.
     source_credentials_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -221,3 +233,29 @@ class AlertSoundSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utc_now, onupdate=utc_now, nullable=False
     )
+
+
+class CameraHealthEvent(Base):
+    """Something the supervisor must know about a camera, stated instead of silent.
+
+    A dashboard that looks calm while the camera is blind is the worst failure this
+    product can have, so every one of these is written down, shown on screen and sent
+    to the supervisor's phone.
+    """
+
+    __tablename__ = "camera_health_events"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    camera_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # stream_lost | stream_restored | view_changed | view_confirmed | clock_drift |
+    # low_resolution
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False)  # critical|warning|info
+    message: Mapped[str] = mapped_column(String(500), nullable=False)
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, index=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    camera: Mapped[Camera] = relationship("Camera")

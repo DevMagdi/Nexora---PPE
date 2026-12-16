@@ -5,6 +5,7 @@ import contextlib
 import os
 import time
 import uuid
+from datetime import UTC, datetime
 from dataclasses import dataclass, field
 
 import cv2
@@ -12,11 +13,20 @@ import cv2
 from app.alerts.base import AlertHandler
 from app.alerts.dispatcher import AlertDispatcher
 from app.alerts.email_handler import EmailHandler
+from app.alerts.telegram_handler import TelegramHandler, telegram_configured
 from app.alerts.webhook_handler import SlackWebhookHandler, WebhookHandler
 from app.camera.credential_store import CredentialError, effective_source_uri
 from app.camera.http_client import SourceError
+from app.camera.clock_probe import drift_seconds, probe_rtsp_clock
+from app.camera.health import HealthEvent, HealthTracker
 from app.camera.source import CameraSource
 from app.camera.source_security import validate_camera_source
+from app.camera.view_guard import (
+    decode_reference,
+    encode_thumbnail,
+    is_view_changed,
+    make_thumbnail,
+)
 from app.core.config import settings
 from app.core.detector import PPEDetector
 from app.core.frame_annotator import annotate_frame, fit_letterbox
@@ -26,9 +36,14 @@ from app.core.postprocess import resolve_ppe_conflicts
 from app.core.ppe import canonical_class_name, display_classes, sanitize_enabled_classes
 from app.core.violation_checker import ViolationChecker, apply_persist_floor
 from app.core.zones import Zone, apply_zones, normalize_polygon
-from app.db.repository import record_alert_log, save_violation
+from app.db.repository import record_alert_log, record_health_event, save_violation
 
 logger = get_logger(__name__)
+
+# Frames to watch before the first view reference is stored. A camera that has just
+# opened is still settling (auto-exposure, a person walking past the lens), and a
+# reference taken from that moment would flag a change immediately.
+_VIEW_BASELINE_FRAMES = 15
 
 
 @dataclass
@@ -58,6 +73,20 @@ class _CameraEntry:
     last_processing_ms: float = 0.0
     # Smoothed interval between processed frames, used for the staleness threshold.
     frame_interval_seconds: float = 0.0
+    # Camera health: whether it is broadcasting, whether it was moved, whether its clock
+    # is right, and whether the stream is big enough to see a person at the site distance.
+    health: HealthTracker | None = None
+    # The URI this camera opens with (with credentials, in memory only). The clock probe
+    # strips them before it asks the device for its time.
+    probe_uri: str | None = None
+    # A small reference of the view, and a small thumbnail of the newest frame so a
+    # confirmation can re-baseline immediately instead of waiting for the next frame.
+    view_ref: object | None = None
+    view_thumb: object | None = None
+    view_check_at: float = 0.0
+    view_baseline_frames: int = 0
+    view_change_streak: int = 0
+    clock_probe_at: float = 0.0
 
 
 class CameraManager:
@@ -79,6 +108,9 @@ class CameraManager:
                 settings.VIOLATION_PERSIST_SECONDS,
                 settings.VIOLATION_PERSIST_FLOOR_SECONDS,
             ),
+            # One continuous incident is one alert: the rule has to clear before it may
+            # alert again, or the supervisor mutes the channel and the product is blind.
+            rearm_seconds=settings.ALERT_REARM_SECONDS,
         )
 
         self._dispatcher = AlertDispatcher(self._build_alert_handlers())
@@ -88,9 +120,16 @@ class CameraManager:
         self._alert_queue: asyncio.Queue = asyncio.Queue(maxsize=settings.ALERT_QUEUE_MAX)
         self._alert_task: asyncio.Task | None = None
         self._accepting_alerts = True
+        # Camera health has its own path out: a blind camera is announced even when there
+        # are no violations to dispatch, so it cannot wait behind the alert queue.
+        self._telegram: TelegramHandler | None = TelegramHandler() if telegram_configured() else None
+        self._health_tasks: set[asyncio.Task] = set()
+        self._health_task: asyncio.Task | None = None
 
     def _build_alert_handlers(self) -> list[AlertHandler]:
         handlers: list[AlertHandler] = []
+        if telegram_configured():
+            handlers.append(TelegramHandler())
         if settings.SENDER_EMAIL and settings.RECEIVER_EMAIL and settings.EMAIL_PASSWORD:
             handlers.append(EmailHandler())
         if settings.SLACK_WEBHOOK_URL:
@@ -132,7 +171,11 @@ class CameraManager:
                 zones_by_camera: dict[int, list] = {}
                 for row in zone_result.scalars().all():
                     zones_by_camera.setdefault(row.camera_id, []).append(
-                        Zone(kind=row.kind, polygon=normalize_polygon(row.polygon))
+                        Zone(
+                            kind=row.kind,
+                            polygon=normalize_polygon(row.polygon),
+                            name=row.name,
+                        )
                     )
         except Exception as exc:
             logger.warning("Could not load active cameras from DB: %s", exc)
@@ -149,6 +192,9 @@ class CameraManager:
                     **({"auth_mode": cam.auth_mode} if cam.auth_mode != "basic" else {}),
                     zones=zones_by_camera.get(cam.id, []),
                     zone_mode=getattr(cam, "zone_mode", "whole_frame"),
+                    view_ref_bytes=getattr(cam, "view_ref_jpeg", None),
+                    zones_stale=getattr(cam, "zones_stale_at", None) is not None,
+                    probe_uri=cam.source_uri,
                 )
                 if not opened:
                     await self._record_camera_error(cam.id, self.get_last_error(cam.id))
@@ -174,16 +220,32 @@ class CameraManager:
                 )
 
         self._cleanup_task = asyncio.create_task(self._cleanup_loop(), name="frame-cleanup")
+        self._health_task = asyncio.create_task(self._health_loop(), name="camera-health")
 
     async def stop(self) -> None:
         # Nothing new may be queued from here on; whatever is already queued gets a
         # bounded chance to finish, so a shutdown does not silently lose alerts.
         self._accepting_alerts = False
-        if self._cleanup_task:
-            self._cleanup_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._cleanup_task
-            self._cleanup_task = None
+        for task_attr in ("_cleanup_task", "_health_task"):
+            task = getattr(self, task_attr)
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+                setattr(self, task_attr, None)
+        if self._health_tasks:
+            # A health notice already being written gets the same bounded chance the
+            # alert queue gets: cancelling it mid-commit loses the notice and can leave
+            # the database connection half-written.
+            await asyncio.wait(
+                list(self._health_tasks),
+                timeout=settings.ALERT_SHUTDOWN_DRAIN_SECONDS,
+            )
+            for pending in list(self._health_tasks):
+                pending.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await pending
+            self._health_tasks.clear()
 
         for entry in list(self._entries.values()):
             if entry.task:
@@ -212,7 +274,7 @@ class CameraManager:
     ) -> CameraSource:
         index = int(source_uri) if source_type == "usb" else None
         validated = validate_camera_source(source_type, source_uri, device_index=index)
-        if source_type in {"rtsp", "rtsps"}:
+        if source_type in {"rtsp", "rtsps", "dvr"}:
             from app.camera.rtsp_source import RTSPSource
 
             return RTSPSource(validated)
@@ -244,6 +306,26 @@ class CameraManager:
     # Lifecycle
     # ------------------------------------------------------------------
 
+    @staticmethod
+    async def _load_persisted_state(camera_id: int) -> dict:
+        """Health state that outlives a restart: view reference and stale-zone flag."""
+        try:
+            from app.db.models import Camera
+            from app.db.session import AsyncSessionLocal
+
+            async with AsyncSessionLocal() as session:
+                camera = await session.get(Camera, camera_id)
+                if camera is None:
+                    return {}
+                return {
+                    "view_ref_bytes": camera.view_ref_jpeg,
+                    "zones_stale": camera.zones_stale_at is not None,
+                    "probe_uri": camera.source_uri,
+                }
+        except Exception as exc:
+            logger.debug("Could not load persisted camera state (%s)", type(exc).__name__)
+            return {}
+
     async def _launch_camera(
         self,
         camera_id: int,
@@ -254,6 +336,9 @@ class CameraManager:
         auth_mode: str = "basic",
         zones: list | None = None,
         zone_mode: str = "whole_frame",
+        view_ref_bytes: bytes | None = None,
+        zones_stale: bool = False,
+        probe_uri: str | None = None,
     ) -> bool:
         async with self._get_lock(camera_id):
             if (
@@ -319,13 +404,32 @@ class CameraManager:
                 )
                 return False
 
+            if probe_uri is None:
+                persisted = await self._load_persisted_state(camera_id)
+                probe_uri = persisted.get("probe_uri")
+                view_ref_bytes = persisted.get("view_ref_bytes")
+                zones_stale = bool(persisted.get("zones_stale"))
+
             entry = _CameraEntry(
                 camera_id=camera_id,
                 source=source,
                 enabled_classes=sanitize_enabled_classes(enabled_classes),
                 zones=list(zones or []),
                 zone_mode=zone_mode,
+                probe_uri=probe_uri or source_uri,
+                health=HealthTracker(
+                    camera_id,
+                    stale_seconds=settings.CAMERA_HEALTH_STALE_SECONDS,
+                    min_width=settings.STREAM_MIN_WIDTH,
+                    min_height=settings.STREAM_MIN_HEIGHT,
+                    drift_warn_seconds=settings.CLOCK_DRIFT_WARN_SECONDS,
+                ),
+                view_ref=decode_reference(view_ref_bytes),
             )
+            if zones_stale:
+                # A camera that was moved before the restart is still moved now. Do not
+                # come back up quietly scoring against geometry nobody has confirmed.
+                entry.health.view_changed = True
             self._entries[camera_id] = entry
             entry.task = asyncio.create_task(self._process_loop(entry), name=f"camera-{camera_id}")
             logger.info(
@@ -371,6 +475,9 @@ class CameraManager:
         auth_mode: str = "basic",
         zones: list | None = None,
         zone_mode: str = "whole_frame",
+        view_ref_bytes: bytes | None = None,
+        zones_stale: bool = False,
+        probe_uri: str | None = None,
     ) -> bool:
         existing = self._entries.get(camera_id)
         if existing and existing.task and not existing.task.done():
@@ -390,6 +497,9 @@ class CameraManager:
             **({"auth_mode": auth_mode} if auth_mode != "basic" else {}),
             zones=zones,
             zone_mode=zone_mode,
+            view_ref_bytes=view_ref_bytes,
+            zones_stale=zones_stale,
+            probe_uri=probe_uri,
         ):
             return False
 
@@ -421,6 +531,9 @@ class CameraManager:
             entry = self._entries.get(camera_id)
             if entry is None:
                 return False
+            if entry.health is not None:
+                # A camera the operator stopped is off, not broken: no fault, no alert.
+                entry.health.mark_stopped()
 
             if entry.task:
                 entry.task.cancel()
@@ -518,6 +631,189 @@ class CameraManager:
             )
 
             await self._enqueue_alert(violation)
+
+    # ------------------------------------------------------------------
+    # Camera health: blind, moved, or lying about the time
+    # ------------------------------------------------------------------
+
+    async def _check_view(self, entry: _CameraEntry, frame, detections, now: float) -> None:
+        """Compare the live view with the stored reference, at most every few seconds."""
+        if not settings.VIEW_GUARD_ENABLED or entry.health is None:
+            return
+        if entry.view_ref is None:
+            entry.view_baseline_frames += 1
+            if entry.view_baseline_frames >= _VIEW_BASELINE_FRAMES:
+                await self._baseline_view(entry)
+            return
+        if entry.health.view_changed:
+            return
+        if now - entry.view_check_at < settings.VIEW_GUARD_INTERVAL_SECONDS:
+            return
+        entry.view_check_at = now
+        boxes = [(d.x1, d.y1, d.x2, d.y2) for d in detections]
+        changed, fraction = is_view_changed(
+            entry.view_ref,
+            frame,
+            settings.VIEW_GUARD_CHANGE_THRESHOLD,
+            ignore_boxes=boxes,
+        )
+        entry.view_change_streak = entry.view_change_streak + 1 if changed else 0
+        if entry.view_change_streak < settings.VIEW_GUARD_CONSECUTIVE_CHECKS:
+            return
+        events = entry.health.note_view(True, fraction)
+        await self._set_zones_stale(entry.camera_id, True)
+        logger.warning(
+            "Camera %d view changed (%.0f%% of blocks); its zones need confirmation",
+            entry.camera_id,
+            fraction * 100,
+        )
+        await self._announce_health(entry, events)
+
+    async def _baseline_view(self, entry: _CameraEntry) -> None:
+        if entry.view_thumb is None:
+            return
+        payload = encode_thumbnail(entry.view_thumb)
+        entry.view_ref = entry.view_thumb
+        entry.view_baseline_frames = 0
+        entry.view_check_at = time.monotonic()
+        await self._save_view_reference(entry.camera_id, payload)
+        logger.info("Camera %d view reference stored", entry.camera_id)
+
+    @staticmethod
+    async def _save_view_reference(camera_id: int, payload: bytes) -> None:
+        from app.db.models import Camera
+        from app.db.session import AsyncSessionLocal
+
+        try:
+            async with AsyncSessionLocal() as session:
+                camera = await session.get(Camera, camera_id)
+                if camera is None:
+                    return
+                camera.view_ref_jpeg = payload
+                camera.view_ref_at = datetime.now(UTC).replace(tzinfo=None)
+                camera.zones_stale_at = None
+                await session.commit()
+        except Exception as exc:
+            logger.warning("Could not store the view reference (%s)", type(exc).__name__)
+
+    @staticmethod
+    async def _set_zones_stale(camera_id: int, stale: bool) -> None:
+        from app.db.models import Camera
+        from app.db.session import AsyncSessionLocal
+
+        try:
+            async with AsyncSessionLocal() as session:
+                camera = await session.get(Camera, camera_id)
+                if camera is None:
+                    return
+                camera.zones_stale_at = (
+                    datetime.now(UTC).replace(tzinfo=None) if stale else None
+                )
+                await session.commit()
+        except Exception as exc:
+            logger.warning("Could not record the zone state (%s)", type(exc).__name__)
+
+    async def confirm_view(self, camera_id: int) -> bool:
+        """A person looked at the picture and says the zones still describe the area."""
+        entry = self._entries.get(camera_id)
+        if entry is None or entry.health is None or entry.view_thumb is None:
+            return False
+        payload = encode_thumbnail(entry.view_thumb)
+        entry.view_ref = entry.view_thumb
+        entry.view_change_streak = 0
+        entry.view_check_at = time.monotonic()
+        events = entry.health.confirm_view()
+        await self._save_view_reference(camera_id, payload)
+        await self._announce_health(entry, events)
+        logger.info("Camera %d view confirmed; zones are valid again", camera_id)
+        return True
+
+    def camera_health(self, camera_id: int) -> dict | None:
+        entry = self._entries.get(camera_id)
+        if entry is None or entry.health is None:
+            return None
+        return entry.health.snapshot(time.monotonic())
+
+    async def _announce_health(self, entry: _CameraEntry, events: list[HealthEvent]) -> None:
+        """Record a health change, then put it on the supervisor's phone.
+
+        The record is awaited because it is one small insert on a transition, and a
+        health notice that is lost in a background task is the same as a silent camera.
+        The message itself is not awaited: a slow Telegram must never hold a frame.
+        """
+        for event in events:
+            await record_health_event(
+                entry.camera_id,
+                event.kind,
+                event.severity,
+                event.message,
+                event.details,
+            )
+            if self._telegram is None:
+                continue
+            task = asyncio.create_task(
+                self._notify_health(entry.camera_id, event),
+                name=f"health-notify-{entry.camera_id}",
+            )
+            self._health_tasks.add(task)
+            task.add_done_callback(self._health_tasks.discard)
+
+    async def _notify_health(self, camera_id: int, event: HealthEvent) -> None:
+        try:
+            await self._telegram.send_health(
+                camera_id=camera_id, kind=event.kind, detail=event.message
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Health alert delivery failed (%s)", type(exc).__name__)
+
+    async def _health_loop(self) -> None:
+        """Watch every camera for silence, and ask the device for its clock now and then."""
+        while True:
+            await asyncio.sleep(settings.CAMERA_HEALTH_INTERVAL_SECONDS)
+            now = time.monotonic()
+            for entry in list(self._entries.values()):
+                try:
+                    if entry.health is None:
+                        continue
+                    events = entry.health.check(now)
+                    if events:
+                        await self._announce_health(entry, events)
+                    if (
+                        settings.CLOCK_PROBE_ENABLED
+                        and entry.probe_uri
+                        and now - entry.clock_probe_at >= settings.CLOCK_PROBE_INTERVAL_SECONDS
+                    ):
+                        entry.clock_probe_at = now
+                        asyncio.create_task(
+                            self._probe_clock(entry), name=f"clock-{entry.camera_id}"
+                        )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning(
+                        "Health check failed for camera %d (%s)",
+                        entry.camera_id,
+                        type(exc).__name__,
+                    )
+
+    async def _probe_clock(self, entry: _CameraEntry) -> None:
+        if entry.health is None or not entry.probe_uri:
+            return
+        device_time = await probe_rtsp_clock(
+            entry.probe_uri, timeout=settings.CLOCK_PROBE_TIMEOUT_SECONDS
+        )
+        if device_time is None:
+            # The device did not state its clock. Unknown is not the same as correct,
+            # and the API reports it as unknown rather than as zero drift.
+            return
+        events = entry.health.note_clock(drift_seconds(device_time))
+        if events:
+            logger.warning(
+                "Camera %d clock drift %.0fs against the server", entry.camera_id, entry.health.drift or 0
+            )
+            await self._announce_health(entry, events)
 
     async def _recover_source(self, entry: _CameraEntry, message: str) -> bool:
         """Reopen a source that outlived the fast reconnect budget.
@@ -725,6 +1021,17 @@ class CameraManager:
                     entry.reconnect_attempts = 0
                     entry.recovery_attempts = 0
 
+                # Health is measured on the frame that actually arrived, before the
+                # model sees it: a camera that stops delivering must be reported even
+                # while the model is busy.
+                frame_height, frame_width = frame.shape[:2]
+                now_mono = time.monotonic()
+                if entry.health is not None:
+                    frame_events = entry.health.note_frame(now_mono, frame_width, frame_height)
+                    if frame_events:
+                        await self._announce_health(entry, frame_events)
+                entry.view_thumb = make_thumbnail(frame)
+
                 inference_started = time.perf_counter()
                 detections = await self._inference.run(camera_id, frame)
                 if detections is None:
@@ -754,12 +1061,18 @@ class CameraManager:
                     supported = None  # Explicit detector doubles may not have checkpoint metadata.
                 # Conflicts were resolved once above; every consumer below reuses that
                 # result instead of resolving the same frame again.
-                violations = checker.check(
-                    camera_id,
-                    detections,
-                    enabled_classes=entry.enabled_classes,
-                    supported_negative_rules=supported,
-                    already_resolved=True,
+                await self._check_view(entry, frame, detections, now_mono)
+                zones_confirmed = entry.health is None or not entry.health.view_changed
+                violations = (
+                    checker.check(
+                        camera_id,
+                        detections,
+                        enabled_classes=entry.enabled_classes,
+                        supported_negative_rules=supported,
+                        already_resolved=True,
+                    )
+                    if zones_confirmed
+                    else []
                 )
                 if violations:
                     evidence = annotate_frame(frame, display_detections, [], already_resolved=True)

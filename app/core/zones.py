@@ -38,6 +38,9 @@ class Zone:
 
     kind: str
     polygon: Polygon
+    # The name a supervisor gave the area. It travels with the violation so the alert
+    # on their phone says "خط التعبئة", not "المنطقة 3".
+    name: str = ""
 
     def __post_init__(self) -> None:
         if self.kind not in (WORK_ZONE, IGNORE_ZONE):
@@ -178,7 +181,11 @@ def apply_zones(
         point = ground_point(person.x1, person.y1, person.x2, person.y2, frame_width, frame_height)
         if any(point_in_polygon(point, zone.polygon) for zone in ignore):
             continue
-        if not any(point_in_polygon(point, zone.polygon) for zone in work):
+        containing = [zone for zone in work if point_in_polygon(point, zone.polygon)]
+        if not containing:
             continue
+        # The first work zone that contains the person names the incident. Overlapping
+        # work zones are the operator's drawing choice; the alert still needs one name.
+        detection.zone = containing[0].name or None
         kept.append(detection)
     return kept

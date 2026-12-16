@@ -9,6 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import apply_site_scope, get_camera_manager, require_visible_camera
 from app.camera.credential_store import effective_source_uri
+from app.camera.dvr import (
+    MAIN_STREAM,
+    build_dvr_uri,
+    dvr_fields_match,
+    dvr_uri_for_existing,
+)
 from app.camera.manager import CameraManager
 from app.camera.source_security import (
     apply_network_credentials,
@@ -16,7 +22,7 @@ from app.camera.source_security import (
     validate_camera_source,
     validate_onvif_device_uri,
 )
-from app.camera.types import NETWORK_TYPES
+from app.camera.types import NETWORK_TYPES, RTSP_TYPES
 from app.core.auth import get_current_user, require_roles
 from app.core.ppe import sanitize_enabled_classes
 from app.core.rate_limit import get_client_ip
@@ -58,8 +64,13 @@ def _to_response(cam: Camera, manager: CameraManager) -> CameraResponse:
     values = {
         field: getattr(cam, field)
         for field in CameraResponse.model_fields
-        if field not in {"is_running", "connection_status", "port"}
+        if field not in {"is_running", "connection_status", "port", "health", "zones_stale"}
     }
+    health = manager.camera_health(cam.id)
+    # Only a real snapshot is a response field; a manager double or a camera with no
+    # worker answers None, and the response says "no live health" rather than inventing one.
+    values["health"] = health if isinstance(health, dict) else None
+    values["zones_stale"] = getattr(cam, "zones_stale_at", None) is not None
     values["source_uri"] = _redact_source_uri(cam.source_type, cam.source_uri)
     status = manager.get_connection_status(cam.id)
     error = manager.get_last_error(cam.id)
@@ -78,6 +89,9 @@ def _to_response(cam: Camera, manager: CameraManager) -> CameraResponse:
 _SOURCE_FIELDS = {
     "source_type",
     "source_uri",
+    "dvr_vendor",
+    "dvr_channel",
+    "dvr_stream",
     "device_index",
     "port",
     "source_username",
@@ -141,7 +155,7 @@ def _source_values(body: CameraCreate | CameraUpdate, existing: Camera | None = 
         if body.device_index is not None:
             raise ValueError("Device index is only valid for USB")
         index = None
-        if kind in {"rtsp", "rtsps"} and auth_mode != "basic":
+        if kind in RTSP_TYPES and auth_mode != "basic":
             raise ValueError(
                 "HTTP auth_mode is only valid for HTTP MJPEG/HLS; RTSP negotiates camera authentication automatically"
             )
@@ -159,6 +173,44 @@ def _source_values(body: CameraCreate | CameraUpdate, existing: Camera | None = 
             clear=body.clear_credentials,
             replace_port=existing is not None and body.source_uri is None,
         )
+    dvr_values = {"dvr_vendor": None, "dvr_channel": None, "dvr_stream": None}
+    if kind == "dvr":
+        dvr_vendor = body.dvr_vendor or (
+            existing.dvr_vendor if existing is not None and not changed_type else None
+        )
+        dvr_channel = (
+            body.dvr_channel
+            if body.dvr_channel is not None
+            else (existing.dvr_channel if existing is not None and not changed_type else None)
+        )
+        dvr_stream = (
+            body.dvr_stream
+            or (existing.dvr_stream if existing is not None and not changed_type else None)
+            or MAIN_STREAM
+        )
+        if not dvr_vendor or dvr_channel is None:
+            raise ValueError("مصدر الـDVR يحتاج نوع الجهاز ورقم القناة.")
+        if body.source_uri is None and existing is not None and not changed_type:
+            # Only the channel or the profile changed: keep the DVR address on the row.
+            uri = dvr_uri_for_existing(existing.source_uri, dvr_vendor, dvr_channel, dvr_stream)
+        elif not dvr_fields_match(uri, dvr_vendor, dvr_channel, dvr_stream):
+            # The path is derived, never trusted: a substream URL submitted as "main"
+            # would silently halve the size of every person in frame.
+            expected = build_dvr_uri(
+                dvr_vendor,
+                urlsplit(uri).hostname or "",
+                urlsplit(uri).port,
+                dvr_channel,
+                dvr_stream,
+            )
+            raise ValueError(f"عنوان القناة لا يطابق الحقول المختارة؛ المتوقع: {expected}")
+        dvr_values = {
+            "dvr_vendor": dvr_vendor,
+            "dvr_channel": dvr_channel,
+            "dvr_stream": dvr_stream,
+        }
+    elif body.dvr_vendor or body.dvr_channel is not None or body.dvr_stream:
+        raise ValueError("حقول الـDVR لا تُستخدم إلا مع مصدر قناة DVR.")
     if kind == "usb" and body.source_uri is not None:
         raise ValueError("USB does not accept a source URI")
     if kind != "usb" and body.device_index is not None:
@@ -190,6 +242,7 @@ def _source_values(body: CameraCreate | CameraUpdate, existing: Camera | None = 
         "device_index": index if kind == "usb" else None,
         "auth_mode": auth_mode,
         "onvif_device_uri": onvif,
+        **dvr_values,
     }
 
 

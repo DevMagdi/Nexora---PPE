@@ -48,6 +48,9 @@ class Detection:
     color: tuple[int, int, int] = GOLD_BGR
     source: str = "model"
     person_index: int | None = None
+    # Name of the work zone this negative detection was counted in, when zones are
+    # in use. Carried through to the alert so it can name the area.
+    zone: str | None = None
 
 
 def require_model_file(model_path: str | None = None) -> Path:
