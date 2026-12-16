@@ -217,3 +217,69 @@ async def test_admin_can_assign_and_clear_a_site_scope(test_client, two_sites):
         json={"username": "bad-site", "role": "viewer", "site_id": 999},
     )
     assert unknown.status_code == 404
+
+
+async def test_scoped_account_only_lists_and_reads_its_own_cameras(
+    test_client, db_session, two_sites
+):
+    viewer = await _account(db_session, "camera-viewer", "viewer", two_sites["site_a"].id)
+    headers = _bearer(viewer)
+
+    listed = await test_client.get("/api/v1/cameras", headers=headers)
+    assert listed.status_code == 200
+    assert [camera["id"] for camera in listed.json()] == [two_sites["camera_a"].id]
+
+    own = await test_client.get(f"/api/v1/cameras/{two_sites['camera_a'].id}", headers=headers)
+    assert own.status_code == 200
+    foreign = await test_client.get(f"/api/v1/cameras/{two_sites['camera_b'].id}", headers=headers)
+    assert foreign.status_code == 404
+    assert foreign.json()["detail"] == "Camera not found"
+
+
+async def test_scoped_supervisor_cannot_operate_another_site_camera(
+    test_client, db_session, two_sites
+):
+    supervisor = await _account(
+        db_session, "camera-supervisor", "supervisor", two_sites["site_a"].id
+    )
+    headers = _bearer(supervisor)
+    foreign_id = two_sites["camera_b"].id
+
+    assert (
+        await test_client.post(f"/api/v1/cameras/{foreign_id}/start", headers=headers)
+    ).status_code == 404
+    assert (
+        await test_client.post(f"/api/v1/cameras/{foreign_id}/stop", headers=headers)
+    ).status_code == 404
+    assert (
+        await test_client.put(
+            f"/api/v1/cameras/{foreign_id}", json={"name": "hijacked"}, headers=headers
+        )
+    ).status_code == 404
+    assert (
+        await test_client.delete(f"/api/v1/cameras/{foreign_id}", headers=headers)
+    ).status_code == 404
+
+
+async def test_dashboard_counts_only_the_account_site(test_client, db_session, two_sites):
+    viewer = await _account(db_session, "dash-viewer", "viewer", two_sites["site_a"].id)
+    admin = await _account(db_session, "dash-admin", "admin", None)
+
+    scoped = await test_client.get("/api/v1/dashboard?range=24h", headers=_bearer(viewer))
+    global_view = await test_client.get("/api/v1/dashboard?range=24h", headers=_bearer(admin))
+    assert scoped.status_code == 200 and global_view.status_code == 200
+
+    assert scoped.json()["total_cameras"] == 1
+    assert global_view.json()["total_cameras"] == 2
+    assert scoped.json()["total_events"] == 1
+    assert global_view.json()["total_events"] == 2
+
+
+async def test_stream_rejects_another_site_camera(test_client, db_session, two_sites):
+    viewer = await _account(db_session, "stream-viewer", "viewer", two_sites["site_a"].id)
+    headers = _media_bearer(viewer)
+    test_client.cookies.delete(media_cookie_name())
+
+    foreign = await test_client.get(f"/api/v1/stream/{two_sites['camera_b'].id}", headers=headers)
+    assert foreign.status_code == 404
+    assert foreign.json()["detail"] == "Camera not found"

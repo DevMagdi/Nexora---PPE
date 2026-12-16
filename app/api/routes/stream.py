@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSo
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_camera_manager
+from app.api.deps import camera_visible, get_camera_manager, require_visible_camera
 from app.camera.manager import CameraManager
 from app.core.auth import decode_token_payload, get_current_user_media, media_cookie_name
 from app.core.config import settings
@@ -142,6 +142,7 @@ async def mjpeg_stream(
     cam = await db.get(Camera, camera_id)
     if cam is None:
         raise HTTPException(status_code=404, detail="Camera not found")
+    require_visible_camera(cam, user)
 
     manager: CameraManager = get_camera_manager(request)
     if not manager.is_running(camera_id):
@@ -204,6 +205,7 @@ async def websocket_stream(websocket: WebSocket, camera_id: int):
             or user.must_change_password
             or user.token_version != int(payload.get("ver", 0))
             or cam is None
+            or not camera_visible(user, cam)
         ):
             logger.warning(
                 "Rejected WebSocket for camera_id=%s: invalid session or camera", camera_id

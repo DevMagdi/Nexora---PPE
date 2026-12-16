@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_camera_manager
+from app.api.deps import apply_site_scope, get_camera_manager, require_visible_camera
 from app.camera.manager import CameraManager
 from app.camera.source_security import (
     apply_network_credentials,
@@ -188,7 +188,7 @@ async def list_cameras(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    q = select(Camera)
+    q = apply_site_scope(select(Camera), user)
     result = await db.execute(q)
     cameras = result.scalars().all()
     manager: CameraManager = get_camera_manager(request)
@@ -235,6 +235,7 @@ async def get_camera(
     cam = await db.get(Camera, camera_id)
     if cam is None:
         raise HTTPException(status_code=404, detail="Camera not found")
+    require_visible_camera(cam, user)
     return _to_response(cam, get_camera_manager(request))
 
 
@@ -249,6 +250,7 @@ async def update_camera(
     cam = await db.get(Camera, camera_id)
     if cam is None:
         raise HTTPException(status_code=404, detail="Camera not found")
+    require_visible_camera(cam, user)
 
     changes: list[str] = []
     if "site_id" in body.model_fields_set:
@@ -296,6 +298,7 @@ async def delete_camera(
     cam = await db.get(Camera, camera_id)
     if cam is None:
         raise HTTPException(status_code=404, detail="Camera not found")
+    require_visible_camera(cam, user)
 
     manager: CameraManager = get_camera_manager(request)
     await manager.stop_camera(camera_id)
@@ -314,6 +317,7 @@ async def start_camera(
     cam = await db.get(Camera, camera_id)
     if cam is None:
         raise HTTPException(status_code=404, detail="Camera not found")
+    require_visible_camera(cam, user)
 
     manager: CameraManager = get_camera_manager(request)
     # Persist restart intent before processing starts. A short video may reach
@@ -366,6 +370,7 @@ async def stop_camera(
     cam = await db.get(Camera, camera_id)
     if cam is None:
         raise HTTPException(status_code=404, detail="Camera not found")
+    require_visible_camera(cam, user)
 
     manager: CameraManager = get_camera_manager(request)
     await manager.stop_camera(camera_id)

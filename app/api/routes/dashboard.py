@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_camera_manager
+from app.api.deps import apply_site_scope, get_camera_manager
 from app.core.auth import get_current_user
 from app.db.models import Camera, Site, User, Violation, utc_now
 from app.db.session import get_db
@@ -32,7 +32,7 @@ async def dashboard(
         else now.replace(hour=0, minute=0, second=0, microsecond=0)
     ) + step
     start = end - slots * step
-    camera_query = select(Camera.id)
+    camera_query = apply_site_scope(select(Camera.id), user)
     if site_id is not None:
         camera_query = camera_query.where(Camera.site_id == site_id)
     camera_ids = list((await db.execute(camera_query)).scalars().all())

@@ -102,6 +102,7 @@ async def test_active_media_session_detects_revocation_and_deactivation(monkeypa
         is_active=True,
         must_change_password=False,
         token_version=3,
+        site_id=None,
     )
     fake_db = FakeDB(user, None, [])
     monkeypatch.setattr(stream, "AsyncSessionLocal", lambda: fake_db)
@@ -116,8 +117,10 @@ async def test_active_media_session_detects_revocation_and_deactivation(monkeypa
 
 @pytest.mark.parametrize("token", ["", "not-a-jwt"])
 async def test_websocket_rejects_missing_or_invalid_media_cookie_before_accept(monkeypatch, token):
-    user = SimpleNamespace(id=1, is_active=True, must_change_password=False, token_version=0)
-    camera = SimpleNamespace(id=5)
+    user = SimpleNamespace(
+        id=1, is_active=True, must_change_password=False, token_version=0, site_id=None
+    )
+    camera = SimpleNamespace(id=5, site_id=None)
     events = []
     manager = FakeManager(events, [True])
     fake_db = FakeDB(user, camera, events)
@@ -143,8 +146,10 @@ async def test_websocket_rejects_cross_origin_before_authentication():
 
 
 async def test_websocket_accepts_same_origin_dashboard_served_by_backend(monkeypatch):
-    user = SimpleNamespace(id=1, is_active=True, must_change_password=False, token_version=0)
-    camera = SimpleNamespace(id=5)
+    user = SimpleNamespace(
+        id=1, is_active=True, must_change_password=False, token_version=0, site_id=None
+    )
+    camera = SimpleNamespace(id=5, site_id=None)
     events = []
     manager = FakeManager(events, [True, False])
     monkeypatch.setattr(stream, "AsyncSessionLocal", lambda: FakeDB(user, camera, events))
@@ -165,8 +170,10 @@ async def test_websocket_accepts_same_origin_dashboard_served_by_backend(monkeyp
 
 
 async def test_websocket_rejects_disabled_user_before_accept(monkeypatch):
-    user = SimpleNamespace(id=1, is_active=False, must_change_password=False, token_version=0)
-    camera = SimpleNamespace(id=5)
+    user = SimpleNamespace(
+        id=1, is_active=False, must_change_password=False, token_version=0, site_id=None
+    )
+    camera = SimpleNamespace(id=5, site_id=None)
     events = []
     manager = FakeManager(events, [True])
     fake_db = FakeDB(user, camera, events)
@@ -181,8 +188,10 @@ async def test_websocket_rejects_disabled_user_before_accept(monkeypatch):
 
 
 async def test_websocket_accepts_only_after_all_auth_checks(monkeypatch):
-    user = SimpleNamespace(id=1, is_active=True, must_change_password=False, token_version=0)
-    camera = SimpleNamespace(id=5)
+    user = SimpleNamespace(
+        id=1, is_active=True, must_change_password=False, token_version=0, site_id=None
+    )
+    camera = SimpleNamespace(id=5, site_id=None)
     events = []
     manager = FakeManager(events, [True, False])
     fake_db = FakeDB(user, camera, events)
@@ -198,8 +207,10 @@ async def test_websocket_accepts_only_after_all_auth_checks(monkeypatch):
 
 
 async def test_active_websocket_closes_after_session_revocation(monkeypatch):
-    user = SimpleNamespace(id=1, is_active=True, must_change_password=False, token_version=0)
-    camera = SimpleNamespace(id=5)
+    user = SimpleNamespace(
+        id=1, is_active=True, must_change_password=False, token_version=0, site_id=None
+    )
+    camera = SimpleNamespace(id=5, site_id=None)
     events = []
     manager = FakeManager(events, [True, True])
     fake_db = FakeDB(user, camera, events)
