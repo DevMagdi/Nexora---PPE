@@ -43,7 +43,9 @@ def test_migration_upgrades_unversioned_installation_and_removes_obsolete_scope(
     # The upgrade is repeatable without resetting users/roles or data.
     _upgrade_database_sync()
     with sqlite3.connect(path) as db:
-        assert db.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "20261024src"
+        assert (
+            db.execute("SELECT version_num FROM alembic_version").fetchone()[0] == "20261216scope"
+        )
         assert db.execute(
             "SELECT username,role,is_active,must_change_password,token_version FROM users ORDER BY id"
         ).fetchall() == [

@@ -38,12 +38,15 @@ class UserCreateRequest(BaseModel):
     username: str = Field(min_length=3, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
     # Provisioning additional administrators is reserved for the local CLI.
     role: Literal["supervisor", "viewer"] = "viewer"
+    # NULL means every site; a value confines the account to that site.
+    site_id: int | None = Field(default=None, gt=0)
 
 
 class UserUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["supervisor", "viewer"] | None = None
     is_active: bool | None = None
+    site_id: int | None = Field(default=None, gt=0)
 
 
 class UserResponse(BaseModel):
@@ -51,6 +54,7 @@ class UserResponse(BaseModel):
     id: int
     username: str
     role: UserRole
+    site_id: int | None = None
     is_active: bool
     must_change_password: bool
     created_at: datetime

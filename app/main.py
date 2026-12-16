@@ -248,6 +248,9 @@ def create_app() -> FastAPI:
         camera = await db.get(Camera, int(match.group(1)))
         if camera is None:
             raise HTTPException(status_code=404, detail="Frame not found")
+        if user.site_id is not None and camera.site_id != user.site_id:
+            # Evidence images follow the same site scope as the violation they belong to.
+            raise HTTPException(status_code=404, detail="Frame not found")
 
         base_dir = Path(settings.FRAMES_DIR).resolve()
         try:
