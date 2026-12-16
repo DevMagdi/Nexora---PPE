@@ -1,4 +1,7 @@
 import { test } from "@playwright/test"
+
+// Render at 2x so a screenshot can be read and cropped without guessing at 10px digits.
+test.use({ deviceScaleFactor: 2 })
 import { mockApi } from "./fixtures"
 
 const stamp = "2026-12-17T00:10:00Z"

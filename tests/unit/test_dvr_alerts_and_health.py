@@ -647,3 +647,47 @@ async def test_a_wrong_password_is_refused_by_the_emulated_device():
     reply = await _raw_rtsp(device.listen_port, request)
     await device.stop()
     assert reply.startswith("RTSP/1.0 401")
+
+
+def test_the_health_reasons_quote_the_numbers_the_camera_actually_measured():
+    """The card must not say one resolution in its chip and another in its sentence.
+
+    Every reason is built from the measured value, so a supervisor reading "640×360"
+    above a sentence saying "640×640" cannot happen: both come from the same snapshot.
+    """
+    tracker = HealthTracker(
+        1, stale_seconds=20, min_width=960, min_height=540, drift_warn_seconds=60
+    )
+    tracker.note_frame(0.0, 640, 360)
+    tracker.note_clock(-192)
+    tracker.note_view(True, 0.7)
+    snapshot = tracker.snapshot(0.5)
+    reasons = " ".join(snapshot["reasons"])
+
+    assert snapshot["resolution"] == {"width": 640, "height": 360}
+    assert "640×360" in reasons
+    assert "640×640" not in reasons
+
+    # The clock sentence carries the measured drift, formatted, not a template number.
+    assert "3 دقائق و12 ثانية" in reasons
+    assert snapshot["clock_drift_seconds"] == -192
+
+    # A different stream produces different numbers, which is only possible if the
+    # sentence reads the value instead of carrying one.
+    other = HealthTracker(
+        2, stale_seconds=20, min_width=960, min_height=540, drift_warn_seconds=60
+    )
+    other.note_frame(0.0, 704, 480)
+    other_reasons = " ".join(other.snapshot(0.5)["reasons"])
+    assert "704×480" in other_reasons and "640×360" not in other_reasons
+
+
+def test_a_blind_camera_states_how_long_it_has_been_silent():
+    tracker = HealthTracker(
+        1, stale_seconds=20, min_width=960, min_height=540, drift_warn_seconds=60
+    )
+    tracker.note_frame(0.0, 1920, 1080)
+    tracker.check(200.0)
+    reasons = " ".join(tracker.snapshot(200.0)["reasons"])
+    # 200 seconds is 3 دقائق و20 ثانية, from the measured age.
+    assert "3 دقائق و20 ثانية" in reasons

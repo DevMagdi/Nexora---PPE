@@ -140,11 +140,6 @@ export default function CamerasPage({
                     : (CONNECTION_LABEL[camera.connection_status] ??
                       (camera.is_running ? "متصلة" : "متوقفة"))}
                 </span>
-                {camera.health?.resolution && (
-                  <span className="badge latin absolute bottom-4 start-4 text-[9px]" dir="ltr">
-                    {camera.health.resolution.width}×{camera.health.resolution.height}
-                  </span>
-                )}
                 <span className="latin absolute bottom-4 end-4 text-[9px] text-muted-foreground">
                   CAM-{String(camera.id).padStart(3, "0")}
                 </span>
@@ -157,7 +152,18 @@ export default function CamerasPage({
                       {sites.find((site) => site.id === camera.site_id)?.name ?? "موقع غير معيّن"}
                     </p>
                   </div>
-                  <span className="badge latin text-[9px]">{SOURCE_LABEL[camera.source_type]}</span>
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    <span className="badge latin text-[9px]">
+                      {SOURCE_LABEL[camera.source_type]}
+                    </span>
+                    {/* What the camera actually delivers, next to the sentence that
+                        judges it, so the two can be read together. */}
+                    {camera.health?.resolution && (
+                      <span className="badge latin text-[9px]" dir="ltr">
+                        {camera.health.resolution.width}×{camera.health.resolution.height}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div
                   className="latin my-5 truncate rounded-lg bg-muted p-3 text-[10px] text-muted-foreground"
