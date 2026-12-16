@@ -19,6 +19,7 @@ from app.camera.source_security import validate_camera_source
 from app.core.config import settings
 from app.core.detector import PPEDetector
 from app.core.frame_annotator import annotate_frame
+from app.core.inference_queue import InferenceQueue
 from app.core.logging import get_logger
 from app.core.postprocess import resolve_ppe_conflicts
 from app.core.ppe import canonical_class_name, display_classes, sanitize_enabled_classes
@@ -51,6 +52,9 @@ class _CameraEntry:
 class CameraManager:
     def __init__(self, detector: PPEDetector) -> None:
         self.detector = detector
+        # One worker for the one shared model: cameras queue here instead of each
+        # thread piling onto the detector lock.
+        self._inference = InferenceQueue(detector.detect)
 
         self._entries: dict[int, _CameraEntry] = {}
         self._states: dict[int, tuple[str, str | None]] = {}
@@ -146,6 +150,7 @@ class CameraManager:
                     await entry.task
             await entry.source.release()
         self._entries.clear()
+        self._inference.shutdown()
 
     # ------------------------------------------------------------------
     # Source building & validation
@@ -457,7 +462,6 @@ class CameraManager:
 
     async def _process_loop(self, entry: _CameraEntry) -> None:
         camera_id = entry.camera_id
-        loop = asyncio.get_running_loop()
 
         detector = self.detector
         checker = self._checker
@@ -527,16 +531,31 @@ class CameraManager:
                     continue
 
                 self._states[camera_id] = ("running", None)
-                if entry.consecutive_read_failures:
-                    logger.info(
-                        "Camera %d recovered frame input after %d failed read(s)",
-                        camera_id,
-                        entry.consecutive_read_failures,
-                    )
+                if entry.consecutive_read_failures or entry.reconnect_attempts:
+                    if entry.consecutive_read_failures:
+                        logger.info(
+                            "Camera %d recovered frame input after %d failed read(s)",
+                            camera_id,
+                            entry.consecutive_read_failures,
+                        )
+                    if entry.reconnect_attempts:
+                        logger.info(
+                            "Camera %d delivered a frame again; %d reconnect attempt(s) released",
+                            camera_id,
+                            entry.reconnect_attempts,
+                        )
+                    # A delivered frame proves the source works again, so a later outage
+                    # starts from a fresh reconnect budget instead of an exhausted one.
                     entry.consecutive_read_failures = 0
+                    entry.reconnect_attempts = 0
 
                 inference_started = time.perf_counter()
-                detections = await loop.run_in_executor(None, detector.detect, frame)
+                detections = await self._inference.run(camera_id, frame)
+                if detections is None:
+                    # This camera still has a frame in flight; the newer frame is dropped
+                    # on purpose so the model stays with the frame it already accepted.
+                    await asyncio.sleep(0)
+                    continue
                 detections = resolve_ppe_conflicts(detections)
                 entry.last_inference_ms = (time.perf_counter() - inference_started) * 1000
                 display_detections = self._filter_detections_for_display(

@@ -21,7 +21,7 @@ from app.core.logging import get_logger
 from app.core.password_policy import generate_password, validate_password
 from app.core.rate_limit import get_client_ip
 from app.db.audit import add_audit_event, hash_identifier
-from app.db.models import AuditLog, User, utc_now
+from app.db.models import AuditLog, Site, User, utc_now
 from app.db.session import get_db
 from app.schemas.auth import (
     AuditLogResponse,
@@ -43,11 +43,17 @@ def _now():
     return utc_now()
 
 
+async def _validate_site(db: AsyncSession, site_id: int | None) -> None:
+    if site_id is not None and await db.get(Site, site_id) is None:
+        raise HTTPException(status_code=404, detail="Site not found")
+
+
 def _user_response(user: User) -> UserResponse:
     return UserResponse(
         id=user.id,
         username=user.username,
         role=user.role,
+        site_id=user.site_id,
         is_active=user.is_active,
         must_change_password=user.must_change_password,
         created_at=user.created_at,
@@ -310,11 +316,13 @@ async def create_user(
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=409, detail="Username already exists")
 
+    await _validate_site(db, body.site_id)
     password = _generate_user_password(username)
     user = User(
         username=username,
         password_hash=hash_password(password),
         role=body.role,
+        site_id=body.site_id,
         is_active=True,
         must_change_password=True,
     )
@@ -327,7 +335,7 @@ async def create_user(
         actor_user_id=admin.id,
         target_type="user",
         target_id=user.id,
-        details={"role": user.role},
+        details={"role": user.role, "site_id": user.site_id},
     )
     await db.commit()
     await db.refresh(user)
@@ -359,6 +367,10 @@ async def update_user(
     if body.is_active is not None and body.is_active != user.is_active:
         user.is_active = body.is_active
         changes.append("is_active")
+    if "site_id" in body.model_fields_set and body.site_id != user.site_id:
+        await _validate_site(db, body.site_id)
+        user.site_id = body.site_id
+        changes.append("site_id")
 
     if was_admin and (user.role != "admin" or not user.is_active):
         admins = await db.execute(

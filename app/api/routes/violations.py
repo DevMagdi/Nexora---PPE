@@ -68,6 +68,13 @@ def _apply_filters(q, camera_id, violation_type, from_dt, to_dt, site_id=None, e
     return q
 
 
+def _apply_site_scope(q, user: User):
+    """Confine an account that is assigned to one site to that site's evidence."""
+    if user.site_id is None:
+        return q
+    return q.where(Camera.site_id == user.site_id)
+
+
 def _spreadsheet_safe(value):
     if isinstance(value, str) and value[:1] in {"=", "+", "-", "@", "\t", "\r"}:
         return "'" + value
@@ -90,6 +97,7 @@ async def list_violations(
     q = select(Violation).join(Camera, Camera.id == Violation.camera_id)
     q = q.order_by(Violation.timestamp.desc(), Violation.id.desc())
     q = _apply_filters(q, camera_id, violation_type, from_dt, to_dt, site_id, event_status)
+    q = _apply_site_scope(q, user)
 
     count_q = select(func.count()).select_from(q.subquery())
     total = (await db.execute(count_q)).scalar_one()
@@ -117,6 +125,7 @@ async def export_violations(
     q = select(Violation).join(Camera, Camera.id == Violation.camera_id)
     q = q.order_by(Violation.timestamp.desc(), Violation.id.desc())
     q = _apply_filters(q, camera_id, violation_type, from_dt, to_dt, site_id, event_status)
+    q = _apply_site_scope(q, user)
     violations = (await db.execute(q)).scalars().all()
 
     output = io.StringIO()
@@ -163,6 +172,10 @@ async def _get_scoped_violation(violation_id: int, db: AsyncSession, user: User)
         raise HTTPException(status_code=404, detail="Violation not found")
     camera = await db.get(Camera, violation.camera_id)
     if camera is None:
+        raise HTTPException(status_code=404, detail="Violation not found")
+    if user.site_id is not None and camera.site_id != user.site_id:
+        # Same answer as a missing row: an out-of-scope violation must not be
+        # distinguishable from one that does not exist.
         raise HTTPException(status_code=404, detail="Violation not found")
     return violation
 
