@@ -110,6 +110,7 @@ export interface Violation {
   id: number
   camera_id: number
   violation_type: string
+  zone: string | null
   confidence: number
   timestamp: string
   resolved_at: string | null

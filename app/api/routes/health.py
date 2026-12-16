@@ -81,9 +81,7 @@ async def metrics_prometheus(
     ]
     for camera_id, camera_counts in sorted(counts.items()):
         for name, value in sorted(camera_counts.items()):
-            lines.append(
-                f'mantik_detections{{camera="{camera_id}",class="{name}"}} {value}'
-            )
+            lines.append(f'mantik_detections{{camera="{camera_id}",class="{name}"}} {value}')
     return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
 
 

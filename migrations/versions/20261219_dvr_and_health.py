@@ -30,6 +30,11 @@ def upgrade() -> None:
         # Set when a detected view change invalidates the zones until a person confirms.
         batch.add_column(sa.Column("zones_stale_at", sa.DateTime(), nullable=True))
 
+    # The zone a violation happened in, so the dashboard and the export can name the
+    # area instead of only the camera.
+    with op.batch_alter_table("violations") as batch:
+        batch.add_column(sa.Column("zone", sa.String(100), nullable=True))
+
     op.create_table(
         "camera_health_events",
         sa.Column("id", sa.Integer(), primary_key=True),
@@ -60,6 +65,8 @@ def downgrade() -> None:
     op.drop_index("ix_camera_health_events_kind", table_name="camera_health_events")
     op.drop_index("ix_camera_health_events_camera_id", table_name="camera_health_events")
     op.drop_table("camera_health_events")
+    with op.batch_alter_table("violations") as batch:
+        batch.drop_column("zone")
     with op.batch_alter_table("cameras") as batch:
         batch.drop_column("zones_stale_at")
         batch.drop_column("view_ref_at")

@@ -9,6 +9,7 @@ class ViolationResponse(BaseModel):
     id: int
     camera_id: int
     violation_type: str
+    zone: str | None = None
     confidence: float
     timestamp: datetime
     resolved_at: datetime | None = None

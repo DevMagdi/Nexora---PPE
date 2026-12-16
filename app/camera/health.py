@@ -241,9 +241,7 @@ class HealthTracker:
         if self.is_blind(now):
             found.append(f"لا يصل فيديو من الكاميرا منذ {format_duration(age)}.")
         if self.view_changed:
-            found.append(
-                "تغيّرت زاوية التصوير: المناطق المرسومة تحتاج تأكيدًا قبل احتساب المخالفات."
-            )
+            found.append("تغيّرت زاوية التصوير: المناطق المرسومة تحتاج تأكيدًا قبل احتساب المخالفات.")
         if self._low_resolution_reported is not None:
             found.append(
                 f"دقة الفيديو {self.width}×{self.height} أقل من المطلوب؛ استخدم الستريم الرئيسي."

@@ -33,9 +33,7 @@ def _event_payload(event: CameraHealthEvent, camera_name: str | None) -> dict:
         "message": event.message,
         "details": event.details,
         "created_at": event.created_at.isoformat() if event.created_at else None,
-        "acknowledged_at": (
-            event.acknowledged_at.isoformat() if event.acknowledged_at else None
-        ),
+        "acknowledged_at": (event.acknowledged_at.isoformat() if event.acknowledged_at else None),
     }
 
 
@@ -72,13 +70,17 @@ async def camera_health(
     manager: CameraManager = get_camera_manager(request)
     live = manager.camera_health(camera_id)
     recent = (
-        await db.execute(
-            select(CameraHealthEvent)
-            .where(CameraHealthEvent.camera_id == camera_id)
-            .order_by(CameraHealthEvent.created_at.desc())
-            .limit(10)
+        (
+            await db.execute(
+                select(CameraHealthEvent)
+                .where(CameraHealthEvent.camera_id == camera_id)
+                .order_by(CameraHealthEvent.created_at.desc())
+                .limit(10)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return {
         "camera_id": camera_id,
         "camera_name": camera.name,

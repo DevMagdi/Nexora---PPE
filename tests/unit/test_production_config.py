@@ -73,3 +73,25 @@ def test_production_rejects_http_origin_and_weak_backup_key():
     values["BACKUP_ENCRYPTION_KEY"] = "not-a-32-byte-key"
     with pytest.raises(ValidationError, match="BACKUP_ENCRYPTION_KEY"):
         Settings(_env_file=None, **values)
+
+
+def test_a_real_random_key_is_never_mistaken_for_a_placeholder():
+    """The placeholder check must not refuse a genuine secret.
+
+    It used to match short tokens anywhere inside the value, and a base64 key of 43
+    characters contains "xxx" about once in 900 generated keys, so a customer's real
+    key could stop a production start.
+    """
+    import secrets
+
+    from app.core.config import looks_like_placeholder
+
+    for _ in range(2000):
+        assert looks_like_placeholder(secrets.token_urlsafe(32)) is False
+    # Human placeholders are still refused.
+    assert looks_like_placeholder("changeme-please") is True
+    assert looks_like_placeholder("xxx") is True
+    assert looks_like_placeholder("xxx-key") is True
+    assert looks_like_placeholder("admin") is True
+    # And a key that merely starts with those letters is a key, not a placeholder.
+    assert looks_like_placeholder("xxxy7Qk9mQ2vT4rL8sN1bC6dF0gH3jK5pW") is False

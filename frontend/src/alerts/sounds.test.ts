@@ -51,6 +51,7 @@ function violation(id: number, alertType = "NO-Hardhat", cameraId = 4): Violatio
     id,
     camera_id: cameraId,
     violation_type: alertType,
+    zone: null,
     confidence: 0.9,
     timestamp: "2026-12-16T10:00:00Z",
     resolved_at: null,

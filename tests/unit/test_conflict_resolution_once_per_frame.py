@@ -114,8 +114,6 @@ def test_the_checker_can_reuse_a_resolved_list():
     reused = ViolationChecker(persist_seconds=0).check(
         1, resolved, enabled_classes=["helmet"], already_resolved=True
     )
-    fresh = ViolationChecker(persist_seconds=0).check(
-        1, detections, enabled_classes=["helmet"]
-    )
+    fresh = ViolationChecker(persist_seconds=0).check(1, detections, enabled_classes=["helmet"])
 
     assert [v.violation_type for v in reused] == [v.violation_type for v in fresh]

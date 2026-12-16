@@ -171,9 +171,7 @@ def test_the_zone_travels_with_the_violation(monkeypatch):
 
 
 def make_tracker() -> HealthTracker:
-    return HealthTracker(
-        1, stale_seconds=20, min_width=960, min_height=540, drift_warn_seconds=60
-    )
+    return HealthTracker(1, stale_seconds=20, min_width=960, min_height=540, drift_warn_seconds=60)
 
 
 def test_a_camera_that_stops_delivering_is_reported_once_and_again_when_it_returns():
@@ -256,7 +254,10 @@ def test_a_person_or_a_brighter_afternoon_is_not_a_moved_camera():
 
     with_person = frame.copy()
     cv2.rectangle(with_person, (400, 260), (470, 520), (30, 30, 200), -1)
-    assert is_view_changed(reference, with_person, 0.4, ignore_boxes=[(400, 260, 470, 520)])[0] is False
+    assert (
+        is_view_changed(reference, with_person, 0.4, ignore_boxes=[(400, 260, 470, 520)])[0]
+        is False
+    )
 
     brighter = np.clip(frame.astype(np.float32) * 1.35 + 25, 0, 255).astype(np.uint8)
     assert is_view_changed(reference, brighter, 0.4)[0] is False
@@ -290,7 +291,7 @@ def test_the_device_clock_is_read_from_its_own_rtsp_answer():
         "RTSP/1.0 401 Unauthorized\r\n"
         "CSeq: 1\r\n"
         "Date: Wed, 17 Dec 2026 07:30:00 GMT\r\n"
-        "WWW-Authenticate: Digest realm=\"IP Camera\"\r\n"
+        'WWW-Authenticate: Digest realm="IP Camera"\r\n'
     )
     parsed = parse_rtsp_date(headers)
     assert parsed == datetime(2026, 12, 17, 7, 30, tzinfo=UTC)
@@ -388,7 +389,11 @@ class _BotApiStandIn:
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
                 self.end_headers()
-                self.wfile.write(b'{"ok": true, "result": {}}')
+                # WhatsApp uploads media first and refers to it by id afterwards.
+                if self.path.endswith("/media"):
+                    self.wfile.write(b'{"id": "media-abc"}')
+                else:
+                    self.wfile.write(b'{"ok": true, "result": {}}')
 
             def log_message(self, *args):  # keep the test output clean
                 return
@@ -407,9 +412,7 @@ class _BotApiStandIn:
         self.server.server_close()
 
 
-async def test_the_alert_reaches_the_supervisor_with_the_frame_attached(
-    monkeypatch, tmp_path
-):
+async def test_the_alert_reaches_the_supervisor_with_the_frame_attached(monkeypatch, tmp_path):
     import app.alerts.telegram_handler as telegram
 
     stand_in = _BotApiStandIn()
@@ -468,3 +471,99 @@ async def test_without_a_frame_it_still_sends_the_arabic_message(monkeypatch):
     assert sent is True
     assert stand_in.requests[0]["path"].endswith("/bottest-token/sendMessage")
     assert "بدون خوذة سلامة".encode() in stand_in.requests[0]["body"]
+
+
+# ---------------------------------------------------------------------------
+# WhatsApp Cloud API, the same alert over a second channel
+# ---------------------------------------------------------------------------
+
+
+async def test_the_whatsapp_alert_uploads_the_frame_then_sends_it_with_the_caption(
+    monkeypatch, tmp_path
+):
+    import json
+
+    import app.alerts.whatsapp_handler as whatsapp
+
+    stand_in = _BotApiStandIn()
+    monkeypatch.setattr(whatsapp, "_GRAPH", stand_in.base_url)
+    await whatsapp.aclose_shared_client()
+    frame_dir = tmp_path / "camera_9"
+    frame_dir.mkdir()
+    (frame_dir / "violation_2.jpg").write_bytes(b"\xff\xd8\xff\xe0whatsappjpeg")
+
+    handler = whatsapp.WhatsAppCloudHandler(
+        token="cloud-token",
+        phone_number_id="109999",
+        recipients=["201234567890"],
+        frames_dir=str(tmp_path),
+        api_version="v21.0",
+    )
+    from app.core.violation_checker import ViolationEvent
+
+    sent = await handler.send(
+        ViolationEvent(
+            camera_id=9,
+            violation_type="NO-Gloves",
+            confidence=0.88,
+            frame_path="camera_9/violation_2.jpg",
+            violation_id=21,
+            zone="ورشة اللحام",
+            occurred_at=datetime(2026, 12, 17, 9, 5, tzinfo=UTC),
+        )
+    )
+    await whatsapp.aclose_shared_client()
+    stand_in.close()
+
+    assert sent is True
+    assert [r["path"] for r in stand_in.requests] == [
+        "/v21.0/109999/media",
+        "/v21.0/109999/messages",
+    ]
+    upload, message = stand_in.requests
+    # The image is a real upload, not a URL the phone has to reach.
+    assert b"whatsappjpeg" in upload["body"]
+    assert upload["content_type"].startswith("multipart/form-data")
+
+    payload = json.loads(message["body"])
+    assert payload["messaging_product"] == "whatsapp"
+    assert payload["to"] == "201234567890"
+    assert payload["type"] == "image"
+    assert payload["image"]["id"] == "media-abc"
+    # The same Arabic caption as Telegram, naming the zone and the Cairo time.
+    caption = payload["image"]["caption"]
+    assert "بدون قفازات" in caption and "ورشة اللحام" in caption and "11:05 ص" in caption
+
+
+async def test_a_configured_template_is_used_for_a_message_outside_the_24_hour_window(
+    monkeypatch, tmp_path
+):
+    import json
+
+    import app.alerts.whatsapp_handler as whatsapp
+
+    stand_in = _BotApiStandIn()
+    monkeypatch.setattr(whatsapp, "_GRAPH", stand_in.base_url)
+    await whatsapp.aclose_shared_client()
+    handler = whatsapp.WhatsAppCloudHandler(
+        token="cloud-token",
+        phone_number_id="109999",
+        recipients=["201234567890"],
+        frames_dir=str(tmp_path),
+        template_name="ppe_alert_ar",
+        template_language="ar",
+    )
+    from app.core.violation_checker import ViolationEvent
+
+    sent = await handler.send(
+        ViolationEvent(camera_id=4, violation_type="NO-Hardhat", confidence=0.9)
+    )
+    await whatsapp.aclose_shared_client()
+    stand_in.close()
+
+    assert sent is True
+    payload = json.loads(stand_in.requests[-1]["body"])
+    assert payload["type"] == "template"
+    assert payload["template"]["name"] == "ppe_alert_ar"
+    assert payload["template"]["language"]["code"] == "ar"
+    assert "بدون خوذة سلامة" in payload["template"]["components"][0]["parameters"][0]["text"]

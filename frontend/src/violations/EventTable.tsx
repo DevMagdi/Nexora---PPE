@@ -59,6 +59,11 @@ export default function EventTable({
               <td>
                 {cameras.find((camera) => camera.id === item.camera_id)?.name ??
                   `كاميرا ${item.camera_id}`}
+                {item.zone && (
+                  <span className="mt-1 block text-[10px] text-muted-foreground">
+                    المنطقة: {item.zone}
+                  </span>
+                )}
               </td>
               <td>
                 <div>{formatTime(item.timestamp)}</div>

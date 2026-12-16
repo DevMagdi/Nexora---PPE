@@ -118,9 +118,7 @@ def build_dvr_uri(
     return urlunsplit(("rtsp", f"{host}:{port}", path, query, ""))
 
 
-def dvr_uri_for_existing(
-    existing_uri: str, vendor: str, channel: int, profile: str
-) -> str:
+def dvr_uri_for_existing(existing_uri: str, vendor: str, channel: int, profile: str) -> str:
     """Re-derive a DVR channel URL, keeping the authority already stored on the row."""
     parsed = urlsplit(existing_uri)
     if not parsed.hostname:
@@ -129,9 +127,7 @@ def dvr_uri_for_existing(
     return build_dvr_uri(vendor, host, parsed.port or DEFAULT_DVR_PORT, channel, profile)
 
 
-def dvr_fields_match(
-    uri: str, vendor: str, channel: int, profile: str
-) -> bool:
+def dvr_fields_match(uri: str, vendor: str, channel: int, profile: str) -> bool:
     """True when ``uri`` is exactly the URL those three fields describe."""
     parsed = urlsplit(uri)
     try:

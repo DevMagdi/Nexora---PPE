@@ -35,9 +35,7 @@ def draw_text_with_background(
     cv2.putText(frame, text, (x, y), font, font_scale, color, thickness)
 
 
-def fit_letterbox(
-    frame: np.ndarray, max_width: int = 640, max_height: int = 480
-) -> np.ndarray:
+def fit_letterbox(frame: np.ndarray, max_width: int = 640, max_height: int = 480) -> np.ndarray:
     """Fit the frame inside the preview box, keeping its aspect ratio.
 
     Stretching a 16:9 camera into 4:3 squashes every box vertically, so the preview

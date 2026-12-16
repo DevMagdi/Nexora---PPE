@@ -18,6 +18,7 @@ async def save_violation(violation: ViolationEvent) -> int | None:
             db_violation = Violation(
                 camera_id=violation.camera_id,
                 violation_type=violation.violation_type,
+                zone=getattr(violation, "zone", None),
                 confidence=violation.confidence,
                 frame_path=violation.frame_path,
             )

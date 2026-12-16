@@ -15,6 +15,7 @@ from app.alerts.dispatcher import AlertDispatcher
 from app.alerts.email_handler import EmailHandler
 from app.alerts.telegram_handler import TelegramHandler, telegram_configured
 from app.alerts.webhook_handler import SlackWebhookHandler, WebhookHandler
+from app.alerts.whatsapp_handler import WhatsAppCloudHandler, whatsapp_configured
 from app.camera.clock_probe import drift_seconds, probe_rtsp_clock
 from app.camera.credential_store import CredentialError, effective_source_uri
 from app.camera.health import HealthEvent, HealthTracker
@@ -122,7 +123,12 @@ class CameraManager:
         self._accepting_alerts = True
         # Camera health has its own path out: a blind camera is announced even when there
         # are no violations to dispatch, so it cannot wait behind the alert queue.
-        self._telegram: TelegramHandler | None = TelegramHandler() if telegram_configured() else None
+        self._telegram: TelegramHandler | None = (
+            TelegramHandler() if telegram_configured() else None
+        )
+        self._whatsapp: WhatsAppCloudHandler | None = (
+            WhatsAppCloudHandler() if whatsapp_configured() else None
+        )
         self._health_tasks: set[asyncio.Task] = set()
         self._health_task: asyncio.Task | None = None
 
@@ -130,6 +136,8 @@ class CameraManager:
         handlers: list[AlertHandler] = []
         if telegram_configured():
             handlers.append(TelegramHandler())
+        if whatsapp_configured():
+            handlers.append(WhatsAppCloudHandler())
         if settings.SENDER_EMAIL and settings.RECEIVER_EMAIL and settings.EMAIL_PASSWORD:
             handlers.append(EmailHandler())
         if settings.SLACK_WEBHOOK_URL:
@@ -261,9 +269,13 @@ class CameraManager:
                 await self._alert_task
             self._alert_task = None
         self._inference.shutdown()
+        from app.alerts.telegram_handler import aclose_shared_client as close_telegram
         from app.alerts.webhook_handler import aclose_shared_client
+        from app.alerts.whatsapp_handler import aclose_shared_client as close_whatsapp
 
         await aclose_shared_client()
+        await close_telegram()
+        await close_whatsapp()
 
     # ------------------------------------------------------------------
     # Source building & validation
@@ -706,9 +718,7 @@ class CameraManager:
                 camera = await session.get(Camera, camera_id)
                 if camera is None:
                     return
-                camera.zones_stale_at = (
-                    datetime.now(UTC).replace(tzinfo=None) if stale else None
-                )
+                camera.zones_stale_at = datetime.now(UTC).replace(tzinfo=None) if stale else None
                 await session.commit()
         except Exception as exc:
             logger.warning("Could not record the zone state (%s)", type(exc).__name__)
@@ -749,20 +759,19 @@ class CameraManager:
                 event.message,
                 event.details,
             )
-            if self._telegram is None:
-                continue
-            task = asyncio.create_task(
-                self._notify_health(entry.camera_id, event),
-                name=f"health-notify-{entry.camera_id}",
-            )
-            self._health_tasks.add(task)
-            task.add_done_callback(self._health_tasks.discard)
+            for channel in (self._telegram, self._whatsapp):
+                if channel is None:
+                    continue
+                task = asyncio.create_task(
+                    self._notify_health(channel, entry.camera_id, event),
+                    name=f"health-notify-{entry.camera_id}",
+                )
+                self._health_tasks.add(task)
+                task.add_done_callback(self._health_tasks.discard)
 
-    async def _notify_health(self, camera_id: int, event: HealthEvent) -> None:
+    async def _notify_health(self, channel, camera_id: int, event: HealthEvent) -> None:
         try:
-            await self._telegram.send_health(
-                camera_id=camera_id, kind=event.kind, detail=event.message
-            )
+            await channel.send_health(camera_id=camera_id, kind=event.kind, detail=event.message)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -811,7 +820,9 @@ class CameraManager:
         events = entry.health.note_clock(drift_seconds(device_time))
         if events:
             logger.warning(
-                "Camera %d clock drift %.0fs against the server", entry.camera_id, entry.health.drift or 0
+                "Camera %d clock drift %.0fs against the server",
+                entry.camera_id,
+                entry.health.drift or 0,
             )
             await self._announce_health(entry, events)
 

@@ -20,6 +20,38 @@ JWT_SECRET_MIN_BYTES = 32
 JWT_SECRET_MIN_UNIQUE_CHARS = 16
 
 
+# A placeholder is refused, but a real random key must never be refused by accident.
+# Substring matching on short tokens does exactly that: a base64 key of 43 characters
+# contains "xxx" about once in 900 generated keys, so a customer's genuine key would
+# stop a production start. Long tokens cannot occur by chance (a 6-character token
+# appears in ~3 in a billion keys), so those are matched anywhere; short ones are only
+# placeholders when the value starts with them, which is how a human writes one.
+_STRONG_PLACEHOLDERS = (
+    "changeme",
+    "change-me",
+    "change_me",
+    "placeholder",
+    "password",
+    "passw0rd",
+    "secret",
+)
+_WEAK_PLACEHOLDERS = ("xxx", "todo", "admin", "default", "example", "test")
+
+
+def looks_like_placeholder(value: str) -> bool:
+    lowered = value.strip().lower()
+    if not lowered:
+        return False
+    if any(token in lowered for token in _STRONG_PLACEHOLDERS):
+        return True
+    # "xxx" or "todo" alone, or followed by a separator: how a person writes one. A
+    # random key that merely starts with those letters is not a placeholder.
+    for token in _WEAK_PLACEHOLDERS:
+        if lowered == token or lowered.startswith((token + "-", token + "_", token + " ")):
+            return True
+    return False
+
+
 def jwt_secret_issues(secret: str) -> list[str]:
     """Return human-readable problems with a JWT HMAC secret (empty = strong)."""
     value = secret or ""
@@ -191,6 +223,19 @@ class Settings(BaseSettings):
     TELEGRAM_CHAT_ID: str = ""
     TELEGRAM_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0, le=60)
 
+    # WhatsApp through the Meta Cloud API. A real channel, and the only one with a bill:
+    # the client pays for a Business account and for conversations beyond the free tier.
+    # Media is uploaded first and referenced by id; an unsolicited message outside the
+    # 24-hour customer service window needs an approved template, which is what
+    # WHATSAPP_TEMPLATE_NAME is for.
+    WHATSAPP_CLOUD_TOKEN: str = ""
+    WHATSAPP_PHONE_NUMBER_ID: str = ""
+    WHATSAPP_RECIPIENT: str = ""
+    WHATSAPP_API_VERSION: str = "v21.0"
+    WHATSAPP_TEMPLATE_NAME: str = ""
+    WHATSAPP_TEMPLATE_LANGUAGE: str = "ar"
+    WHATSAPP_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0, le=60)
+
     # Camera health. A camera that goes blind must say so instead of leaving a calm
     # dashboard behind, so the manager checks every camera on this cadence.
     CAMERA_HEALTH_INTERVAL_SECONDS: float = Field(default=15.0, gt=0, le=300)
@@ -317,28 +362,14 @@ class Settings(BaseSettings):
 
         # A placeholder that reaches staging or production is worse than a missing
         # value: it starts, it looks configured, and it protects nothing.
-        placeholders = (
-            "changeme",
-            "change-me",
-            "change_me",
-            "placeholder",
-            "example",
-            "secret",
-            "password",
-            "passw0rd",
-            "admin",
-            "default",
-            "todo",
-            "xxx",
-        )
         for name in (
             "JWT_SECRET",
             "BOOTSTRAP_PASSWORD",
             "BACKUP_ENCRYPTION_KEY",
             "CAMERA_CREDENTIAL_KEY",
         ):
-            value = str(getattr(self, name) or "").strip().lower()
-            if value and any(token in value for token in placeholders):
+            value = str(getattr(self, name) or "").strip()
+            if value and looks_like_placeholder(value):
                 raise ValueError(
                     f"{name} looks like a placeholder; set a real value before running "
                     f"in {self.APP_ENV}"
@@ -363,9 +394,7 @@ class Settings(BaseSettings):
                 self.CAMERA_CREDENTIAL_KEY + "=" * (-len(self.CAMERA_CREDENTIAL_KEY) % 4)
             )
         except (binascii.Error, ValueError) as exc:
-            raise ValueError(
-                "CAMERA_CREDENTIAL_KEY must be a URL-safe base64 256-bit key"
-            ) from exc
+            raise ValueError("CAMERA_CREDENTIAL_KEY must be a URL-safe base64 256-bit key") from exc
         if len(camera_key) != 32:
             raise ValueError("CAMERA_CREDENTIAL_KEY must decode to exactly 32 bytes")
 

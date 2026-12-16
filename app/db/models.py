@@ -162,6 +162,9 @@ class Violation(Base):
         Integer, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False, index=True
     )
     violation_type: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    # The work zone the person stood in, captured at the moment of the violation. A row
+    # without it cannot be shown on the dashboard with an area or defended in a report.
+    zone: Mapped[str | None] = mapped_column(String(100), nullable=True)
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=utc_now, index=True)
     frame_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
