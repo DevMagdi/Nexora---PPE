@@ -20,11 +20,19 @@ from app.camera.types import NETWORK_TYPES
 from app.core.auth import get_current_user, require_roles
 from app.core.ppe import sanitize_enabled_classes
 from app.core.rate_limit import get_client_ip
+from app.core.zones import Zone, normalize_polygon
 from app.db.audit import add_audit_event, hash_identifier
-from app.db.models import Camera, Site, User
+from app.db.models import Camera, CameraZone, Site, User
 from app.db.secret_box import encrypt_credentials
 from app.db.session import get_db
-from app.schemas.camera import CameraCreate, CameraResponse, CameraUpdate
+from app.schemas.camera import (
+    CameraCreate,
+    CameraResponse,
+    CameraUpdate,
+    ZoneCreate,
+    ZoneModeUpdate,
+    ZoneResponse,
+)
 
 router = APIRouter(prefix="/cameras", tags=["cameras"])
 
@@ -355,6 +363,16 @@ async def start_camera(
     cam.is_active = True
     cam.last_error = None
     await db.commit()
+    zone_rows = (
+        (await db.execute(select(CameraZone).where(CameraZone.camera_id == camera_id)))
+        .scalars()
+        .all()
+    )
+    zone_objects = [
+        Zone(kind=row.kind, polygon=normalize_polygon(row.polygon))
+        for row in zone_rows
+        if row.is_enabled
+    ]
     try:
         ok = await manager.start_camera(
             camera_id,
@@ -362,6 +380,8 @@ async def start_camera(
             effective_source_uri(cam),
             cam.enabled_classes,
             **({"auth_mode": cam.auth_mode} if cam.auth_mode != "basic" else {}),
+            zones=zone_objects,
+            zone_mode=getattr(cam, "zone_mode", "whole_frame"),
         )
     except (ValueError, asyncio.CancelledError) as exc:
         cam.is_active = False
@@ -409,3 +429,118 @@ async def stop_camera(
     _audit(request, db, "camera.stopped", user, cam)
     await db.commit()
     return {"status": "stopped", "camera_id": camera_id}
+
+
+# ---------------------------------------------------------------------------
+# Zones: where a PPE violation is allowed to count
+# ---------------------------------------------------------------------------
+
+
+async def _zone_camera(db: AsyncSession, camera_id: int, user: User) -> Camera:
+    cam = await db.get(Camera, camera_id)
+    if cam is None:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    require_visible_camera(cam, user)
+    return cam
+
+
+@router.get("/{camera_id}/zones", response_model=list[ZoneResponse])
+async def list_zones(
+    camera_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _zone_camera(db, camera_id, user)
+    rows = (
+        (
+            await db.execute(
+                select(CameraZone).where(CameraZone.camera_id == camera_id).order_by(CameraZone.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return list(rows)
+
+
+@router.post("/{camera_id}/zones", response_model=ZoneResponse, status_code=201)
+async def create_zone(
+    camera_id: int,
+    payload: ZoneCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles("admin", "supervisor")),
+):
+    await _zone_camera(db, camera_id, user)
+    polygon = normalize_polygon(payload.polygon)
+    zone = CameraZone(
+        camera_id=camera_id,
+        name=payload.name,
+        kind=payload.kind,
+        polygon=[list(point) for point in polygon],
+        is_enabled=payload.is_enabled,
+    )
+    db.add(zone)
+    add_audit_event(
+        db,
+        "camera_zone_create",
+        actor_user_id=user.id,
+        target_type="camera",
+        target_id=camera_id,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={"kind": payload.kind, "zone": payload.name},
+    )
+    await db.commit()
+    await db.refresh(zone)
+    return zone
+
+
+@router.delete("/{camera_id}/zones/{zone_id}", status_code=204)
+async def delete_zone(
+    camera_id: int,
+    zone_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles("admin", "supervisor")),
+):
+    await _zone_camera(db, camera_id, user)
+    zone = await db.get(CameraZone, zone_id)
+    if zone is None or zone.camera_id != camera_id:
+        raise HTTPException(status_code=404, detail="Zone not found")
+    await db.delete(zone)
+    add_audit_event(
+        db,
+        "camera_zone_delete",
+        actor_user_id=user.id,
+        target_type="camera",
+        target_id=camera_id,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={"zone_id": zone_id},
+    )
+    await db.commit()
+    return None
+
+
+@router.patch("/{camera_id}/zone-mode", response_model=CameraResponse)
+async def set_zone_mode(
+    camera_id: int,
+    payload: ZoneModeUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles("admin", "supervisor")),
+):
+    cam = await _zone_camera(db, camera_id, user)
+    cam.zone_mode = payload.zone_mode
+    add_audit_event(
+        db,
+        "camera_zone_mode",
+        actor_user_id=user.id,
+        target_type="camera",
+        target_id=camera_id,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={"zone_mode": payload.zone_mode},
+    )
+    await db.commit()
+    await db.refresh(cam)
+    manager: CameraManager = get_camera_manager(request)
+    return _to_response(cam, manager)

@@ -1,0 +1,180 @@
+"""Work zones: a PPE violation only counts where work actually happens.
+
+A no-helmet model fires on any bare head in frame: visitors, drivers, cleaners, a
+teacher in a classroom. Without a zone, every one of those becomes an alert, and an
+operator switches the system off. This module owns the whole decision in one place so
+the frame loop only has to call it:
+
+- polygons are normalized 0..1 so a resolution change cannot silently move a zone,
+- membership is decided on the person's ground point (bottom-centre of the Person box),
+  never on the head box, because the head box of a person outside the zone can still
+  overlap it,
+- ignore zones win over work zones,
+- a camera with no work zone follows its own mode: `whole_frame` (grandfathered cameras,
+  still alerts, and the UI has to say so) or `silent` (new cameras, no zone no alert).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+
+WORK_ZONE = "work"
+IGNORE_ZONE = "ignore"
+
+WHOLE_FRAME = "whole_frame"
+SILENT = "silent"
+ZONED = "zoned"
+
+Point = tuple[float, float]
+Polygon = tuple[Point, ...]
+
+_EPSILON = 1e-9
+
+
+@dataclass(frozen=True)
+class Zone:
+    """One zone on one camera, with points normalized to the frame (0..1)."""
+
+    kind: str
+    polygon: Polygon
+
+    def __post_init__(self) -> None:
+        if self.kind not in (WORK_ZONE, IGNORE_ZONE):
+            raise ValueError(f"Unknown zone kind {self.kind!r}; expected work or ignore")
+
+
+def normalize_polygon(points: Iterable[Sequence[float]]) -> Polygon:
+    """Validate a zone polygon: at least a triangle, every point inside the frame."""
+    polygon: list[Point] = []
+    for point in points:
+        if len(point) != 2:
+            raise ValueError("A zone point needs exactly two values (x, y)")
+        x, y = float(point[0]), float(point[1])
+        if not (0.0 <= x <= 1.0 and 0.0 <= y <= 1.0):
+            raise ValueError("Zone points are normalized: every value must be between 0 and 1")
+        polygon.append((x, y))
+    if len(polygon) < 3:
+        raise ValueError("A zone needs at least three points")
+    if polygon[0] != polygon[-1]:
+        polygon.append(polygon[0])
+    if len(set(polygon)) < 3:
+        raise ValueError("A zone needs three distinct points")
+    return tuple(polygon)
+
+
+def ground_point(x1: int, y1: int, x2: int, y2: int, frame_width: int, frame_height: int) -> Point:
+    """Bottom-centre of a box, normalized: where the person stands."""
+    if frame_width <= 0 or frame_height <= 0:
+        raise ValueError("Frame size must be positive")
+    x = (min(x1, x2) + max(x1, x2)) / 2 / frame_width
+    y = max(y1, y2) / frame_height
+    return (min(max(x, 0.0), 1.0), min(max(y, 0.0), 1.0))
+
+
+def point_in_polygon(point: Point, polygon: Polygon) -> bool:
+    """Ray casting, with the boundary counted as inside.
+
+    A worker standing exactly on the painted line of a zone is inside it; that is the
+    reading an operator expects when they draw the line.
+    """
+    x, y = point
+    inside = False
+    for index in range(len(polygon) - 1):
+        x1, y1 = polygon[index]
+        x2, y2 = polygon[index + 1]
+        if _on_segment(x, y, x1, y1, x2, y2):
+            return True
+        if (y1 > y) != (y2 > y):
+            intersection = (x2 - x1) * (y - y1) / (y2 - y1) + x1
+            if x < intersection:
+                inside = not inside
+    return inside
+
+
+def _on_segment(x: float, y: float, x1: float, y1: float, x2: float, y2: float) -> bool:
+    cross = (x - x1) * (y2 - y1) - (y - y1) * (x2 - x1)
+    if abs(cross) > 1e-9:
+        return False
+    return (
+        min(x1, x2) - _EPSILON <= x <= max(x1, x2) + _EPSILON
+        and min(y1, y2) - _EPSILON <= y <= max(y1, y2) + _EPSILON
+    )
+
+
+def camera_mode(zones: Sequence[Zone], configured_mode: str) -> str:
+    """Resolve what a camera actually does with the zones it has."""
+    if configured_mode not in (WHOLE_FRAME, SILENT):
+        raise ValueError(f"Unknown camera zone mode {configured_mode!r}")
+    if any(zone.kind == WORK_ZONE for zone in zones):
+        return ZONED
+    return configured_mode
+
+
+def _box_iou(first, second) -> float:
+    ix1, iy1 = max(first.x1, second.x1), max(first.y1, second.y1)
+    ix2, iy2 = min(first.x2, second.x2), min(first.y2, second.y2)
+    if ix2 <= ix1 or iy2 <= iy1:
+        return 0.0
+    intersection = (ix2 - ix1) * (iy2 - iy1)
+    union = (first.x2 - first.x1) * (first.y2 - first.y1) + (second.x2 - second.x1) * (
+        second.y2 - second.y1
+    )
+    return intersection / union if union else 0.0
+
+
+def owning_person(detection, persons):
+    """The Person box a PPE detection belongs to: best overlap, else containing centre."""
+    best, best_iou = None, 0.0
+    for person in persons:
+        overlap = _box_iou(detection, person)
+        if overlap > best_iou:
+            best, best_iou = person, overlap
+    if best is not None:
+        return best
+    centre_x = (detection.x1 + detection.x2) / 2
+    centre_y = (detection.y1 + detection.y2) / 2
+    for person in persons:
+        if person.x1 <= centre_x <= person.x2 and person.y1 <= centre_y <= person.y2:
+            return person
+    return None
+
+
+def apply_zones(
+    detections,
+    zones: Sequence[Zone],
+    frame_width: int,
+    frame_height: int,
+    configured_mode: str = SILENT,
+):
+    """Drop negative-class detections that do not belong to a person inside a work zone.
+
+    Person and positive-class detections are returned untouched: they are evidence for
+    display and for conflict resolution, not alerts. A negative detection with no owning
+    person is dropped, because there is nothing to anchor it to a zone.
+    """
+    mode = camera_mode(zones, configured_mode)
+    if mode == WHOLE_FRAME:
+        return list(detections)
+
+    work = [zone for zone in zones if zone.kind == WORK_ZONE]
+    ignore = [zone for zone in zones if zone.kind == IGNORE_ZONE]
+    persons = [d for d in detections if d.class_name == "Person"]
+
+    kept = []
+    for detection in detections:
+        if not detection.class_name.upper().startswith("NO-"):
+            kept.append(detection)
+            continue
+        if mode == SILENT:
+            continue
+        person = owning_person(detection, persons)
+        if person is None:
+            continue
+        point = ground_point(person.x1, person.y1, person.x2, person.y2, frame_width, frame_height)
+        if any(point_in_polygon(point, zone.polygon) for zone in ignore):
+            continue
+        if not any(point_in_polygon(point, zone.polygon) for zone in work):
+            continue
+        kept.append(detection)
+    return kept

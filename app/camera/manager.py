@@ -25,6 +25,7 @@ from app.core.logging import get_logger
 from app.core.postprocess import resolve_ppe_conflicts
 from app.core.ppe import canonical_class_name, display_classes, sanitize_enabled_classes
 from app.core.violation_checker import ViolationChecker, apply_persist_floor
+from app.core.zones import apply_zones
 from app.db.repository import record_alert_log, save_violation
 
 logger = get_logger(__name__)
@@ -45,6 +46,12 @@ class _CameraEntry:
     consecutive_read_failures: int = 0
     last_read_warning_at: float = 0.0
     latest_counts: dict = field(default_factory=dict)
+    # Work/ignore zones for this camera, loaded when the worker starts, plus the mode a
+    # camera falls back to when it has no work zone ("silent" or "whole_frame").
+    zones: list = field(default_factory=list)
+    # Default preserves the behaviour that existed before zones: a camera with no zone
+    # alerts on the whole frame. Only a camera whose stored mode says "silent" is quiet.
+    zone_mode: str = "whole_frame"
     alert_sent_until: float = 0.0
     last_det_log: float = 0.0
     last_inference_ms: float = 0.0
@@ -234,6 +241,8 @@ class CameraManager:
         enabled_classes: list[str] | None = None,
         *,
         auth_mode: str = "basic",
+        zones: list | None = None,
+        zone_mode: str = "whole_frame",
     ) -> bool:
         async with self._get_lock(camera_id):
             if (
@@ -303,6 +312,8 @@ class CameraManager:
                 camera_id=camera_id,
                 source=source,
                 enabled_classes=sanitize_enabled_classes(enabled_classes),
+                zones=list(zones or []),
+                zone_mode=zone_mode,
             )
             self._entries[camera_id] = entry
             entry.task = asyncio.create_task(self._process_loop(entry), name=f"camera-{camera_id}")
@@ -347,6 +358,8 @@ class CameraManager:
         enabled_classes: list[str] | None = None,
         *,
         auth_mode: str = "basic",
+        zones: list | None = None,
+        zone_mode: str = "whole_frame",
     ) -> bool:
         existing = self._entries.get(camera_id)
         if existing and existing.task and not existing.task.done():
@@ -707,6 +720,16 @@ class CameraManager:
                     await asyncio.sleep(0)
                     continue
                 detections = resolve_ppe_conflicts(detections)
+                # Zone gate: a negative class only counts when its person stands inside a
+                # work zone and outside every ignore zone. A camera with no zone follows
+                # its own mode, so a grandfathered camera keeps alerting everywhere.
+                detections = apply_zones(
+                    detections,
+                    entry.zones,
+                    frame.shape[1],
+                    frame.shape[0],
+                    entry.zone_mode,
+                )
                 entry.last_inference_ms = (time.perf_counter() - inference_started) * 1000
                 display_detections = self._filter_detections_for_display(
                     entry.enabled_classes, detections
@@ -726,9 +749,7 @@ class CameraManager:
                     already_resolved=True,
                 )
                 if violations:
-                    evidence = annotate_frame(
-                        frame, display_detections, [], already_resolved=True
-                    )
+                    evidence = annotate_frame(frame, display_detections, [], already_resolved=True)
                     try:
                         await self._handle_violations(entry, violations, evidence)
                     except asyncio.CancelledError:

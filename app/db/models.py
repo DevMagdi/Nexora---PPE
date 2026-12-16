@@ -27,9 +27,7 @@ class Base(DeclarativeBase):
 class User(Base):
     __tablename__ = "users"
     __table_args__ = (
-        CheckConstraint(
-            "role IN ('admin', 'supervisor', 'viewer')", name="ck_users_role_allowed"
-        ),
+        CheckConstraint("role IN ('admin', 'supervisor', 'viewer')", name="ck_users_role_allowed"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -99,6 +97,12 @@ class Camera(Base):
         Integer, ForeignKey("sites.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     enabled_classes: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    # What this camera does when no work zone is drawn: "silent" (a new camera alerts
+    # nowhere until somebody marks the work area) or "whole_frame" (grandfathered
+    # cameras that predate zones; they keep alerting and the UI must say they are unzoned).
+    zone_mode: Mapped[str] = mapped_column(
+        String(16), default="silent", server_default="silent", nullable=False
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
@@ -108,6 +112,32 @@ class Camera(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+    zones: Mapped[list[CameraZone]] = relationship(
+        "CameraZone",
+        back_populates="camera",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+
+class CameraZone(Base):
+    """A work or ignore area on one camera, with points normalized to the frame."""
+
+    __tablename__ = "camera_zones"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    camera_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)  # work | ignore
+    polygon: Mapped[list[list[float]]] = mapped_column(JSON, nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default="1", nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+    camera: Mapped[Camera] = relationship("Camera", back_populates="zones")
 
 
 class Violation(Base):

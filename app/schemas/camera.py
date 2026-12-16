@@ -99,8 +99,49 @@ class CameraResponse(BaseModel):
     onvif_device_uri: str | None = None
     site_id: int | None
     enabled_classes: list[str]
+    # "silent" means the camera alerts nowhere until a work zone is drawn; "whole_frame"
+    # is the grandfathered behaviour and the UI must mark those cameras as unzoned.
+    zone_mode: Literal["silent", "whole_frame"] = "whole_frame"
     is_active: bool
     created_at: datetime
     is_running: bool = False
     connection_status: ConnectionStatus = "stopped"
     last_error: str | None = None
+
+
+ZoneKind = Literal["work", "ignore"]
+
+
+class ZoneCreate(BaseModel):
+    """A work or ignore area drawn on one camera, points normalized to the frame."""
+
+    name: str = Field(min_length=1, max_length=100)
+    kind: ZoneKind
+    polygon: list[list[float]]
+    is_enabled: bool = True
+
+    @field_validator("polygon")
+    @classmethod
+    def _valid_polygon(cls, value: list[list[float]]) -> list[list[float]]:
+        from app.core.zones import normalize_polygon
+
+        try:
+            normalize_polygon(value)
+        except ValueError as exc:
+            raise ValueError(str(exc)) from exc
+        return value
+
+
+class ZoneResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    camera_id: int
+    name: str
+    kind: str
+    polygon: list[list[float]]
+    is_enabled: bool
+
+
+class ZoneModeUpdate(BaseModel):
+    zone_mode: Literal["silent", "whole_frame"]
