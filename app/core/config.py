@@ -60,6 +60,10 @@ class Settings(BaseSettings):
     DB_SQL_ECHO: bool = False
     DB_MIGRATION_CONNECT_TIMEOUT_SECONDS: int = 15
     DB_MIGRATION_LOCK_TIMEOUT_MS: int = 15_000
+    # Startup waits for a database that is not up yet (compose ordering, a slow
+    # managed instance) instead of dying on the first refused connection.
+    DB_STARTUP_RETRY_ATTEMPTS: int = Field(default=5, ge=1, le=60)
+    DB_STARTUP_RETRY_DELAY_SECONDS: float = Field(default=2.0, ge=0, le=60)
 
     # Authentication & bootstrap account. Defaults are random and development-only.
     JWT_SECRET: str = Field(default_factory=lambda: secrets.token_urlsafe(48))
@@ -114,6 +118,8 @@ class Settings(BaseSettings):
     # Alert dispatch runs off the frame loop through this bounded queue. When it is
     # full the alert is dropped and logged instead of stalling the camera.
     ALERT_QUEUE_MAX: int = Field(default=32, ge=1, le=1000)
+    # On shutdown, queued alerts get this long to finish before they are dropped.
+    ALERT_SHUTDOWN_DRAIN_SECONDS: float = Field(default=5.0, ge=0, le=60)
     # One CSV export may not exceed this many rows; the API answers with a clear error
     # naming the limit so the caller narrows the range instead of exhausting memory.
     EXPORT_MAX_ROWS: int = Field(default=50_000, ge=1, le=1_000_000)

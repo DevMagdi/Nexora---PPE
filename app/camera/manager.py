@@ -77,6 +77,7 @@ class CameraManager:
         # and recorded instead of growing without limit.
         self._alert_queue: asyncio.Queue = asyncio.Queue(maxsize=settings.ALERT_QUEUE_MAX)
         self._alert_task: asyncio.Task | None = None
+        self._accepting_alerts = True
 
     def _build_alert_handlers(self) -> list[AlertHandler]:
         handlers: list[AlertHandler] = []
@@ -143,6 +144,9 @@ class CameraManager:
         self._cleanup_task = asyncio.create_task(self._cleanup_loop(), name="frame-cleanup")
 
     async def stop(self) -> None:
+        # Nothing new may be queued from here on; whatever is already queued gets a
+        # bounded chance to finish, so a shutdown does not silently lose alerts.
+        self._accepting_alerts = False
         if self._cleanup_task:
             self._cleanup_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -156,6 +160,7 @@ class CameraManager:
                     await entry.task
             await entry.source.release()
         self._entries.clear()
+        await self._drain_alerts()
         if self._alert_task is not None:
             self._alert_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -519,7 +524,34 @@ class CameraManager:
         if self._alert_task is None or self._alert_task.done():
             self._alert_task = asyncio.create_task(self._alert_worker(), name="alert-dispatch")
 
+    async def _drain_alerts(self) -> None:
+        """Give queued alerts a bounded chance to be sent before the worker stops."""
+        if self._alert_task is None or self._alert_task.done():
+            return
+        if self._alert_queue.empty():
+            return
+        timeout = settings.ALERT_SHUTDOWN_DRAIN_SECONDS
+        pending = self._alert_queue.qsize()
+        if timeout <= 0:
+            logger.warning("Shutdown: dropping %d queued alert(s) (drain disabled)", pending)
+            return
+        try:
+            await asyncio.wait_for(self._alert_queue.join(), timeout=timeout)
+            logger.info("Shutdown: %d queued alert(s) finished sending", pending)
+        except TimeoutError:
+            logger.warning(
+                "Shutdown: %d queued alert(s) still pending after %.1fs; dropping them",
+                self._alert_queue.qsize(),
+                timeout,
+            )
+
     async def _enqueue_alert(self, violation) -> None:
+        if not self._accepting_alerts:
+            logger.warning(
+                "Shutting down; not queueing alert for violation %s",
+                getattr(violation, "violation_id", None),
+            )
+            return
         self._ensure_alert_worker()
         try:
             self._alert_queue.put_nowait(violation)
@@ -675,7 +707,19 @@ class CameraManager:
                 )
                 if violations:
                     evidence = annotate_frame(frame, display_detections, [])
-                    await self._handle_violations(entry, violations, evidence)
+                    try:
+                        await self._handle_violations(entry, violations, evidence)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception as exc:
+                        # A full disk, a locked DB or a rejected frame write is not a
+                        # reason to stop watching this camera for the rest of the
+                        # deployment: record it and keep processing frames.
+                        logger.error(
+                            "Camera %d violation handling failed (%s); continuing",
+                            camera_id,
+                            type(exc).__name__,
+                        )
 
                 show_alert = time.time() < entry.alert_sent_until
                 display_counts = self._compute_counts(display_detections)
@@ -839,6 +883,23 @@ class CameraManager:
 
     def active_count(self) -> int:
         return sum(1 for cid in self._entries if self.is_running(cid))
+
+    def health_snapshot(self) -> dict:
+        """Enough for a readiness probe: are the workers up and are frames moving?
+
+        Deliberately free of camera names, URLs and error text.
+        """
+        entries = list(self._entries.values())
+        running = sum(1 for cid in self._entries if self.is_running(cid))
+        tasks_alive = sum(1 for e in entries if e.task is not None and not e.task.done())
+        return {
+            "workers": len(entries),
+            "worker_tasks_alive": tasks_alive,
+            "cameras_running": running,
+            "alert_worker": self._alert_task is not None and not self._alert_task.done(),
+            "alert_queue_depth": self._alert_queue.qsize(),
+            "degraded": len(entries) > 0 and running == 0,
+        }
 
     def counts_snapshot(self) -> dict[str, dict]:
         return {
