@@ -74,6 +74,19 @@ def negative_threshold(display_confidence: float | None = None) -> float:
     return max(display, settings.DETECTION_NEGATIVE_CONFIDENCE)
 
 
+def _within_association_distance(item, person) -> bool:
+    """Keep the historical unbounded behaviour unless a ratio is configured.
+
+    A configured ratio limits the centre-to-centre distance to that multiple of the
+    person's larger side, so equipment far from every worker is not attributed to one.
+    """
+    ratio = settings.ASSOCIATION_MAX_DISTANCE_RATIO
+    if ratio <= 0:
+        return True
+    size = max(person.x2 - person.x1, person.y2 - person.y1)
+    return math.sqrt(_distance_squared(item, person)) <= ratio * size
+
+
 def resolve_ppe_conflicts(
     detections: list[Detection], *, display_confidence: float | None = None
 ) -> list[Detection]:
@@ -120,7 +133,8 @@ def resolve_ppe_conflicts(
                     -i,
                 ),
             )
-            d.person_index = owner
+            if _within_association_distance(d, people[owner]):
+                d.person_index = owner
         buckets[(d.person_index, _RULE_FOR_CLASS[d.class_name][0])].append(index)
     suppressed: set[int] = set()
     for indices in buckets.values():
