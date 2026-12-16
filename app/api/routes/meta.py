@@ -69,7 +69,12 @@ def system_meta(request: Request, user: User = Depends(get_current_user)):
         # The DVR families a plant is likely to already own, with the channel path each
         # one uses. The form builds the URL from these; nobody has to type a path.
         "dvr_vendors": [
-            {"key": vendor.key, "label": vendor.label, "note": vendor.note}
+            {
+                "key": vendor.key,
+                "label": vendor.label,
+                "note": vendor.note,
+                "covers": vendor.covers,
+            }
             for vendor in VENDORS.values()
         ],
         "stream_profiles": ["main", "sub"],

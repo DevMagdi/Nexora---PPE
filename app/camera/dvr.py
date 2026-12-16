@@ -41,6 +41,9 @@ class DvrVendor:
     note: str
     main_path: str
     sub_path: str
+    # The sub-brands this family covers, named in the form so an installer standing in
+    # front of a HiLook or a CP Plus box can see his device before opening anything.
+    covers: str = ""
     # What the vendor does on the wire that an installer will meet. Kept next to the
     # paths so the emulator and the product agree about the same family.
     auth: str = "digest"
@@ -52,11 +55,12 @@ VENDORS: dict[str, DvrVendor] = {
         key="hikvision",
         label="Hikvision / HiLook / Ezviz (DVR أو NVR)",
         note=(
-            "القناة 1 = /Streaming/Channels/101 على الستريم الرئيسي و102 على الفرعي. "
+            "القناة 1 = /Streaming/Channels/101 على البث الرئيسي و102 على الفرعي. "
             "المصادقة Digest، والجهاز يعلن ساعته في رده."
         ),
         main_path="/Streaming/Channels/{ch_main}",
         sub_path="/Streaming/Channels/{ch_sub}",
+        covers="HiLook وEzviz",
         auth="digest",
         sends_date=True,
     ),
@@ -69,6 +73,7 @@ VENDORS: dict[str, DvrVendor] = {
         ),
         main_path="/cam/realmonitor?channel={ch}&subtype=0",
         sub_path="/cam/realmonitor?channel={ch}&subtype=1",
+        covers="CP Plus وGrandstream",
         auth="basic",
         sends_date=False,
     ),
@@ -81,6 +86,7 @@ VENDORS: dict[str, DvrVendor] = {
         ),
         main_path="/media/video{video_main}",
         sub_path="/media/video{video_sub}",
+        covers="UNV",
         auth="digest",
         sends_date=True,
     ),

@@ -119,7 +119,7 @@ def test_a_missing_site_or_zone_does_not_produce_an_empty_label():
 
 def test_clock_drift_is_stated_with_its_size_and_direction():
     assert "متأخرة" in format_drift(-185)
-    assert "3 دقيقة" in format_drift(-185)
+    assert "3 دقائق" in format_drift(-185)
     assert "متقدمة" in format_drift(95)
 
 
@@ -193,7 +193,7 @@ def test_a_small_stream_is_named_as_the_substream_problem_it_is():
     tracker = make_tracker()
     events = tracker.note_frame(0.0, 640, 360)
     assert len(events) == 1 and events[0].kind == "low_resolution"
-    assert "640×360" in events[0].message and "الستريم الرئيسي" in events[0].message
+    assert "640×360" in events[0].message and "البث الرئيسي" in events[0].message
     assert tracker.state(0.0) == "degraded"
     # The same resolution is not announced again every frame.
     assert tracker.note_frame(1.0, 640, 360) == []
@@ -336,7 +336,7 @@ async def test_a_substream_url_submitted_as_main_is_refused(test_client, dvr_pol
     response = await test_client.post(
         "/api/v1/cameras",
         json={
-            "name": "خطأ في الستريم",
+            "name": "خطأ في البث",
             "source_type": "dvr",
             "source_uri": build_dvr_uri("hikvision", "192.168.10.40", None, 1, "sub"),
             "dvr_vendor": "hikvision",

@@ -58,6 +58,13 @@ export default function CameraForm({
   const network = !["file", "usb"].includes(kind)
   const isDvr = kind === "dvr"
   const dvrUri = isDvr ? buildDvrUri(dvrVendor, uri, port, dvrChannel, dvrStream) : ""
+  // What ships if the API call fails must still name every family an installer owns.
+  const dvrVendors =
+    meta?.dvr_vendors ?? [
+      { key: "hikvision", label: "Hikvision / HiLook / Ezviz", covers: "HiLook وEzviz" },
+      { key: "dahua", label: "Dahua / CP Plus / Grandstream", covers: "CP Plus وGrandstream" },
+      { key: "uniview", label: "Uniview (UNV)", covers: "UNV" },
+    ]
   const http = kind === "http_mjpeg" || kind === "hls"
   const changedType = Boolean(camera && camera.source_type !== kind)
   const option = SOURCE_OPTIONS.find((item) => item.value === kind)!
@@ -229,63 +236,70 @@ export default function CameraForm({
       ) : (
         <div>
           {isDvr && (
-            <div className="mb-6 grid gap-6 sm:grid-cols-3">
-              <div>
-                <label htmlFor="camera-dvr-vendor" className="field-label">
-                  نوع جهاز التسجيل
-                </label>
-                <select
-                  id="camera-dvr-vendor"
-                  className="field"
-                  value={dvrVendor}
-                  onChange={(e) => setDvrVendor(e.target.value)}
-                >
-                  {(meta?.dvr_vendors ?? [
-                    { key: "hikvision", label: "Hikvision", note: "" },
-                    { key: "dahua", label: "Dahua", note: "" },
-                    { key: "uniview", label: "Uniview", note: "" },
-                  ]).map((vendor) => (
-                    <option key={vendor.key} value={vendor.key}>
-                      {/* The family name only: the long label is clipped inside a select. */}
-                      {vendor.label.split(" (")[0].split(" / ")[0]}
-                    </option>
+            <>
+              <fieldset className="mb-6 border-0 p-0">
+                <legend className="field-label mb-3">نوع جهاز التسجيل</legend>
+                {/* A list, not a dropdown: every family and the sub-brands it covers are
+                    visible at once, so an installer with a HiLook or a CP Plus box finds
+                    his device without opening anything. */}
+                <div className="grid gap-2" role="radiogroup" aria-label="نوع جهاز التسجيل">
+                  {dvrVendors.map((vendor) => (
+                    <label
+                      key={vendor.key}
+                      className={`dvr-vendor ${dvrVendor === vendor.key ? "is-selected" : ""}`}
+                    >
+                      <input
+                        type="radio"
+                        name="camera-dvr-vendor"
+                        value={vendor.key}
+                        checked={dvrVendor === vendor.key}
+                        onChange={() => setDvrVendor(vendor.key)}
+                        className="sr-only"
+                      />
+                      <span className="dvr-vendor-name">{vendor.label}</span>
+                      {vendor.covers && (
+                        <span className="dvr-vendor-covers">يشمل {vendor.covers}</span>
+                      )}
+                    </label>
                   ))}
-                </select>
+                </div>
+              </fieldset>
+              <div className="mb-6 grid gap-6 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="camera-dvr-channel" className="field-label">
+                    رقم القناة على الـDVR
+                  </label>
+                  <input
+                    id="camera-dvr-channel"
+                    className="field latin"
+                    dir="ltr"
+                    type="number"
+                    min={1}
+                    max={64}
+                    step={1}
+                    value={dvrChannel}
+                    onChange={(e) => setDvrChannel(Number(e.target.value))}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="camera-dvr-stream" className="field-label">
+                    البث
+                  </label>
+                  <select
+                    id="camera-dvr-stream"
+                    className="field"
+                    value={dvrStream}
+                    onChange={(e) => setDvrStream(e.target.value as "main" | "sub")}
+                  >
+                    {DVR_STREAM_OPTIONS.map((item) => (
+                      <option key={item.value} value={item.value}>
+                        {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div>
-                <label htmlFor="camera-dvr-channel" className="field-label">
-                  رقم القناة على الـDVR
-                </label>
-                <input
-                  id="camera-dvr-channel"
-                  className="field latin"
-                  dir="ltr"
-                  type="number"
-                  min={1}
-                  max={64}
-                  step={1}
-                  value={dvrChannel}
-                  onChange={(e) => setDvrChannel(Number(e.target.value))}
-                />
-              </div>
-              <div>
-                <label htmlFor="camera-dvr-stream" className="field-label">
-                  الستريم
-                </label>
-                <select
-                  id="camera-dvr-stream"
-                  className="field"
-                  value={dvrStream}
-                  onChange={(e) => setDvrStream(e.target.value as "main" | "sub")}
-                >
-                  {DVR_STREAM_OPTIONS.map((item) => (
-                    <option key={item.value} value={item.value}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
+            </>
           )}
           <label htmlFor="camera-uri" className="field-label">
             {isDvr
@@ -315,7 +329,7 @@ export default function CameraForm({
               </span>
               {dvrStream === "sub" && (
                 <span className="notice notice-error mt-3 block" role="alert">
-                  الستريم الفرعي يصغّر الشخص إلى نحو ثلث حجمه، والكشف عن بعد يتدهور معه. لا
+                  البث الفرعي يصغّر الشخص إلى نحو ثلث حجمه، والكشف عن بعد يتدهور معه. لا
                   تختره إلا للعرض.
                 </span>
               )}
@@ -326,7 +340,7 @@ export default function CameraForm({
               ? "لا نعرض الرابط أو المسار الأصلي. اترك الحقل فارغًا للاحتفاظ به؛ تغيير المصدر يوقف البث حتى تشغيله مجددًا."
               : network
                 ? isDvr
-                  ? "المسار يُبنى من نوع الجهاز ورقم القناة، والستريم الرئيسي هو الافتراضي. لا يلزم أن يعرف أحد على الموقع مسار RTSP."
+                  ? "المسار يُبنى من نوع الجهاز ورقم القناة، والبث الرئيسي هو الافتراضي. لا يلزم أن يعرف أحد على الموقع مسار RTSP."
                   : "العنوان وكل موارد HLS يجب أن تقع داخل القائمة المسموحة. لا تُقبل إعادة توجيه HTTP."
                 : "هذا مسار على الخادم وليس على جهاز المتصفح."}
           </p>

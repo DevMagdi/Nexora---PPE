@@ -161,7 +161,7 @@ export interface SystemMeta {
   max_video_seconds: number
   supported_source_types: CameraSourceType[]
   recommended_source_type: CameraSourceType
-  dvr_vendors?: { key: string; label: string; note: string }[]
+  dvr_vendors?: { key: string; label: string; note: string; covers?: string }[]
   rtsp_sources_enabled: boolean
   http_sources_enabled: boolean
   file_sources_enabled: boolean

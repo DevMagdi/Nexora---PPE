@@ -213,6 +213,33 @@
     background: var(--success-light);
     border-color: var(--success-border);
   }
+  /* The DVR family list: full names on as many lines as they need, never clipped. */
+  .dvr-vendor {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    padding: 11px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-control);
+    background: var(--navy-deep);
+    cursor: pointer;
+    line-height: 1.7;
+  }
+  .dvr-vendor-name {
+    font-size: 12px;
+    color: var(--text-soft);
+  }
+  .dvr-vendor-covers {
+    font-size: 10.5px;
+    color: var(--text-muted);
+  }
+  .dvr-vendor.is-selected {
+    border-color: var(--gold-hairline-focus);
+  }
+  .dvr-vendor.is-selected .dvr-vendor-name {
+    color: var(--gold-soft);
+  }
   .badge-danger {
     color: var(--destructive);
     background: var(--destructive-light);

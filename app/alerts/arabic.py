@@ -137,6 +137,29 @@ def render_health_message(
     return "\n".join(line for line in lines if line)
 
 
+# Arabic counts the noun, and the noun changes with the number: one, two, three to ten,
+# and eleven and above take different forms. `3 دقيقة` reads as a mistake to the plant
+# manager who is the reader of every one of these messages.
+_UNITS: dict[str, tuple[str, str, str, str]] = {
+    "second": ("ثانية واحدة", "ثانيتان", "ثوانٍ", "ثانية"),
+    "minute": ("دقيقة واحدة", "دقيقتان", "دقائق", "دقيقة"),
+    "hour": ("ساعة واحدة", "ساعتان", "ساعات", "ساعة"),
+}
+
+
+def counted(count: int, unit: str) -> str:
+    """`3 دقائق`, `دقيقتان`, `12 ثانية`: a number with the noun form it requires."""
+    one, two, few, many = _UNITS[unit]
+    if count == 1:
+        return one
+    if count == 2:
+        return two
+    remainder = count % 100
+    if 3 <= remainder <= 10:
+        return f"{count} {few}"
+    return f"{count} {many}"
+
+
 def format_drift(seconds: float) -> str:
     """`ساعة الجهاز متقدمة 3 دقائق و12 ثانية` — size and direction, never a raw float."""
     total = int(round(abs(seconds)))
@@ -144,11 +167,11 @@ def format_drift(seconds: float) -> str:
     hours, minutes = divmod(minutes, 60)
     parts = []
     if hours:
-        parts.append(f"{hours} ساعة")
+        parts.append(counted(hours, "hour"))
     if minutes:
-        parts.append(f"{minutes} دقيقة")
+        parts.append(counted(minutes, "minute"))
     if secs or not parts:
-        parts.append(f"{secs} ثانية")
+        parts.append(counted(secs, "second"))
     direction = "متقدمة" if seconds > 0 else "متأخرة"
     return f"ساعة الجهاز {direction} عن ساعة الخادم بـ {' و'.join(parts)}"
 
@@ -156,12 +179,20 @@ def format_drift(seconds: float) -> str:
 def format_duration(seconds: float) -> str:
     total = int(max(0, round(seconds)))
     if total < 60:
-        return f"{total} ثانية"
+        return counted(total, "second")
     minutes, secs = divmod(total, 60)
     if minutes < 60:
-        return f"{minutes} دقيقة" if not secs else f"{minutes} دقيقة و{secs} ثانية"
+        return (
+            counted(minutes, "minute")
+            if not secs
+            else (f"{counted(minutes, 'minute')} و{counted(secs, 'second')}")
+        )
     hours, minutes = divmod(minutes, 60)
-    return f"{hours} ساعة" if not minutes else f"{hours} ساعة و{minutes} دقيقة"
+    return (
+        counted(hours, "hour")
+        if not minutes
+        else (f"{counted(hours, 'hour')} و{counted(minutes, 'minute')}")
+    )
 
 
 __all__ = [
@@ -169,6 +200,7 @@ __all__ = [
     "HEALTH_KIND_LABELS",
     "SITE_TIMEZONE",
     "VIOLATION_LABELS",
+    "counted",
     "format_drift",
     "format_duration",
     "format_site_time",

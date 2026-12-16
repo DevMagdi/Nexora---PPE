@@ -9,7 +9,7 @@ import ZoneEditor from "@/cameras/ZoneEditor"
 import { CONNECTION_LABEL, SOURCE_LABEL, sourceIsBusy } from "@/cameras/sources"
 import { getErrorMessage } from "@/lib/utils"
 import { confirmCameraView, deleteCamera, startCamera, stopCamera } from "@/lib/api"
-import { RULE_LABEL, num } from "@/lib/formatters"
+import { RULE_LABEL, cameraCount } from "@/lib/formatters"
 import type { Camera, CameraHealthState, Site, SystemMeta } from "@/types"
 
 const HEALTH_LABEL: Record<CameraHealthState, string> = {
@@ -88,7 +88,7 @@ export default function CamerasPage({
           />
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-muted-foreground">{num(cameras.length)} كاميرا</span>
+          <span className="text-xs text-muted-foreground">{cameraCount(cameras.length)}</span>
           {canOperate && (
             <Button onClick={() => setForm("new")}>
               <Plus />
@@ -272,7 +272,7 @@ export default function CamerasPage({
         open={form !== null}
         onClose={() => setForm(null)}
         title={form === "new" ? "إضافة مصدر كاميرا" : "إعدادات الكاميرا"}
-        description="اختر نوع المصدر أولًا. RTSP هو الافتراضي للإنتاج؛ ملف الفيديو وUSB للتجربة."
+        description="اختر نوع المصدر أولًا. قناة الـDVR هي الخيار الافتراضي للمصانع التي عندها أجهزة تسجيل؛ وRTSP للكاميرا التي تبث مباشرة. ملف الفيديو وUSB للتجربة فقط."
       >
         {form && (
           <CameraForm

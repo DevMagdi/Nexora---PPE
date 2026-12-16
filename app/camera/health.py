@@ -116,8 +116,8 @@ class HealthTracker:
                         severity=SEVERITY_WARNING,
                         message=(
                             f"دقة الفيديو الواصلة {self.width}×{self.height}، وهي أقل من "
-                            f"{self.min_width}×{self.min_height}. استخدم الستريم الرئيسي من "
-                            "الـDVR: الستريم الفرعي يصغّر الشخص إلى نحو ثلث حجمه، "
+                            f"{self.min_width}×{self.min_height}. استخدم البث الرئيسي من "
+                            "الـDVR: البث الفرعي يصغّر الشخص إلى نحو ثلث حجمه، "
                             "وتقل معه نسبة كشف المخالفات."
                         ),
                         details={"width": self.width, "height": self.height},
@@ -244,7 +244,7 @@ class HealthTracker:
             found.append("تغيّرت زاوية التصوير: المناطق المرسومة تحتاج تأكيدًا قبل احتساب المخالفات.")
         if self._low_resolution_reported is not None:
             found.append(
-                f"دقة الفيديو {self.width}×{self.height} أقل من المطلوب؛ استخدم الستريم الرئيسي."
+                f"دقة الفيديو {self.width}×{self.height} أقل من المطلوب؛ استخدم البث الرئيسي."
             )
         if self.drift is not None and abs(self.drift) >= self.drift_warn_seconds:
             found.append(f"{format_drift(self.drift)}؛ اضبط ساعة الـDVR.")
