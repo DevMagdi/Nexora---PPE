@@ -38,6 +38,26 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      # Readiness, not liveness: this asks the database and the camera workers, so a
+      # container that is up but cannot serve is reported unhealthy instead of "running".
+      test:
+        - CMD
+        - python
+        - -c
+        - |
+          import sys, urllib.request
+          try:
+              ok = urllib.request.urlopen("http://127.0.0.1:8000/api/v1/ready", timeout=5).status == 200
+          except Exception:
+              ok = False
+          sys.exit(0 if ok else 1)
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 180s
+    security_opt:
+      - no-new-privileges:true
     networks:
       cameras:
         gw_priority: 100

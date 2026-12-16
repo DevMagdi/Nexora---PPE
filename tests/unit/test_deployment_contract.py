@@ -33,6 +33,19 @@ def test_deployment_mounts_fail_closed_without_creating_a_fake_checkpoint_direct
     assert production["networks"]["edge"]["internal"]
 
 
+def test_the_app_container_is_probed_for_readiness_not_just_liveness():
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text())
+    healthcheck = compose["services"]["app"].get("healthcheck")
+
+    assert healthcheck is not None, "a deployed container needs a healthcheck"
+    probe = " ".join(healthcheck["test"])
+    # /health only proves the process answers; /ready asks the database and the workers.
+    assert "/api/v1/ready" in probe
+    assert healthcheck["retries"] >= 2
+    # model load plus migrations at a client site can take a while on first boot
+    assert healthcheck.get("start_period")
+
+
 def test_real_environment_template_generates_a_valid_industrial_configuration(
     tmp_path, monkeypatch
 ):
