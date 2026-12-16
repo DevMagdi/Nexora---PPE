@@ -134,3 +134,45 @@ def test_camera_mode_resolution() -> None:
     assert camera_mode([Zone(WORK_ZONE, SQUARE)], WHOLE_FRAME) == "zoned"
     with pytest.raises(ValueError, match="Unknown camera zone mode"):
         camera_mode([], "sometimes")
+
+
+@pytest.mark.anyio
+async def test_start_camera_forwards_zones_to_the_worker(monkeypatch) -> None:
+    """The API passed zones in, and the worker never saw them: the zone was accepted,
+    stored, and ignored. This pins the hand-off, which no unit test of apply_zones can."""
+    from unittest.mock import AsyncMock, MagicMock
+
+    from app.camera.manager import CameraManager
+
+    manager = CameraManager(detector=MagicMock())
+    captured = {}
+
+    async def fake_launch(camera_id, source_type, source_uri, enabled_classes=None, **kwargs):
+        captured.update(kwargs)
+        return True
+
+    monkeypatch.setattr(manager, "_launch_camera", fake_launch)
+    monkeypatch.setattr(manager, "_wait_for_first_frame", AsyncMock(return_value=False))
+    zone = Zone(WORK_ZONE, LEFT_HALF)
+
+    # The worker reports "no frame yet", which start_camera turns into a refusal; the
+    # hand-off is what this test pins, so the raise is expected and ignored.
+    with pytest.raises(ValueError):
+        await manager.start_camera(
+            7, "file", "/downloads/real-input/site-only.mp4", [], zones=[zone]
+        )
+
+    assert captured["zones"] == [zone]
+    assert captured["zone_mode"] == "whole_frame"
+
+
+def test_a_head_with_no_person_box_anywhere_near_it_is_dropped() -> None:
+    """Zone gating needs an anchor. A bare head whose person the model missed cannot be
+    placed inside a zone, so it is dropped rather than guessed - the trade-off is that
+    recall on bare heads now depends on Person recall, and a camera with no zone at all
+    (mode whole_frame) is the only path that keeps unanchored negatives."""
+    zones = [Zone(WORK_ZONE, normalize_polygon([[0, 0], [1, 0], [1, 1], [0, 1]]))]
+    head = no_hardhat(90, 100, 150, 160)
+    assert apply_zones([head], zones, 640, 640, SILENT) == []
+    # The same head is still reported by a grandfathered camera that has no zones.
+    assert len(apply_zones([head], [], 640, 640, WHOLE_FRAME)) == 1

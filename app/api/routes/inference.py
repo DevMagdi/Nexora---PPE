@@ -186,6 +186,10 @@ async def upload_video(
             source_uri=uri,
             site_id=site_id,
             enabled_classes=rules,
+            # An uploaded clip is a one-off analysis the operator explicitly asked for,
+            # not a live camera watching a work area, so it keeps the whole-frame rule.
+            # Zoning applies to live cameras, where an unzoned camera stays silent.
+            zone_mode="whole_frame",
         )
         db.add(camera)
         await db.flush()

@@ -168,6 +168,10 @@ def apply_zones(
             continue
         if mode == SILENT:
             continue
+        # Deliberately geometric: Detection.person_index indexes the pre-resolve list, so
+        # reading it here would silently point at the wrong box. A negative detection with
+        # no person box over or around it is dropped, which is the honest answer: with no
+        # person there is nothing to place inside a zone.
         person = owning_person(detection, persons)
         if person is None:
             continue

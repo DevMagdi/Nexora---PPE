@@ -25,7 +25,7 @@ from app.core.logging import get_logger
 from app.core.postprocess import resolve_ppe_conflicts
 from app.core.ppe import canonical_class_name, display_classes, sanitize_enabled_classes
 from app.core.violation_checker import ViolationChecker, apply_persist_floor
-from app.core.zones import apply_zones
+from app.core.zones import Zone, apply_zones, normalize_polygon
 from app.db.repository import record_alert_log, save_violation
 
 logger = get_logger(__name__)
@@ -118,7 +118,7 @@ class CameraManager:
         try:
             from sqlalchemy import select
 
-            from app.db.models import Camera
+            from app.db.models import Camera, CameraZone
             from app.db.session import AsyncSessionLocal
 
             async with AsyncSessionLocal() as session:
@@ -126,9 +126,18 @@ class CameraManager:
                     select(Camera).where(Camera.is_active == True)  # noqa: E712
                 )
                 cameras = result.scalars().all()
+                zone_result = await session.execute(
+                    select(CameraZone).where(CameraZone.is_enabled == True)  # noqa: E712
+                )
+                zones_by_camera: dict[int, list] = {}
+                for row in zone_result.scalars().all():
+                    zones_by_camera.setdefault(row.camera_id, []).append(
+                        Zone(kind=row.kind, polygon=normalize_polygon(row.polygon))
+                    )
         except Exception as exc:
             logger.warning("Could not load active cameras from DB: %s", exc)
             cameras = []
+            zones_by_camera = {}
 
         for cam in cameras:
             try:
@@ -138,6 +147,8 @@ class CameraManager:
                     effective_source_uri(cam),
                     cam.enabled_classes,
                     **({"auth_mode": cam.auth_mode} if cam.auth_mode != "basic" else {}),
+                    zones=zones_by_camera.get(cam.id, []),
+                    zone_mode=getattr(cam, "zone_mode", "whole_frame"),
                 )
                 if not opened:
                     await self._record_camera_error(cam.id, self.get_last_error(cam.id))
@@ -377,6 +388,8 @@ class CameraManager:
             source_uri,
             enabled_classes,
             **({"auth_mode": auth_mode} if auth_mode != "basic" else {}),
+            zones=zones,
+            zone_mode=zone_mode,
         ):
             return False
 
