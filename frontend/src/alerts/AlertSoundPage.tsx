@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
-import { Check, Play, RotateCcw, Volume2, VolumeX } from "lucide-react"
+import { Check, ChevronDown, Play, RotateCcw, Volume2, VolumeX } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ErrorPanel, Loading } from "@/components/Feedback"
+import Modal from "@/components/Modal"
 import { useAlertSoundSettings } from "@/hooks/useNexora"
 import { clearAlertSound, saveAlertSound } from "@/lib/api"
 import { getErrorMessage } from "@/lib/utils"
@@ -23,6 +24,20 @@ const SOURCE_LABEL: Record<EffectiveSound["source"], string> = {
   default: "افتراضي المنصة",
   builtin: "الافتراضي المدمج",
 }
+
+function soundLabel(settings: AlertSoundSettings, sound: string): string {
+  return settings.sounds.find((option) => option.key === sound)?.label_ar ?? sound
+}
+function sourceText(
+  source: EffectiveSound["source"],
+  names: { site?: string; camera?: string },
+): { title: string; detail: string } {
+  if (source === "camera") return { title: "مخصّص على هذه الكاميرا", detail: names.camera ?? "" }
+  if (source === "site") return { title: "موروث من تخصيص الموقع", detail: names.site ?? "" }
+  if (source === "default") return { title: "موروث من افتراضي المنصة", detail: "كل المواقع" }
+  return { title: "الافتراضي المدمج", detail: "لم يُخصَّص بعد" }
+}
+
 const SCOPES: { key: AlertSoundScope; label: string }[] = [
   { key: "default", label: "الافتراضي" },
   { key: "site", label: "موقع" },
@@ -72,6 +87,7 @@ export default function AlertSoundPage({
   const [scope, setScope] = useState<AlertSoundScope>("default")
   const [siteId, setSiteId] = useState<number | null>(sites[0]?.id ?? null)
   const [cameraId, setCameraId] = useState<number | null>(cameras[0]?.id ?? null)
+  const [picker, setPicker] = useState<string | null>(null)
 
   const activeTarget = scope === "site" ? siteId : scope === "camera" ? cameraId : null
   const canEdit =
@@ -261,6 +277,14 @@ export default function AlertSoundPage({
                 const enabled = override?.enabled ?? effective.enabled
                 const busy = save.isPending || clear.isPending
                 const unsupported = alert.supported === false
+                const cameraSiteId = cameras.find((item) => item.id === cameraId)?.site_id ?? null
+                const siteName =
+                  sites.find((item) => item.id === (scope === "camera" ? cameraSiteId : siteId))
+                    ?.name ?? ""
+                const source = sourceText(effective.source, {
+                  site: siteName,
+                  camera: cameras.find((item) => item.id === cameraId)?.name,
+                })
                 return (
                   <tr key={alert.key}>
                     <td>
@@ -270,23 +294,18 @@ export default function AlertSoundPage({
                       </div>
                     </td>
                     <td>
-                      <select
-                        dir="rtl"
-                        lang="ar"
-                        className="field !h-9 min-w-56"
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="min-w-56 justify-between"
                         aria-label={`صوت ${alert.label_ar}`}
-                        value={sound}
+                        aria-haspopup="dialog"
                         disabled={unsupported || !override || !canEdit || busy}
-                        onChange={(event) =>
-                          change(alert.key, { sound, enabled }, { sound: event.target.value })
-                        }
+                        onClick={() => setPicker(alert.key)}
                       >
-                        {settings.sounds.map((option) => (
-                          <option key={option.key} value={option.key} dir="rtl" lang="ar">
-                            {option.label_ar}
-                          </option>
-                        ))}
-                      </select>
+                        <span>{soundLabel(settings, sound)}</span>
+                        <ChevronDown />
+                      </Button>
                     </td>
                     <td>
                       <Button
@@ -309,9 +328,20 @@ export default function AlertSoundPage({
                         </span>
                       )}
                     </td>
-                    <td className="text-[11px] text-muted-foreground">
-                      {unsupported ? "—" : SOURCE_LABEL[effective.source]}
-                      {!override && <p className="mt-1 text-[10px] text-muted-foreground">موروث</p>}
+                    <td>
+                      {unsupported ? (
+                        <span className="text-[11px] text-muted-foreground">—</span>
+                      ) : (
+                        <div
+                          className={`source-cell ${override ? "source-cell-own" : ""}`}
+                          title={SOURCE_LABEL[effective.source]}
+                        >
+                          <span className="source-cell-title">
+                            {override ? "مخصّص هنا" : source.title}
+                          </span>
+                          {!override && <span className="source-cell-detail">{source.detail}</span>}
+                        </div>
+                      )}
                     </td>
                     <td>
                       {unsupported ? (
@@ -369,6 +399,66 @@ export default function AlertSoundPage({
           </table>
         </div>
       </div>
+
+      <Modal
+        open={picker !== null}
+        onClose={() => setPicker(null)}
+        title={`صوت: ${rows.find((item) => item.key === picker)?.label_ar ?? ""}`}
+        description="اختر النغمة التي تُشغَّل لهذا النوع من الإنذارات. كل نغمة مولّدة داخل المشروع، والمعاينة تعمل على هذا الجهاز."
+      >
+        <div className="space-y-2">
+          {settings.sounds.map((option) => {
+            const row = rows.find((item) => item.key === picker)
+            const currentSound =
+              findOverride(settings, scope, activeTarget, picker ?? "")?.sound ??
+              (picker ? scopeEffective(settings, scope, activeTarget, picker).sound : "")
+            return (
+              <div
+                key={option.key}
+                className={`sound-option ${option.key === currentSound ? "sound-option-active" : ""}`}
+              >
+                <button
+                  type="button"
+                  className="sound-option-main"
+                  aria-label={option.label_ar}
+                  aria-pressed={option.key === currentSound}
+                  onClick={() => {
+                    if (!row || !picker) return
+                    const override = findOverride(settings, scope, activeTarget, picker)
+                    const enabled =
+                      override?.enabled ??
+                      scopeEffective(settings, scope, activeTarget, picker).enabled
+                    if (override) change(picker, override, { sound: option.key })
+                    else {
+                      save.mutate({
+                        scope,
+                        site_id: scope === "site" ? siteId : null,
+                        camera_id: scope === "camera" ? cameraId : null,
+                        alert_type: picker,
+                        sound: option.key,
+                        enabled,
+                      })
+                    }
+                    setPicker(null)
+                  }}
+                >
+                  <span className="sound-option-name">{option.label_ar}</span>
+                  <span className="sound-option-note">{option.description_ar}</span>
+                </button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`معاينة ${option.label_ar}`}
+                  onClick={() => playPreview(option.key)}
+                >
+                  <Play />
+                  معاينة
+                </Button>
+              </div>
+            )
+          })}
+        </div>
+      </Modal>
 
       <p className="text-[10px] leading-relaxed text-muted-foreground">
         الصوت يُشغَّل على شاشة المراقبة المفتوحة في هذا المتصفح. الأصوات مولّدة داخل المشروع (بدون

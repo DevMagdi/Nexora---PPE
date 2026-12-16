@@ -5,19 +5,23 @@ import { mockApi, navigate } from "./fixtures"
 async function openAlerts(page: import("@playwright/test").Page) {
   await page.goto("/")
   await navigate(page, "أصوات التنبيهات")
-  await expect(
-    page.getByRole("combobox", { name: "صوت بدون خوذة أمان", exact: true }),
-  ).toBeVisible()
+  await expect(soundButton(page, "بدون خوذة أمان")).toBeVisible()
 }
 
-function helmet(page: import("@playwright/test").Page) {
-  return page.getByRole("combobox", { name: "صوت بدون خوذة أمان", exact: true })
+function soundButton(page: import("@playwright/test").Page, alertLabel: string) {
+  return page.getByRole("button", { name: `صوت ${alertLabel}`, exact: true })
 }
-function vest(page: import("@playwright/test").Page) {
-  return page.getByRole("combobox", { name: "صوت بدون سترة عاكسة", exact: true })
+
+async function pick(page: import("@playwright/test").Page, alertLabel: string, sound: string) {
+  await soundButton(page, alertLabel).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole("button", { name: sound, exact: true }).click()
+  await expect(dialog).toBeHidden()
 }
-function helmetRow(page: import("@playwright/test").Page) {
-  return page.getByRole("row").filter({ hasText: "NO-Hardhat" })
+
+function row(page: import("@playwright/test").Page, alertKey: string) {
+  return page.getByRole("row").filter({ hasText: alertKey })
 }
 
 test("each alert type has its own sound, and a site or camera override changes one type only", async ({
@@ -26,60 +30,55 @@ test("each alert type has its own sound, and a site or camera override changes o
   await mockApi(page)
   await openAlerts(page)
 
-  // 1. Out of the box every alert type has its own sound, and nothing is
-  //    editable until it is explicitly customized at the current scope.
-  await expect(helmet(page)).toHaveValue("siren")
-  await expect(vest(page)).toHaveValue("chime")
-  await expect(helmet(page)).toBeDisabled()
-  await expect(helmetRow(page)).toContainText("الافتراضي المدمج")
+  // 1. Out of the box every alert type has its own sound, nothing is editable
+  //    until it is customized, and the inherited source is written out.
+  await expect(soundButton(page, "بدون خوذة أمان")).toContainText("إنذار صاعد")
+  await expect(soundButton(page, "بدون سترة عاكسة")).toContainText("نغمة صاعدة")
+  await expect(soundButton(page, "بدون خوذة أمان")).toBeDisabled()
+  await expect(row(page, "NO-Hardhat")).toContainText("الافتراضي المدمج")
+  await expect(row(page, "NO-Hardhat")).toContainText("لم يُخصَّص بعد")
 
-  // 1b. A rule the shipped checkpoint cannot raise is visible but not editable:
-  //     nobody configures a sound for an alert that can never fire.
-  const glovesRow = page.getByRole("row").filter({ hasText: "NO-Gloves" })
-  await expect(glovesRow).toContainText("غير مدعوم")
-  await expect(
-    glovesRow.getByRole("combobox", { name: "صوت بدون قفازات عمل", exact: true }),
-  ).toBeDisabled()
-  await expect(glovesRow).toContainText("الوزن الحالي لا يصدّر هذه الفئة")
-  await expect(glovesRow.getByRole("button", { name: "تخصيص هنا" })).toHaveCount(0)
+  // 1b. A rule the shipped checkpoint cannot raise is visible but not editable.
+  const gloves = row(page, "NO-Gloves")
+  await expect(gloves).toContainText("غير مدعوم")
+  await expect(soundButton(page, "بدون قفازات عمل")).toBeDisabled()
+  await expect(gloves).toContainText("الوزن الحالي لا يصدّر هذه الفئة")
+  await expect(gloves.getByRole("button", { name: "تخصيص هنا" })).toHaveCount(0)
 
   // 2. Tenant default: the helmet gets a new sound, the vest keeps its own.
-  await helmetRow(page).getByRole("button", { name: "تخصيص هنا" }).click()
-  await expect(helmet(page)).toBeEnabled()
-  await helmet(page).selectOption("beep")
-  await expect(helmet(page)).toHaveValue("beep")
-  await expect(helmetRow(page)).toContainText("افتراضي المنصة")
-  await expect(vest(page)).toHaveValue("chime")
+  await row(page, "NO-Hardhat").getByRole("button", { name: "تخصيص هنا" }).click()
+  await expect(soundButton(page, "بدون خوذة أمان")).toBeEnabled()
+  await pick(page, "بدون خوذة أمان", "صفير ثلاثي")
+  await expect(soundButton(page, "بدون خوذة أمان")).toContainText("صفير ثلاثي")
+  await expect(row(page, "NO-Hardhat")).toContainText("مخصّص هنا")
+  await expect(soundButton(page, "بدون سترة عاكسة")).toContainText("نغمة صاعدة")
 
-  // 3. Site override: inherited from the tenant default until this site
-  //    chooses its own sound.
+  // 3. Site override: inherited from the tenant default until this site chooses.
   await page.getByRole("button", { name: "موقع", exact: true }).click()
-  await expect(helmet(page)).toHaveValue("beep")
-  await expect(helmetRow(page)).toContainText("افتراضي المنصة")
-  await helmetRow(page).getByRole("button", { name: "تخصيص هنا" }).click()
-  await helmet(page).selectOption("pulse")
-  await expect(helmet(page)).toHaveValue("pulse")
-  await expect(helmetRow(page)).toContainText("تخصيص الموقع")
-  await expect(vest(page)).toHaveValue("chime")
+  await expect(soundButton(page, "بدون خوذة أمان")).toContainText("صفير ثلاثي")
+  await expect(row(page, "NO-Hardhat")).toContainText("موروث من افتراضي المنصة")
+  await row(page, "NO-Hardhat").getByRole("button", { name: "تخصيص هنا" }).click()
+  await pick(page, "بدون خوذة أمان", "نبض منخفض")
+  await expect(soundButton(page, "بدون خوذة أمان")).toContainText("نبض منخفض")
+  await expect(row(page, "NO-Hardhat")).toContainText("مخصّص هنا")
+  await expect(soundButton(page, "بدون سترة عاكسة")).toContainText("نغمة صاعدة")
 
-  // 4. Camera override: the deepest scope wins, and it can silence this one
-  //    camera without touching the site or the other alert types.
+  // 4. Camera override: the deepest scope wins and can silence one camera.
   await page.getByRole("button", { name: "كاميرا", exact: true }).click()
-  await expect(helmet(page)).toHaveValue("pulse")
-  await expect(helmetRow(page)).toContainText("تخصيص الموقع")
-  await helmetRow(page).getByRole("button", { name: "تخصيص هنا" }).click()
-  await helmet(page).selectOption("alarm")
-  await expect(helmetRow(page)).toContainText("تخصيص الكاميرا")
-  await helmetRow(page).getByRole("button", { name: "كتم", exact: true }).click()
-  await expect(helmetRow(page)).toContainText("مكتوم")
-  await expect(vest(page)).toHaveValue("chime")
-  await expect(vest(page)).toBeDisabled()
+  await expect(soundButton(page, "بدون خوذة أمان")).toContainText("نبض منخفض")
+  await expect(row(page, "NO-Hardhat")).toContainText("موروث من تخصيص الموقع")
+  await expect(row(page, "NO-Hardhat")).toContainText("مصنع المنطقة الصناعية")
+  await row(page, "NO-Hardhat").getByRole("button", { name: "تخصيص هنا" }).click()
+  await pick(page, "بدون خوذة أمان", "إنذار متناوب")
+  await expect(row(page, "NO-Hardhat")).toContainText("مخصّص هنا")
+  await row(page, "NO-Hardhat").getByRole("button", { name: "كتم", exact: true }).click()
+  await expect(row(page, "NO-Hardhat")).toContainText("مكتوم")
+  await expect(soundButton(page, "بدون سترة عاكسة")).toContainText("نغمة صاعدة")
+  await expect(soundButton(page, "بدون سترة عاكسة")).toBeDisabled()
 
   // The confirmation toast would sit on top of the last row in the capture.
   await page.getByRole("button", { name: "إغلاق الإشعار" }).click()
   await expect(page.getByRole("status")).toHaveCount(0)
-  // Interactions scroll the wide table to the acted-on column; the capture
-  // should show the table from its start.
   await page.evaluate(() => {
     document
       .querySelectorAll<HTMLElement>(".overflow-x-auto")
@@ -90,6 +89,21 @@ test("each alert type has its own sound, and a site or camera override changes o
     path: `test-results/screenshots/alert-sounds-${info.project.name}.png`,
     fullPage: true,
   })
+})
+
+test("the sound picker lists every sound with a description and a preview", async ({ page }) => {
+  await mockApi(page)
+  await openAlerts(page)
+  await row(page, "NO-Hardhat").getByRole("button", { name: "تخصيص هنا" }).click()
+  await soundButton(page, "بدون خوذة أمان").click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toBeVisible()
+  for (const sound of ["نغمة صاعدة", "صفير ثلاثي", "إنذار صاعد", "نبض منخفض", "إنذار متناوب"])
+    await expect(dialog.getByRole("button", { name: sound, exact: true })).toBeVisible()
+  await expect(dialog).toContainText("ثلاث صفرات قصيرة متساوية")
+  await expect(dialog.getByRole("button", { name: "معاينة إنذار صاعد" })).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(dialog).toBeHidden()
 })
 
 test("the sound gate is explicit, remembered and accessible", async ({ page }) => {

@@ -358,6 +358,13 @@ export async function mockApi(
       })
     }
     if (path === "/alert-sounds") {
+      const optionDescriptions: Record<string, string> = {
+        chime: "نغمتان صاعدتان قصيرتان — مناسبة للتنبيه المتكرر غير الحرج.",
+        beep: "ثلاث صفرات قصيرة متساوية — واضحة في الضوضاء الصناعية.",
+        siren: "إنذار ممتد صاعد — للأخطار التي تحتاج انتباهًا فوريًا.",
+        pulse: "ثلاث نبضات منخفضة — لا تختلط بأصوات الورشة العالية.",
+        alarm: "نغمتان متبادلتان حادتان — أقوى تنبيه في القائمة.",
+      }
       const soundOptions = [
         {
           key: "chime",
@@ -379,7 +386,7 @@ export async function mockApi(
           label_en: "Alternating alarm",
           url: "/sounds/alarm.wav",
         },
-      ].map((option) => ({ ...option, description_ar: "نغمة مولّدة داخل المشروع." }))
+      ].map((option) => ({ ...option, description_ar: optionDescriptions[option.key] }))
       const unsupportedAlerts = options.unsupportedAlerts ?? ["NO-Gloves", "NO-Boot"]
       const alertTypes = [
         {

@@ -833,3 +833,53 @@
     transform: none;
   }
 }
+
+/* Alert sounds: the scope a row inherits from has to read at a glance. */
+.source-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--border);
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.source-cell-own {
+  border-inline-start-color: var(--gold);
+  color: var(--text);
+}
+.source-cell-title {
+  font-weight: 500;
+}
+.source-cell-detail {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.sound-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-item);
+  background: var(--navy-deep);
+}
+.sound-option-active {
+  border-color: var(--gold-hairline-focus);
+}
+.sound-option-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  text-align: start;
+  cursor: pointer;
+}
+.sound-option-name {
+  font-size: 13px;
+  color: var(--text);
+}
+.sound-option-note {
+  font-size: 11px;
+  color: var(--text-muted);
+}

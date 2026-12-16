@@ -70,9 +70,17 @@ DEFAULT_ALERT_SOUNDS: dict[str, str] = {
 # a rule and its alert type cannot drift apart.
 DETECTOR_ALERT_TYPES: tuple[str, ...] = tuple(config["negative"] for config in PPE_CLASSES.values())
 
-# Rules that do not come from a PPE class — zone intrusion, for example — are
-# registered here once, with their own labels, and every consumer (API, settings
-# screen, live player) picks them up without further change.
+# Alert types that are not a PPE class live here: one entry of
+# {violation_type: (label_ar, label_en)} and every consumer (API, settings
+# screen, live player) picks it up with no other change.
+#
+# It is empty on purpose. Work zones (app/core/zones.py) decide whether a PPE
+# violation counts at all — work/ignore polygons, whole_frame or silent per
+# camera — and never emit a violation type of their own, so there is no zone
+# alert to give a sound to. Adding one here before the detection path emits it
+# would put a sound in front of an operator for an alert that can never fire,
+# which is the same reason the settings screen disables rules the loaded
+# checkpoint does not export.
 EXTRA_ALERT_TYPES: dict[str, tuple[str, str]] = {}
 
 SCOPES = ("default", "site", "camera")
