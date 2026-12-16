@@ -35,6 +35,32 @@ def draw_text_with_background(
     cv2.putText(frame, text, (x, y), font, font_scale, color, thickness)
 
 
+def fit_letterbox(
+    frame: np.ndarray, max_width: int = 640, max_height: int = 480
+) -> np.ndarray:
+    """Fit the frame inside the preview box, keeping its aspect ratio.
+
+    Stretching a 16:9 camera into 4:3 squashes every box vertically, so the preview
+    showed a person shaped differently from the evidence frame saved on disk. Scaling
+    to fit and padding with black bars keeps geometry honest: one pixel in the preview
+    is the same shape as one pixel in the source.
+    """
+    height, width = frame.shape[:2]
+    if width <= 0 or height <= 0:
+        return np.zeros((max_height, max_width, 3), dtype=np.uint8)
+    scale = min(max_width / width, max_height / height)
+    new_width = max(1, min(max_width, round(width * scale)))
+    new_height = max(1, min(max_height, round(height * scale)))
+    resized = cv2.resize(frame, (new_width, new_height), interpolation=cv2.INTER_AREA)
+    if new_width == max_width and new_height == max_height:
+        return resized
+    canvas = np.zeros((max_height, max_width, 3), dtype=np.uint8)
+    top = (max_height - new_height) // 2
+    left = (max_width - new_width) // 2
+    canvas[top : top + new_height, left : left + new_width] = resized
+    return canvas
+
+
 def annotate_frame(
     frame: np.ndarray,
     detections: list[Detection],

@@ -19,7 +19,7 @@ from app.camera.source import CameraSource
 from app.camera.source_security import validate_camera_source
 from app.core.config import settings
 from app.core.detector import PPEDetector
-from app.core.frame_annotator import annotate_frame
+from app.core.frame_annotator import annotate_frame, fit_letterbox
 from app.core.inference_queue import InferenceQueue
 from app.core.logging import get_logger
 from app.core.postprocess import resolve_ppe_conflicts
@@ -741,8 +741,10 @@ class CameraManager:
                     stats_lines=self._stats_lines(display_counts),
                     show_alert_sent=show_alert,
                 )
-                resized = cv2.resize(annotated, (640, 480))
-                _, jpeg = cv2.imencode(".jpg", resized, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                # Letterbox, never stretch: the preview must keep the camera's geometry
+                # so a box drawn on it means the same thing as on the saved evidence.
+                preview = fit_letterbox(annotated, 640, 480)
+                _, jpeg = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 70])
                 entry.latest_frame = jpeg.tobytes()
                 entry.frame_seq += 1
                 entry.last_frame_at = time.monotonic()
