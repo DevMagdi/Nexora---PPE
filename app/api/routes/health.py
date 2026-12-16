@@ -53,6 +53,40 @@ async def ready(request: Request):
     return body
 
 
+@router.get("/metrics/prometheus")
+async def metrics_prometheus(
+    request: Request,
+    user: User = Depends(require_roles("admin")),
+):
+    """The same numbers in the Prometheus text exposition format.
+
+    Added beside `/metrics`, which keeps its JSON shape: anything already scraping it
+    keeps working, and a Prometheus scrape config can point here instead.
+    """
+    from fastapi.responses import PlainTextResponse
+
+    manager: CameraManager = get_camera_manager(request)
+    snapshot = manager.health_snapshot()
+    counts = manager.counts_snapshot()
+    lines = [
+        "# HELP mantik_cameras_workers Camera workers known to the manager",
+        "# TYPE mantik_cameras_workers gauge",
+        f"mantik_cameras_workers {snapshot['workers']}",
+        "# HELP mantik_cameras_running Cameras currently delivering fresh frames",
+        "# TYPE mantik_cameras_running gauge",
+        f"mantik_cameras_running {snapshot['cameras_running']}",
+        "# HELP mantik_alert_queue_depth Alerts waiting to be sent",
+        "# TYPE mantik_alert_queue_depth gauge",
+        f"mantik_alert_queue_depth {snapshot['alert_queue_depth']}",
+    ]
+    for camera_id, camera_counts in sorted(counts.items()):
+        for name, value in sorted(camera_counts.items()):
+            lines.append(
+                f'mantik_detections{{camera="{camera_id}",class="{name}"}} {value}'
+            )
+    return PlainTextResponse("\n".join(lines) + "\n", media_type="text/plain; version=0.0.4")
+
+
 @router.get("/metrics")
 async def metrics(
     request: Request,

@@ -76,6 +76,16 @@ services:
       - encrypted_backups:/var/nexora/backups
     security_opt:
       - no-new-privileges:true
+    # An unattended month must not let one container starve the host: the inference
+    # worker is CPU-bound and the model is the biggest consumer on the box.
+    deploy:
+      resources:
+        limits:
+          cpus: "${APP_CPU_LIMIT:-4.0}"
+          memory: ${APP_MEMORY_LIMIT:-4G}
+        reservations:
+          cpus: "0.50"
+          memory: 512M
     restart: unless-stopped
 
   db:
