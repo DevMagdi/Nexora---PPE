@@ -19,7 +19,7 @@ class DetectorDouble:
         return []
 
 
-async def test_retries_are_bounded_and_failure_isolated_to_one_source(monkeypatch):
+async def test_retries_keep_going_and_failure_is_isolated_to_one_source(monkeypatch):
     class MissingSource:
         connect = AsyncMock(return_value=True)
         read_frame = AsyncMock(side_effect=OSError("NeverLogThisPassword"))
@@ -32,15 +32,23 @@ async def test_retries_are_bounded_and_failure_isolated_to_one_source(monkeypatc
     monkeypatch.setattr(settings, "CAMERA_MAX_READ_FAILURES", 1)
     monkeypatch.setattr(settings, "CAMERA_RECONNECT_ATTEMPTS", 2)
     monkeypatch.setattr(settings, "CAMERA_RECONNECT_DELAY_SECONDS", 0)
+    monkeypatch.setattr(settings, "CAMERA_RECOVERY_BACKOFF_MAX_SECONDS", 1)
     monkeypatch.setattr(settings, "FRAME_READ_RETRY_DELAY_SECONDS", 0)
     assert await manager._launch_camera(4, "http_mjpeg", "http://camera.test/media/video.mjpg")
-    await asyncio.wait_for(manager._entries[4].task, timeout=1)
-    assert source.connect.await_count == 3  # initial + two total reopen attempts
-    assert manager.get_connection_status(4) == "error"
+    entry = manager._entries[4]
+    # A dead source no longer ends the loop: it keeps reopening the source instead of
+    # staying dead until the service restarts.
+    deadline = asyncio.get_running_loop().time() + 2.0
+    while asyncio.get_running_loop().time() < deadline and source.connect.await_count < 5:
+        await asyncio.sleep(0.01)
+    assert source.connect.await_count >= 5  # initial open plus repeated reopen attempts
+    assert entry.task is not None and not entry.task.done()
+    assert manager.get_connection_status(4) == "retrying"
     assert "NeverLogThisPassword" not in manager.get_last_error(4)
     assert manager.get_latest_frame(4) is None and manager.get_latest_counts(4) is None
     assert not manager.is_running(4)
     await manager.stop()
+    assert entry.task.done()
 
 
 async def test_a_transient_failure_clears_frames_counts_and_first_frame_gate(monkeypatch):

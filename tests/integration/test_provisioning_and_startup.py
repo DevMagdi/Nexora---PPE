@@ -249,8 +249,10 @@ def test_preflight_rejects_unified_weights_with_the_explicit_message(monkeypatch
     assert "Only approved weight Model/ppe.pt is allowed; unified weights are rejected." in error
 
 
-def test_preflight_accepts_only_the_ppe_pt_name(monkeypatch, capsys):
-    monkeypatch.setattr(settings, "PPE_MODEL_PATH", "Model/ppe.pt")
+def test_preflight_accepts_only_the_ppe_pt_name(monkeypatch, capsys, tmp_path):
+    # Point at a directory that is empty by construction: a provisioned installation
+    # does have Model/ppe.pt on disk, and this test must not depend on the checkout.
+    monkeypatch.setattr(settings, "PPE_MODEL_PATH", str(tmp_path / "Model" / "ppe.pt"))
     monkeypatch.setattr("sys.argv", ["app.model_check"])
     assert model_check.main() == 1  # weights are absent, but the name policy passes
     error = capsys.readouterr().err

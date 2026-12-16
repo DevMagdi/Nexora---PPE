@@ -5,6 +5,15 @@ import pytest
 from app.core.config import Settings
 
 
+def test_camera_recovery_defaults_allow_a_real_network_outage():
+    config = Settings(_env_file=None)
+    assert config.CAMERA_RECONNECT_ATTEMPTS == 5
+    assert config.CAMERA_RECONNECT_DELAY_SECONDS == pytest.approx(2.0)
+    assert config.CAMERA_RECOVERY_BACKOFF_MAX_SECONDS >= 30
+    # Fast budget: 5 attempts x 2 s is already longer than a brief blip.
+    assert config.CAMERA_RECONNECT_ATTEMPTS * config.CAMERA_RECONNECT_DELAY_SECONDS >= 10
+
+
 def test_industrial_defaults():
     config = Settings(_env_file=None)
     assert config.APP_ENV == "dev"

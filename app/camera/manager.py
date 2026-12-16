@@ -40,6 +40,7 @@ class _CameraEntry:
     last_frame_at: float = 0.0
     first_frame_ready: asyncio.Event = field(default_factory=asyncio.Event)
     reconnect_attempts: int = 0
+    recovery_attempts: int = 0
     consecutive_read_failures: int = 0
     last_read_warning_at: float = 0.0
     latest_counts: dict = field(default_factory=dict)
@@ -460,6 +461,50 @@ class CameraManager:
 
             await self._dispatcher.dispatch(violation)
 
+    async def _recover_source(self, entry: _CameraEntry, message: str) -> bool:
+        """Reopen a source that outlived the fast reconnect budget.
+
+        Runs until the source answers again or the camera is stopped, waiting longer
+        after each failure up to ``CAMERA_RECOVERY_BACKOFF_MAX_SECONDS``. A network
+        outage must not end the processing loop: once it ends, nothing restarts the
+        camera and it stays dead until an operator restarts the service.
+        """
+        camera_id = entry.camera_id
+        if not getattr(entry.source, "reconnect_allowed", True):
+            self._states[camera_id] = ("error", message)
+            return False
+
+        # A configured zero delay must not turn the recovery loop into a busy spin.
+        delay = max(settings.CAMERA_RECONNECT_DELAY_SECONDS, 0.05)
+        while True:
+            entry.recovery_attempts += 1
+            attempt = entry.recovery_attempts
+            self._states[camera_id] = ("retrying", message)
+            await asyncio.sleep(delay)
+            try:
+                connected = await entry.source.connect()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                connected = False
+                logger.warning(
+                    "Camera %d recovery attempt %d failed (%s)",
+                    camera_id,
+                    attempt,
+                    type(exc).__name__,
+                )
+                if isinstance(exc, SourceError):
+                    message = str(exc)
+                with contextlib.suppress(Exception):
+                    await entry.source.release()
+            if connected:
+                logger.info(
+                    "Camera %d source reopened after %d recovery attempt(s)", camera_id, attempt
+                )
+                return True
+            await self._broadcast(camera_id, {"source_status": "retrying"})
+            delay = min(delay * 2, settings.CAMERA_RECOVERY_BACKOFF_MAX_SECONDS)
+
     async def _process_loop(self, entry: _CameraEntry) -> None:
         camera_id = entry.camera_id
 
@@ -521,17 +566,22 @@ class CameraManager:
                                 if connected:
                                     break
                         if not connected:
-                            self._states[camera_id] = (
-                                "error",
-                                message + " توقّفت المحاولات؛ راجع المصدر ثم أعد التشغيل.",
-                            )
-                            break
+                            # The fast retries are spent. Keep trying in the background
+                            # instead of ending the loop: a camera that ends here never
+                            # comes back, because nothing restarts it.
+                            connected = await self._recover_source(entry, message)
+                            if not connected:
+                                break
                         entry.consecutive_read_failures = 0
                     await asyncio.sleep(settings.FRAME_READ_RETRY_DELAY_SECONDS)
                     continue
 
                 self._states[camera_id] = ("running", None)
-                if entry.consecutive_read_failures or entry.reconnect_attempts:
+                if (
+                    entry.consecutive_read_failures
+                    or entry.reconnect_attempts
+                    or entry.recovery_attempts
+                ):
                     if entry.consecutive_read_failures:
                         logger.info(
                             "Camera %d recovered frame input after %d failed read(s)",
@@ -544,10 +594,17 @@ class CameraManager:
                             camera_id,
                             entry.reconnect_attempts,
                         )
+                    if entry.recovery_attempts:
+                        logger.info(
+                            "Camera %d recovered after %d background attempt(s)",
+                            camera_id,
+                            entry.recovery_attempts,
+                        )
                     # A delivered frame proves the source works again, so a later outage
                     # starts from a fresh reconnect budget instead of an exhausted one.
                     entry.consecutive_read_failures = 0
                     entry.reconnect_attempts = 0
+                    entry.recovery_attempts = 0
 
                 inference_started = time.perf_counter()
                 detections = await self._inference.run(camera_id, frame)

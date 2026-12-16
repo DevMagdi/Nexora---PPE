@@ -92,15 +92,16 @@ async def test_camera_recovers_after_more_outages_than_the_reconnect_budget(monk
         await manager.stop_camera(1)
 
 
-async def test_reconnect_budget_is_still_enforced_within_a_single_outage(monkeypatch):
-    """Resetting on recovery must not turn the bounded retry into an endless loop."""
-    source = FlakySource(fail_on=set(range(1, 200)))
+async def test_a_source_that_never_answers_keeps_retrying_but_never_starts(monkeypatch):
+    """A dead source must not be reported as started, and the loop must not give up."""
+    source = FlakySource(fail_on=set(range(1, 10_000)))
     manager = manager_with_source(monkeypatch, source)
     monkeypatch.setattr(settings, "CAMERA_FIRST_FRAME_TIMEOUT_SECONDS", 2.0)
+    monkeypatch.setattr(settings, "CAMERA_RECOVERY_BACKOFF_MAX_SECONDS", 0.004)
 
-    with pytest.raises(ValueError, match="توقّفت المحاولات"):
+    with pytest.raises(ValueError):
         await manager.start_camera(2, "rtsp", "rtsp://192.168.10.20/live")
 
-    # One initial open plus exactly one reconnect attempt, never more.
-    assert source.connects == 2
+    # The fast budget is spent, then the background recovery keeps opening attempts.
+    assert source.connects > settings.CAMERA_RECONNECT_ATTEMPTS + 1
     assert source.reads >= 2

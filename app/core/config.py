@@ -120,8 +120,12 @@ class Settings(BaseSettings):
     USB_OPEN_TIMEOUT_SECONDS: float = Field(default=5.0, gt=0, le=15)
     USB_READ_TIMEOUT_SECONDS: float = Field(default=3.0, gt=0, le=10)
     CAMERA_MAX_READ_FAILURES: int = Field(default=3, ge=1, le=30)
-    CAMERA_RECONNECT_ATTEMPTS: int = Field(default=2, ge=0, le=5)
-    CAMERA_RECONNECT_DELAY_SECONDS: float = Field(default=1.0, ge=0, le=10)
+    CAMERA_RECONNECT_ATTEMPTS: int = Field(default=5, ge=0, le=5)
+    CAMERA_RECONNECT_DELAY_SECONDS: float = Field(default=2.0, ge=0, le=10)
+    # Once the fast retries above are spent the manager keeps trying in the background
+    # with a doubling delay, capped here. A camera must outlive an outage longer than
+    # the fast budget instead of staying dead until someone restarts the service.
+    CAMERA_RECOVERY_BACKOFF_MAX_SECONDS: float = Field(default=60.0, ge=1, le=3600)
     HLS_CACHE_MAX_MB: int = Field(default=128, ge=16, le=512)
     HLS_DECODE_FPS: float = Field(default=5.0, gt=0, le=15)
     CAMERA_CAPTURE_BUFFER_SIZE: int = 1
