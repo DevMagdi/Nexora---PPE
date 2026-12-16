@@ -151,12 +151,7 @@ def average_precision(records, class_name):
     if not gt_count:
         return None
     detections = sorted(
-        [
-            (det, record)
-            for record in records
-            for det in record["dets"]
-            if det["cls"] == class_name
-        ],
+        [(det, record) for record in records for det in record["dets"] if det["cls"] == class_name],
         key=lambda pair: -pair[0]["conf"],
     )
     true_positive, false_positive = [], []

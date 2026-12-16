@@ -95,3 +95,25 @@ def test_a_real_random_key_is_never_mistaken_for_a_placeholder():
     assert looks_like_placeholder("admin") is True
     # And a key that merely starts with those letters is a key, not a placeholder.
     assert looks_like_placeholder("xxxy7Qk9mQ2vT4rL8sN1bC6dF0gH3jK5pW") is False
+
+
+def test_a_genuine_production_key_containing_a_short_token_still_starts():
+    """A real key that happens to contain "xxx" must boot production, not be refused.
+
+    This is the customer-facing half of the flake: the same substring rule that made a
+    test fail once in twenty runs would have stopped a site from starting at all.
+    """
+    import base64
+
+    values = _production_values()
+    values["BACKUP_ENCRYPTION_KEY"] = base64.urlsafe_b64encode(b"xxx" + b"K" * 29).decode()
+    values["CAMERA_CREDENTIAL_KEY"] = base64.urlsafe_b64encode(b"todo" + b"Q" * 28).decode()
+    settings = Settings(_env_file=None, **values)
+    assert settings.BACKUP_ENCRYPTION_KEY.startswith("eHh4")
+    assert settings.CAMERA_CREDENTIAL_KEY
+
+    # The same keys written the way a person writes a placeholder are still refused.
+    refused = _production_values()
+    refused["BACKUP_ENCRYPTION_KEY"] = "xxx-backup-key"
+    with pytest.raises(ValidationError, match="BACKUP_ENCRYPTION_KEY"):
+        Settings(_env_file=None, **refused)

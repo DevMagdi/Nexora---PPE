@@ -19,7 +19,7 @@ chooses otherwise for a specific reason.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 MAIN_STREAM = "main"
 SUB_STREAM = "sub"
@@ -30,46 +30,59 @@ DEFAULT_DVR_PORT = 554
 
 @dataclass(frozen=True)
 class DvrVendor:
-    """One DVR/NVR family and the RTSP paths that select its two stream profiles."""
+    """One DVR/NVR family and the two RTSP path templates that select its streams.
+
+    Adding a family is one entry in this table and nothing else: the templates are
+    filled with the channel number, so no code has to know the vendor exists.
+    """
 
     key: str
     label: str
     note: str
     main_path: str
     sub_path: str
-    channel_in_query: bool = False
-
-
-def _hikvision_path(channel: int, profile: str) -> str:
-    return f"/Streaming/Channels/{channel}{'01' if profile == MAIN_STREAM else '02'}"
-
-
-def _uniview_path(channel: int, profile: str) -> str:
-    return f"/media/video{channel * 2 - 1 if profile == MAIN_STREAM else channel * 2}"
+    # What the vendor does on the wire that an installer will meet. Kept next to the
+    # paths so the emulator and the product agree about the same family.
+    auth: str = "digest"
+    sends_date: bool = True
 
 
 VENDORS: dict[str, DvrVendor] = {
     "hikvision": DvrVendor(
         key="hikvision",
         label="Hikvision / HiLook / Ezviz (DVR أو NVR)",
-        note="القناة 1 = /Streaming/Channels/101 على الستريم الرئيسي و102 على الفرعي.",
-        main_path=_hikvision_path(1, MAIN_STREAM),
-        sub_path=_hikvision_path(1, SUB_STREAM),
+        note=(
+            "القناة 1 = /Streaming/Channels/101 على الستريم الرئيسي و102 على الفرعي. "
+            "المصادقة Digest، والجهاز يعلن ساعته في رده."
+        ),
+        main_path="/Streaming/Channels/{ch_main}",
+        sub_path="/Streaming/Channels/{ch_sub}",
+        auth="digest",
+        sends_date=True,
     ),
     "dahua": DvrVendor(
         key="dahua",
         label="Dahua / CP Plus / جراند ستريم (XVR أو NVR)",
-        note="القناة تُحدَّد في الاستعلام: subtype=0 رئيسي وsubtype=1 فرعي.",
-        main_path="/cam/realmonitor?channel=1&subtype=0",
-        sub_path="/cam/realmonitor?channel=1&subtype=1",
-        channel_in_query=True,
+        note=(
+            "القناة تُحدَّد في الاستعلام: subtype=0 رئيسي وsubtype=1 فرعي. "
+            "المصادقة Basic، والجهاز لا يعلن ساعته، لذلك يظهر فرق التوقيت غير معروف."
+        ),
+        main_path="/cam/realmonitor?channel={ch}&subtype=0",
+        sub_path="/cam/realmonitor?channel={ch}&subtype=1",
+        auth="basic",
+        sends_date=False,
     ),
     "uniview": DvrVendor(
         key="uniview",
         label="Uniview (UNV)",
-        note="القناة 1 = /media/video1 رئيسي و/media/video2 فرعي.",
-        main_path=_uniview_path(1, MAIN_STREAM),
-        sub_path=_uniview_path(1, SUB_STREAM),
+        note=(
+            "القناة 1 = /media/video1 رئيسي و/media/video2 فرعي. "
+            "المصادقة Digest، والجهاز يعلن ساعته في رده."
+        ),
+        main_path="/media/video{video_main}",
+        sub_path="/media/video{video_sub}",
+        auth="digest",
+        sends_date=True,
     ),
 }
 
@@ -81,7 +94,7 @@ def is_dvr_vendor(vendor: str | None) -> bool:
 
 
 def dvr_path(vendor: str, channel: int, profile: str) -> str:
-    """The path (and query, for Dahua) that selects one channel on one profile."""
+    """The path (and query, where the vendor puts the channel there) for one profile."""
     spec = VENDORS.get(vendor)
     if spec is None:
         raise ValueError(f"Unknown DVR vendor: {vendor!r}")
@@ -89,14 +102,14 @@ def dvr_path(vendor: str, channel: int, profile: str) -> str:
         raise ValueError("DVR channel must be a whole number between 1 and 64")
     if profile not in STREAM_PROFILES:
         raise ValueError(f"Unknown stream profile: {profile!r}")
-    if spec.channel_in_query:
-        query = urlencode({"channel": channel, "subtype": 0 if profile == MAIN_STREAM else 1})
-        return f"{spec.main_path.split('?')[0]}?{query}"
-    if vendor == "hikvision":
-        return _hikvision_path(channel, profile)
-    if vendor == "uniview":
-        return _uniview_path(channel, profile)
-    return spec.main_path if profile == MAIN_STREAM else spec.sub_path
+    template = spec.main_path if profile == MAIN_STREAM else spec.sub_path
+    return template.format(
+        ch=channel,
+        ch_main=f"{channel}01",
+        ch_sub=f"{channel}02",
+        video_main=channel * 2 - 1,
+        video_sub=channel * 2,
+    )
 
 
 def build_dvr_uri(

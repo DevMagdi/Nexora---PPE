@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 
 import cv2
@@ -567,3 +568,82 @@ async def test_a_configured_template_is_used_for_a_message_outside_the_24_hour_w
     assert payload["template"]["name"] == "ppe_alert_ar"
     assert payload["template"]["language"]["code"] == "ar"
     assert "بدون خوذة سلامة" in payload["template"]["components"][0]["parameters"][0]["text"]
+
+
+# ---------------------------------------------------------------------------
+# The vendor table is data, and the emulator behaves like the vendor
+# ---------------------------------------------------------------------------
+
+
+def test_a_new_vendor_family_is_one_table_entry(monkeypatch):
+    """Adding a brand must not need code: the templates carry the differences."""
+    from app.camera import dvr as dvr_module
+
+    extra = dvr_module.DvrVendor(
+        key="axis",
+        label="Axis",
+        note="test family",
+        main_path="/axis-media/media.amp?videocodec=h264&resolution={ch_main}",
+        sub_path="/axis-media/media.amp?videocodec=h264&resolution={ch_sub}",
+        auth="digest",
+        sends_date=True,
+    )
+    monkeypatch.setitem(dvr_module.VENDORS, "axis", extra)
+    assert dvr_module.dvr_path("axis", 2, "main").endswith("resolution=201")
+    assert dvr_module.build_dvr_uri("axis", "192.168.10.9", None, 2, "sub") == (
+        "rtsp://192.168.10.9:554/axis-media/media.amp?videocodec=h264&resolution=202"
+    )
+    assert dvr_module.dvr_fields_match(
+        "rtsp://192.168.10.9:554/axis-media/media.amp?videocodec=h264&resolution=202",
+        "axis",
+        2,
+        "sub",
+    )
+
+
+async def _raw_rtsp(port: int, request: str) -> str:
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(request.encode())
+    await writer.drain()
+    data = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), timeout=3)
+    writer.close()
+    return data.decode("latin-1")
+
+
+async def test_the_emulated_devices_challenge_the_way_their_family_does():
+    from scripts.rtsp_device_emulator import PROFILES, start_device
+
+    request = (
+        "DESCRIBE rtsp://127.0.0.1:{port}/Streaming/Channels/101 RTSP/1.0\r\n"
+        "CSeq: 1\r\nAccept: application/sdp\r\n\r\n"
+    )
+    for vendor in ("hikvision", "dahua", "uniview"):
+        device = await start_device(vendor, upstream_port=1, username="admin", password="pw")
+        reply = await _raw_rtsp(device.listen_port, request.format(port=device.listen_port))
+        await device.stop()
+        assert reply.startswith("RTSP/1.0 401"), (vendor, reply)
+        if PROFILES[vendor].auth == "digest":
+            assert "WWW-Authenticate: Digest" in reply, vendor
+            assert 'qop="auth"' in reply and "nonce=" in reply
+        else:
+            assert "WWW-Authenticate: Basic" in reply, vendor
+        # Which devices state their own clock is a vendor difference the product must
+        # survive: without the header, drift is unknown, not zero.
+        assert ("\r\nDate: " in reply) is PROFILES[vendor].sends_date, vendor
+
+
+async def test_a_wrong_password_is_refused_by_the_emulated_device():
+    import base64
+
+    from scripts.rtsp_device_emulator import start_device
+
+    device = await start_device("dahua", upstream_port=1, username="admin", password="right")
+    wrong = base64.b64encode(b"admin:wrong").decode()
+    request = (
+        f"DESCRIBE rtsp://127.0.0.1:{device.listen_port}/cam/realmonitor RTSP/1.0\r\n"
+        "CSeq: 1\r\n"
+        f"Authorization: Basic {wrong}\r\n\r\n"
+    )
+    reply = await _raw_rtsp(device.listen_port, request)
+    await device.stop()
+    assert reply.startswith("RTSP/1.0 401")
