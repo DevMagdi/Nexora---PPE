@@ -76,6 +76,14 @@ async def test_client(db_session: AsyncSession, test_user: User):
     mock_manager.get_last_error.return_value = None
     mock_manager.active_count.return_value = 0
     mock_manager.counts_snapshot.return_value = {}
+    mock_manager.health_snapshot.return_value = {
+        "workers": 0,
+        "worker_tasks_alive": 0,
+        "cameras_running": 0,
+        "alert_worker": False,
+        "alert_queue_depth": 0,
+        "degraded": False,
+    }
     mock_manager.start = AsyncMock()
     mock_manager.stop = AsyncMock()
     mock_manager.start_camera = AsyncMock(return_value=True)
