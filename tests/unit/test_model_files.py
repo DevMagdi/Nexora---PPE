@@ -46,7 +46,7 @@ def test_symlink_cannot_redirect_to_a_non_checkpoint(tmp_path):
     path.symlink_to(target)
     # The name is no longer the gate (any local .pt may be the approved weight), but a
     # symlink still cannot smuggle in a file that is not a .pt checkpoint.
-    with pytest.raises(ValueError, match=".pt checkpoint"):
+    with pytest.raises(ValueError, match="checkpoint"):
         require_model_file(str(path))
 
 
@@ -77,10 +77,11 @@ def test_unified_references_are_rejected_before_any_filesystem_access(value):
     )
 
 
-def test_only_a_pytorch_checkpoint_suffix_is_accepted(tmp_path):
-    # Any local .pt may be the approved weight now; anything else is refused.
+def test_only_a_checkpoint_suffix_is_accepted(tmp_path):
+    # Any local .pt or .onnx may be the approved weight; anything else is refused.
     assert validate_model_path(str(tmp_path / "PPE.PT")).name == "PPE.PT"
-    with pytest.raises(ValueError, match=".pt checkpoint"):
+    assert validate_model_path(str(tmp_path / "best_int8.ONNX")).name == "best_int8.ONNX"
+    with pytest.raises(ValueError, match="checkpoint"):
         validate_model_path(str(tmp_path / "ppe.pt.txt"))
 
 

@@ -103,6 +103,12 @@ class Settings(BaseSettings):
     # classes differently needs no code change: "hardhat:Hardhat,no_helmet:NO-Hardhat".
     # Unknown product classes are rejected at startup; empty uses the built-in aliases.
     PPE_MODEL_CLASS_MAP: str = ""
+    # Which runtime loads the checkpoint: auto (by file suffix), torch, or onnx.
+    PPE_MODEL_BACKEND: Literal["auto", "torch", "onnx"] = "auto"
+    # Class names in the ONNX graph's own order (the graph carries no names). Default is
+    # the trained export's order: 0 Person, 1 goggles, 2 helmet, 3 no-goggles,
+    # 4 no-helmet, 5 no-vest, 6 vest.
+    PPE_ONNX_CLASSES: str = "Person,goggles,helmet,no-goggles,no-helmet,no-vest,vest"
     PPE_MODEL_SHA256: str = ""
     DETECTION_CONFIDENCE: float = Field(default=0.50, ge=0.45, le=0.95)
     DETECTION_NEGATIVE_CONFIDENCE: float = Field(default=0.60, ge=0.60, le=1.0)
@@ -448,6 +454,13 @@ class Settings(BaseSettings):
             raise ValueError(
                 "ALLOWED_USB_DEVICE_INDICES must be comma-separated integers"
             ) from None
+
+    @property
+    def onnx_class_names(self) -> dict[int, str]:
+        names = [part.strip() for part in str(self.PPE_ONNX_CLASSES).split(",") if part.strip()]
+        if not names:
+            raise ValueError("PPE_ONNX_CLASSES must list the checkpoint's class names in order")
+        return dict(enumerate(names))
 
     @property
     def model_class_map(self) -> dict[str, str]:

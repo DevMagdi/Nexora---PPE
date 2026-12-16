@@ -133,11 +133,19 @@ def validate_class_names(names: dict[int, str] | list[str]) -> dict[int, str]:
 class PPEDetector:
     """One shared, thread-safe detector for RTSP, images, video and camera workers."""
 
+    # Set by __init__; the class default keeps `detect()` total for the tests and for
+    # callers that build the object without going through the constructor.
+    backend: str = "torch"
+
     def __init__(self) -> None:
         # require_model_file enforces the ppe.pt name after resolve, rejects any
         # unified reference, checks the file and verifies the optional SHA-256 pin.
         path = require_model_file()
         self.weights_fingerprint = weight_fingerprint(path)
+        self.backend = self._select_backend(path)
+        if self.backend == "onnx":
+            self._init_onnx(path)
+            return
         try:
             from ultralytics import YOLO
         except ImportError as exc:
@@ -161,6 +169,63 @@ class PPEDetector:
         )
 
     @staticmethod
+    def _select_backend(path) -> str:  # noqa: ANN001 - Path
+        configured = settings.PPE_MODEL_BACKEND
+        if configured != "auto":
+            return configured
+        return "onnx" if str(path).lower().endswith(".onnx") else "torch"
+
+    def _init_onnx(self, path) -> None:  # noqa: ANN001 - Path
+        """Load the int8 ONNX export through onnxruntime (no torch, no ultralytics)."""
+        try:
+            import onnxruntime as ort
+        except ImportError as exc:
+            raise RuntimeError(
+                "Install the ONNX runtime with `pip install onnxruntime` to use an .onnx checkpoint"
+            ) from exc
+        self.model = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
+        self._onnx_input = self.model.get_inputs()[0].name
+        names = self._mapped_class_names(settings.onnx_class_names)
+        self.class_names = validate_class_names(names)
+        self.confidence = settings.DETECTION_CONFIDENCE
+        self._lock = threading.Lock()
+        logger.info(
+            "Industrial detector ready (onnx int8): %s conf=%.2f classes=%s",
+            self.weights_fingerprint,
+            self.confidence,
+            self.class_names,
+        )
+
+    def _detect_onnx(self, frame: np.ndarray) -> list[Detection]:
+        from app.core.onnx_backend import decode, letterbox
+
+        blob, scale, left, top = letterbox(frame)
+        height, width = frame.shape[:2]
+        with self._lock:
+            output = self.model.run(None, {self._onnx_input: blob})[0]
+        rows = decode(
+            output,
+            self.class_names,
+            self.confidence,
+            scale,
+            left,
+            top,
+            width,
+            height,
+        )
+        detections: list[Detection] = []
+        for class_id, name, conf, x1, y1, x2, y2 in rows:
+            color = (
+                DANGER_BGR
+                if is_negative_class(name)
+                else TEXT_BGR
+                if name == "Person"
+                else GOLD_BGR
+            )
+            detections.append(Detection(class_id, name, conf, x1, y1, x2, y2, color))
+        return resolve_ppe_conflicts(detections, display_confidence=self.confidence)
+
+    @staticmethod
     def _mapped_class_names(names: dict[int, str] | list[str]) -> dict[int, str]:
         """Apply PPE_MODEL_CLASS_MAP so a checkpoint may name its classes differently."""
         from app.core.ppe import class_key
@@ -169,9 +234,7 @@ class PPEDetector:
         items = names.items() if isinstance(names, dict) else enumerate(names)
         if not mapping:
             return {class_id: str(name) for class_id, name in items}
-        return {
-            class_id: mapping.get(class_key(name), str(name)) for class_id, name in items
-        }
+        return {class_id: mapping.get(class_key(name), str(name)) for class_id, name in items}
 
     @property
     def supported_negative_rules(self) -> frozenset[str]:
@@ -185,6 +248,9 @@ class PPEDetector:
             or not frame.size
         ):
             raise ValueError("Expected a non-empty BGR image")
+        if self.backend == "onnx":
+            return self._detect_onnx(frame)
+
         height, width = frame.shape[:2]
         detections: list[Detection] = []
         with self._lock:

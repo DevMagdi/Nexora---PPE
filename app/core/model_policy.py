@@ -18,6 +18,8 @@ import hashlib
 from pathlib import Path
 
 MODEL_FILENAME = "ppe.pt"
+# .pt for the torch path, .onnx for the int8 CPU export the product ships.
+ALLOWED_SUFFIXES = (".pt", ".onnx")
 MODEL_DIRNAME = "Model"
 DEFAULT_MODEL_PATH = f"{MODEL_DIRNAME}/{MODEL_FILENAME}"
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -50,15 +52,21 @@ def validate_model_path(value: str) -> Path:
             "downloads and remote checkpoints are not permitted"
         )
     path = Path(text)
-    if path.suffix.casefold() != ".pt":
-        raise ValueError(f"PPE_MODEL_PATH must point to a .pt checkpoint, not {path.name!r}")
+    if path.suffix.casefold() not in ALLOWED_SUFFIXES:
+        raise ValueError(
+            f"PPE_MODEL_PATH must point to a checkpoint ({', '.join(ALLOWED_SUFFIXES)}), "
+            f"not {path.name!r}"
+        )
     if not path.is_absolute():
         path = REPO_ROOT / path
     resolved = path.resolve()
     if is_forbidden_model_reference(resolved):
         raise ValueError(UNIFIED_REJECTION_MESSAGE)
-    if resolved.suffix.casefold() != ".pt":
-        raise ValueError(f"PPE_MODEL_PATH must point to a .pt checkpoint, not {resolved.name!r}")
+    if resolved.suffix.casefold() not in ALLOWED_SUFFIXES:
+        raise ValueError(
+            f"PPE_MODEL_PATH must point to a checkpoint ({', '.join(ALLOWED_SUFFIXES)}), "
+            f"not {resolved.name!r}"
+        )
     return resolved
 
 

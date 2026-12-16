@@ -31,15 +31,18 @@ def test_remote_and_unified_references_are_still_refused():
 
 
 def test_a_non_checkpoint_file_is_refused(tmp_path):
-    with pytest.raises(ValueError, match=".pt checkpoint"):
-        validate_model_path(str(tmp_path / "weights.onnx"))
+    with pytest.raises(ValueError, match="checkpoint"):
+        validate_model_path(str(tmp_path / "weights.txt"))
+
+
+def test_an_onnx_export_is_accepted_so_the_swap_can_be_a_config_choice(tmp_path):
+    assert validate_model_path(str(tmp_path / "best_int8.onnx")).name == "best_int8.onnx"
 
 
 def test_the_path_comes_from_config():
     assert Settings(_env_file=None).PPE_MODEL_PATH == "Model/ppe.pt"
     assert (
-        Settings(_env_file=None, PPE_MODEL_PATH="Model/best.pt").PPE_MODEL_PATH
-        == "Model/best.pt"
+        Settings(_env_file=None, PPE_MODEL_PATH="Model/best.pt").PPE_MODEL_PATH == "Model/best.pt"
     )
 
 
@@ -67,7 +70,9 @@ def test_a_malformed_map_entry_is_refused():
 
 
 def test_a_differently_named_checkpoint_is_mapped_onto_the_product_vocabulary(monkeypatch):
-    monkeypatch.setattr(settings, "PPE_MODEL_CLASS_MAP", "head_helmet:Hardhat,no_head_helmet:NO-Hardhat")
+    monkeypatch.setattr(
+        settings, "PPE_MODEL_CLASS_MAP", "head_helmet:Hardhat,no_head_helmet:NO-Hardhat"
+    )
 
     mapped = PPEDetector._mapped_class_names(
         {0: "head_helmet", 1: "no_head_helmet", 2: "Person", 3: "forklift"}
