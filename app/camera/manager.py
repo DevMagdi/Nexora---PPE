@@ -49,6 +49,8 @@ class _CameraEntry:
     last_det_log: float = 0.0
     last_inference_ms: float = 0.0
     last_processing_ms: float = 0.0
+    # Smoothed interval between processed frames, used for the staleness threshold.
+    frame_interval_seconds: float = 0.0
 
 
 class CameraManager:
@@ -755,8 +757,17 @@ class CameraManager:
                 preview = fit_letterbox(annotated, 640, 480)
                 _, jpeg = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 70])
                 entry.latest_frame = jpeg.tobytes()
+                previous_frame_at = entry.last_frame_at
                 entry.frame_seq += 1
                 entry.last_frame_at = time.monotonic()
+                if previous_frame_at:
+                    delta = entry.last_frame_at - previous_frame_at
+                    # exponential smoothing: one slow frame must not hide a dead camera
+                    entry.frame_interval_seconds = (
+                        delta
+                        if entry.frame_interval_seconds <= 0
+                        else 0.8 * entry.frame_interval_seconds + 0.2 * delta
+                    )
                 if not entry.first_frame_ready.is_set():
                     entry.first_frame_ready.set()
                     height, width = frame.shape[:2]
@@ -920,7 +931,22 @@ class CameraManager:
         entry = self._entries.get(camera_id)
         if entry is None or entry.task is None or entry.task.done() or entry.frame_seq == 0:
             return False
-        return time.monotonic() - entry.last_frame_at < settings.CAMERA_FRAME_STALE_SECONDS
+        return time.monotonic() - entry.last_frame_at < self._stale_after(entry)
+
+    @staticmethod
+    def _stale_after(entry: _CameraEntry) -> float:
+        """How long without a frame still counts as running for this camera.
+
+        A fixed 15s threshold called a camera processing one frame every 20s "not
+        running" even though it was delivering frames on time, which is exactly how a
+        slow or heavily loaded site looks. The threshold follows the camera's own cadence,
+        floored at the configured value and capped so a dead camera is still noticed.
+        """
+        base = settings.CAMERA_FRAME_STALE_SECONDS
+        interval = getattr(entry, "frame_interval_seconds", 0.0)
+        if interval <= 0:
+            return base
+        return min(settings.CAMERA_FRAME_STALE_CAP_SECONDS, max(base, 3 * interval))
 
     def active_count(self) -> int:
         return sum(1 for cid in self._entries if self.is_running(cid))
