@@ -1,0 +1,192 @@
+"""The role column is a closed set, and the staging secret policy.
+
+Two product calls from Mo's list. The role was free text in the database (the API already
+validated it on write), and staging accepted a default secret where production refused
+one.
+"""
+
+from __future__ import annotations
+
+import secrets
+import sqlite3
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine, text
+
+from app.core.config import Settings
+
+PREVIOUS_REVISION = "20261217camcred"
+
+
+def _base_secrets() -> dict[str, str]:
+    return {
+        "JWT_SECRET": secrets.token_urlsafe(48),
+        "BOOTSTRAP_PASSWORD": "Str0ng-Bootstrap-Pass-2026",
+        "BACKUP_ENCRYPTION_KEY": secrets.token_urlsafe(32),
+        "CAMERA_CREDENTIAL_KEY": secrets.token_urlsafe(32),
+    }
+
+
+def _production(**overrides) -> Settings:
+    values = {
+        "APP_ENV": "prod",
+        "CORS_ORIGINS": "https://nexora.example",
+        "ALLOWED_HOSTS": "nexora.example",
+        "ALLOWED_RTSP_PREFIXES": "rtsp://192.168.10.",
+        "ALLOWED_VIDEO_DIR": "/var/nexora/videos",
+        "BACKUP_DIR": "/var/nexora/backups",
+        **_base_secrets(),
+    }
+    values.update(overrides)
+    return Settings(_env_file=None, **values)
+
+
+def test_staging_now_requires_the_same_explicit_secrets_as_production():
+    with pytest.raises(ValueError, match="staging requires explicitly configured secrets"):
+        Settings(
+            _env_file=None,
+            APP_ENV="staging",
+            ALLOWED_RTSP_PREFIXES="rtsp://192.168.10.",
+            ALLOWED_VIDEO_DIR="/var/nexora/videos",
+        )
+
+
+def test_staging_starts_with_real_secrets():
+    settings = Settings(
+        _env_file=None,
+        APP_ENV="staging",
+        CORS_ORIGINS="https://staging.nexora.example",
+        ALLOWED_HOSTS="staging.nexora.example",
+        ALLOWED_RTSP_PREFIXES="rtsp://192.168.10.",
+        ALLOWED_VIDEO_DIR="/var/nexora/videos",
+        BACKUP_DIR="/var/nexora/backups",
+        **_base_secrets(),
+    )
+    assert settings.APP_ENV == "staging"
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["BOOTSTRAP_PASSWORD", "BACKUP_ENCRYPTION_KEY", "CAMERA_CREDENTIAL_KEY"],
+)
+def test_a_placeholder_secret_is_refused_in_production(name):
+    with pytest.raises(ValueError, match=f"{name} looks like a placeholder"):
+        _production(**{name: "changeme-please"})
+
+
+def test_a_placeholder_jwt_secret_is_refused_by_the_strength_check_first():
+    with pytest.raises(ValueError, match="JWT_SECRET"):
+        _production(JWT_SECRET="changeme-please")
+
+
+def test_a_placeholder_secret_is_refused_in_staging_too():
+    with pytest.raises(ValueError, match="placeholder"):
+        Settings(
+            _env_file=None,
+            APP_ENV="staging",
+            CORS_ORIGINS="https://staging.nexora.example",
+            ALLOWED_HOSTS="staging.nexora.example",
+            ALLOWED_RTSP_PREFIXES="rtsp://192.168.10.",
+            ALLOWED_VIDEO_DIR="/var/nexora/videos",
+            **{**_base_secrets(), "CAMERA_CREDENTIAL_KEY": "example-key"},
+        )
+
+
+def test_dev_still_starts_without_any_of_them():
+    assert Settings(_env_file=None, APP_ENV="dev").APP_ENV == "dev"
+
+
+def _upgrade_to(db_path, revision: str) -> Config:
+    config = Config("alembic.ini")
+    command.upgrade(config, revision)
+    return config
+
+
+def test_the_role_constraint_is_added_when_every_role_is_known(tmp_path, monkeypatch):
+    from app.core.config import settings as app_settings
+
+    db_path = tmp_path / "roles_ok.db"
+    monkeypatch.setattr(app_settings, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    config = _upgrade_to(db_path, PREVIOUS_REVISION)
+    with sqlite3.connect(db_path) as db:
+        for role in ("admin", "supervisor", "viewer"):
+            db.execute(
+                "INSERT INTO users(username,password_hash,role,is_active,must_change_password,"
+                "token_version,created_at) VALUES (?,?,?,1,0,0,'2026-01-01')",
+                (role, "hash", role),
+            )
+
+    command.upgrade(config, "head")
+
+    with sqlite3.connect(db_path) as db, pytest.raises(sqlite3.IntegrityError):
+        db.execute(
+            "INSERT INTO users(username,password_hash,role,is_active,must_change_password,"
+            "token_version,created_at) VALUES ('x','h','root',1,0,0,'2026-01-01')"
+        )
+
+
+def test_an_unknown_role_is_reported_and_left_alone(tmp_path, monkeypatch, caplog):
+    from app.core.config import settings as app_settings
+
+    db_path = tmp_path / "roles_bad.db"
+    monkeypatch.setattr(app_settings, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    config = _upgrade_to(db_path, PREVIOUS_REVISION)
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "INSERT INTO users(username,password_hash,role,is_active,must_change_password,"
+            "token_version,created_at) VALUES ('legacy','hash','operator',1,0,0,'2026-01-01')"
+        )
+
+    command.upgrade(config, "head")
+
+    with sqlite3.connect(db_path) as db:
+        # the account keeps its value: nothing is rewritten behind the operator's back
+        assert db.execute("SELECT role FROM users").fetchone()[0] == "operator"
+        # and the constraint was not added, so the row stays readable and writable
+        db.execute("UPDATE users SET role = 'operator' WHERE username = 'legacy'")
+
+
+def test_existing_roles_are_not_changed_by_the_upgrade(tmp_path, monkeypatch):
+    from app.core.config import settings as app_settings
+
+    db_path = tmp_path / "roles_keep.db"
+    monkeypatch.setattr(app_settings, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    config = _upgrade_to(db_path, PREVIOUS_REVISION)
+    with sqlite3.connect(db_path) as db:
+        db.execute(
+            "INSERT INTO users(username,password_hash,role,is_active,must_change_password,"
+            "token_version,created_at) VALUES ('boss','hash','admin',1,0,0,'2026-01-01')"
+        )
+
+    command.upgrade(config, "head")
+
+    with sqlite3.connect(db_path) as db:
+        assert db.execute("SELECT role FROM users").fetchall() == [("admin",)]
+
+
+def test_psycopg2_is_still_needed_by_the_migrations():
+    """The audit called psycopg2-binary unused; it is the sync driver Alembic uses."""
+    env_py = (__import__("pathlib").Path("migrations/env.py")).read_text()
+    assert "postgresql+psycopg2" in env_py
+    requirements = (__import__("pathlib").Path("requirements/prod.txt")).read_text()
+    assert "psycopg2-binary" in requirements
+
+
+def test_the_users_table_rejects_an_unknown_role_on_a_fresh_install(tmp_path):
+    from app.db.models import Base
+
+    db_path = tmp_path / "fresh.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    Base.metadata.create_all(engine)
+    from sqlalchemy.exc import IntegrityError
+
+    with engine.begin() as conn, pytest.raises(IntegrityError):
+        conn.execute(
+            text(
+                "INSERT INTO users(username,password_hash,role,is_active,"
+                "must_change_password,token_version) VALUES ('x','h','root',1,0,0)"
+            )
+        )
+    engine.dispose()

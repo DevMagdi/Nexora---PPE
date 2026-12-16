@@ -238,7 +238,7 @@ class Settings(BaseSettings):
             ):
                 raise ValueError("Invalid ALLOWED_HTTP_CAMERA_PREFIXES entry")
 
-        if self.APP_ENV != "prod":
+        if self.APP_ENV not in {"staging", "prod"}:
             return self
 
         missing_secrets = [
@@ -253,8 +253,38 @@ class Settings(BaseSettings):
         ]
         if missing_secrets:
             raise ValueError(
-                "Production requires explicitly configured secrets: " + ", ".join(missing_secrets)
+                f"{self.APP_ENV} requires explicitly configured secrets: "
+                + ", ".join(missing_secrets)
             )
+
+        # A placeholder that reaches staging or production is worse than a missing
+        # value: it starts, it looks configured, and it protects nothing.
+        placeholders = (
+            "changeme",
+            "change-me",
+            "change_me",
+            "placeholder",
+            "example",
+            "secret",
+            "password",
+            "passw0rd",
+            "admin",
+            "default",
+            "todo",
+            "xxx",
+        )
+        for name in (
+            "JWT_SECRET",
+            "BOOTSTRAP_PASSWORD",
+            "BACKUP_ENCRYPTION_KEY",
+            "CAMERA_CREDENTIAL_KEY",
+        ):
+            value = str(getattr(self, name) or "").strip().lower()
+            if value and any(token in value for token in placeholders):
+                raise ValueError(
+                    f"{name} looks like a placeholder; set a real value before running "
+                    f"in {self.APP_ENV}"
+                )
 
         # JWT strength is already enforced for every environment above; production
         # additionally requires the secret to be explicitly configured (checked
