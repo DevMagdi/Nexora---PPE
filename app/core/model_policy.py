@@ -1,9 +1,15 @@
-"""The single approved weight policy for Mantik PPE.
+"""The approved weight policy for Mantik PPE.
 
-There is exactly one accepted artifact: ``Model/ppe.pt``. Any path that still
-carries the historical "unified" naming (``ppe_unified_best.pt`` or any name
-containing ``unified``) is rejected before the process can start, so a renamed
-or substituted checkpoint can never silently become the production model.
+The approved artifact is one local PyTorch checkpoint, and its path comes from
+``PPE_MODEL_PATH``. Any path that carries the historical "unified" naming
+(``ppe_unified_best.pt`` or any name containing ``unified``) is rejected before the process
+can start, and so is any remote URL: a substituted checkpoint must be a deliberate,
+local act.
+
+Swapping the model is meant to be one step: drop the new file in and point
+``PPE_MODEL_PATH`` at it. The filename itself is not a gate any more, because a newly
+trained export arrives as ``best.pt`` and forcing a rename taught people to copy files
+over the approved one instead of pointing at a new one.
 """
 
 from __future__ import annotations
@@ -44,20 +50,15 @@ def validate_model_path(value: str) -> Path:
             "downloads and remote checkpoints are not permitted"
         )
     path = Path(text)
-    if path.name.casefold() != MODEL_FILENAME.casefold() or path.name != MODEL_FILENAME:
-        raise ValueError(
-            f"Only approved weight {DEFAULT_MODEL_PATH} is allowed; "
-            f"the file must be named exactly {MODEL_FILENAME}"
-        )
+    if path.suffix.casefold() != ".pt":
+        raise ValueError(f"PPE_MODEL_PATH must point to a .pt checkpoint, not {path.name!r}")
     if not path.is_absolute():
         path = REPO_ROOT / path
     resolved = path.resolve()
     if is_forbidden_model_reference(resolved):
         raise ValueError(UNIFIED_REJECTION_MESSAGE)
-    if resolved.name != MODEL_FILENAME:
-        raise ValueError(
-            f"The resolved weight file must be named {MODEL_FILENAME}; refusing {resolved.name!r}"
-        )
+    if resolved.suffix.casefold() != ".pt":
+        raise ValueError(f"PPE_MODEL_PATH must point to a .pt checkpoint, not {resolved.name!r}")
     return resolved
 
 

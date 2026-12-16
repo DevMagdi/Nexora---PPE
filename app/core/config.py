@@ -99,6 +99,10 @@ class Settings(BaseSettings):
 
     # Exactly one deployment artifact (Model/ppe.pt); no fallback or secondary detector.
     PPE_MODEL_PATH: str = "Model/ppe.pt"
+    # Optional checkpoint-class -> product-class map, so a checkpoint that names its
+    # classes differently needs no code change: "hardhat:Hardhat,no_helmet:NO-Hardhat".
+    # Unknown product classes are rejected at startup; empty uses the built-in aliases.
+    PPE_MODEL_CLASS_MAP: str = ""
     PPE_MODEL_SHA256: str = ""
     DETECTION_CONFIDENCE: float = Field(default=0.50, ge=0.45, le=0.95)
     DETECTION_NEGATIVE_CONFIDENCE: float = Field(default=0.60, ge=0.60, le=1.0)
@@ -151,6 +155,10 @@ class Settings(BaseSettings):
     CAMERA_CAPTURE_BUFFER_SIZE: int = 1
     CAMERA_FIRST_FRAME_TIMEOUT_SECONDS: float = 10.0
     CAMERA_FRAME_STALE_SECONDS: float = 15.0
+    # A camera slower than this is reported as not running, however honest its cadence:
+    # the effective threshold is max(CAMERA_FRAME_STALE_SECONDS, 3 x its own frame
+    # interval), capped here so a dead camera is still noticed.
+    CAMERA_FRAME_STALE_CAP_SECONDS: float = Field(default=120.0, gt=0, le=3600)
 
     # Email alerts
     SENDER_EMAIL: str = ""
@@ -170,6 +178,14 @@ class Settings(BaseSettings):
         from app.core.model_policy import validate_model_path
 
         validate_model_path(self.PPE_MODEL_PATH)
+        from app.core.ppe import CANONICAL_CLASS_NAMES
+
+        for source_name, canonical in self.model_class_map.items():
+            if canonical not in CANONICAL_CLASS_NAMES:
+                raise ValueError(
+                    f"PPE_MODEL_CLASS_MAP maps {source_name!r} to unknown product class "
+                    f"{canonical!r}; choose one of {', '.join(CANONICAL_CLASS_NAMES)}"
+                )
         if self.PPE_MODEL_SHA256 and (
             len(self.PPE_MODEL_SHA256) != 64
             or any(c not in "0123456789abcdef" for c in self.PPE_MODEL_SHA256.lower())
@@ -432,6 +448,29 @@ class Settings(BaseSettings):
             raise ValueError(
                 "ALLOWED_USB_DEVICE_INDICES must be comma-separated integers"
             ) from None
+
+    @property
+    def model_class_map(self) -> dict[str, str]:
+        """Checkpoint class name -> product class, from PPE_MODEL_CLASS_MAP.
+
+        Format: comma-separated ``checkpoint_name:Product Class`` pairs, e.g.
+        ``hardhat:Hardhat,no_helmet:NO-Hardhat``. Names are matched case- and
+        separator-insensitively, so ``no-helmet`` and ``no_helmet`` are the same key.
+        """
+        from app.core.ppe import class_key
+
+        mapping: dict[str, str] = {}
+        for entry in str(self.PPE_MODEL_CLASS_MAP or "").split(","):
+            entry = entry.strip()
+            if not entry:
+                continue
+            if ":" not in entry:
+                raise ValueError(
+                    f"PPE_MODEL_CLASS_MAP entry {entry!r} must look like checkpoint_name:Product Class"
+                )
+            source_name, canonical = entry.split(":", 1)
+            mapping[class_key(source_name)] = canonical.strip()
+        return mapping
 
     @property
     def rtsp_prefixes(self) -> list[str]:

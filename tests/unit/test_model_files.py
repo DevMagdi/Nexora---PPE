@@ -39,12 +39,14 @@ def test_empty_weights_fail_fast(tmp_path):
         require_model_file(str(path))
 
 
-def test_symlink_cannot_redirect_to_another_weight(tmp_path):
+def test_symlink_cannot_redirect_to_a_non_checkpoint(tmp_path):
     target = tmp_path / "unapproved.bin"
     target.write_bytes(b"unapproved")
     path = tmp_path / MODEL_FILENAME
     path.symlink_to(target)
-    with pytest.raises(ValueError, match="resolved"):
+    # The name is no longer the gate (any local .pt may be the approved weight), but a
+    # symlink still cannot smuggle in a file that is not a .pt checkpoint.
+    with pytest.raises(ValueError, match=".pt checkpoint"):
         require_model_file(str(path))
 
 
@@ -75,9 +77,11 @@ def test_unified_references_are_rejected_before_any_filesystem_access(value):
     )
 
 
-def test_approved_filename_is_exact_after_case_insensitive_names_fail(tmp_path):
-    with pytest.raises(ValueError, match="must be named exactly ppe.pt"):
-        validate_model_path(str(tmp_path / "PPE.PT"))
+def test_only_a_pytorch_checkpoint_suffix_is_accepted(tmp_path):
+    # Any local .pt may be the approved weight now; anything else is refused.
+    assert validate_model_path(str(tmp_path / "PPE.PT")).name == "PPE.PT"
+    with pytest.raises(ValueError, match=".pt checkpoint"):
+        validate_model_path(str(tmp_path / "ppe.pt.txt"))
 
 
 def test_fingerprint_is_sha256_of_actual_file(tmp_path):

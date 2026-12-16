@@ -153,12 +153,25 @@ class PPEDetector:
             ) from exc
         if getattr(self.model, "task", None) != "detect":
             raise RuntimeError("The approved checkpoint must be an object detection model")
-        self.class_names = validate_class_names(self.model.names)
+        self.class_names = validate_class_names(self._mapped_class_names(self.model.names))
         self.confidence = settings.DETECTION_CONFIDENCE
         self._lock = threading.Lock()
         logger.info(
             "Industrial detector ready: %s conf=%.2f", self.weights_fingerprint, self.confidence
         )
+
+    @staticmethod
+    def _mapped_class_names(names: dict[int, str] | list[str]) -> dict[int, str]:
+        """Apply PPE_MODEL_CLASS_MAP so a checkpoint may name its classes differently."""
+        from app.core.ppe import class_key
+
+        mapping = settings.model_class_map
+        items = names.items() if isinstance(names, dict) else enumerate(names)
+        if not mapping:
+            return {class_id: str(name) for class_id, name in items}
+        return {
+            class_id: mapping.get(class_key(name), str(name)) for class_id, name in items
+        }
 
     @property
     def supported_negative_rules(self) -> frozenset[str]:
