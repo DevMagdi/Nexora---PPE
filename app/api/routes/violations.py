@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import apply_site_scope
 from app.core.auth import get_current_user, require_roles
+from app.core.config import settings
 from app.core.ppe import PPE_CLASSES
 from app.core.rate_limit import get_client_ip
 from app.db.audit import add_audit_event, hash_identifier
@@ -120,6 +121,16 @@ async def export_violations(
     q = q.order_by(Violation.timestamp.desc(), Violation.id.desc())
     q = _apply_filters(q, camera_id, violation_type, from_dt, to_dt, site_id, event_status)
     q = apply_site_scope(q, user)
+    limit = settings.EXPORT_MAX_ROWS
+    matched = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar_one()
+    if matched > limit:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Export limited to {limit} rows; these filters match {matched}. "
+                "Narrow the date range or add a site or camera filter."
+            ),
+        )
     violations = (await db.execute(q)).scalars().all()
 
     output = io.StringIO()
