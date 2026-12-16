@@ -28,6 +28,7 @@ export const TAB_TITLES: Record<TabKey, string> = {
   violations: "التنبيهات وسجل الأحداث",
   sites: "المصانع والمواقع",
   users: "المستخدمون والأدوار",
+  alerts: "أصوات التنبيهات",
 }
 export const NEGATIVE_LABELS: Record<string, string> = {
   "NO-Hardhat": "بدون خوذة أمان",

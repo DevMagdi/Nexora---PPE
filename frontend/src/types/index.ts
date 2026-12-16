@@ -1,6 +1,7 @@
 export type UserRole = "admin" | "supervisor" | "viewer"
 export type RangeKey = "24h" | "7d"
-export type TabKey = "overview" | "live" | "cameras" | "uploads" | "violations" | "sites" | "users"
+export type TabKey =
+  "overview" | "live" | "cameras" | "uploads" | "violations" | "sites" | "users" | "alerts"
 export type SiteKind = "factory" | "construction" | "workshop" | "warehouse" | "industrial"
 export type CameraSourceType = "rtsp" | "rtsps" | "http_mjpeg" | "hls" | "file" | "usb"
 export type ConnectionStatus =
@@ -179,4 +180,50 @@ export interface ImageResult {
   preview: string
   width: number
   height: number
+}
+
+export type AlertSoundScope = "default" | "site" | "camera"
+export type AlertSoundSource = "camera" | "site" | "default" | "builtin"
+export interface EffectiveSound {
+  sound: string
+  enabled: boolean
+  source: AlertSoundSource
+}
+export interface AlertSoundOption {
+  key: string
+  label_ar: string
+  label_en: string
+  description_ar: string
+  url: string
+}
+export interface AlertTypeOption {
+  key: string
+  label_ar: string
+  label_en: string
+  default_sound: string
+}
+export interface AlertSoundEntry {
+  scope: AlertSoundScope
+  site_id: number | null
+  camera_id: number | null
+  alert_type: string
+  sound: string
+  enabled: boolean
+  updated_at: string
+}
+export interface AlertSoundSettings {
+  sounds: AlertSoundOption[]
+  alert_types: AlertTypeOption[]
+  overrides: AlertSoundEntry[]
+  defaults: Record<string, EffectiveSound>
+  sites: Record<string, Record<string, EffectiveSound>>
+  cameras: Record<string, Record<string, EffectiveSound>>
+}
+export interface AlertSoundPayload {
+  scope: AlertSoundScope
+  site_id?: number | null
+  camera_id?: number | null
+  alert_type: string
+  sound: string
+  enabled: boolean
 }

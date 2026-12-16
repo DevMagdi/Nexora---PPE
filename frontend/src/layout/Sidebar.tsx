@@ -6,6 +6,7 @@ import {
   Radio,
   ScanLine,
   ShieldCheck,
+  Volume2,
   UsersRound,
 } from "lucide-react"
 import Brand from "@/components/Brand"
@@ -23,6 +24,7 @@ const MANAGEMENT = [
   { key: "violations", icon: FileClock },
   { key: "sites", icon: Factory },
   { key: "users", icon: UsersRound },
+  { key: "alerts", icon: Volume2 },
 ] as const
 interface Props {
   tab: TabKey
@@ -53,7 +55,11 @@ function Navigation({ tab, onNavigate, role, model }: Omit<Props, "open" | "onCl
           </button>
         ))}
         <div className="nav-caption mt-7">المتابعة والإدارة</div>
-        {MANAGEMENT.filter((item) => item.key !== "users" || role === "admin").map((item) => (
+        {MANAGEMENT.filter(
+          (item) =>
+            (item.key !== "users" || role === "admin") &&
+            (item.key !== "alerts" || role !== "viewer"),
+        ).map((item) => (
           <button
             key={item.key}
             className="nav-item"

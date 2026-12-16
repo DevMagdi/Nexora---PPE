@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
+  getAlertSoundSettings,
   getCameras,
   getDashboard,
   getHealth,
@@ -45,6 +46,21 @@ export function useViolations(params: ViolationFilters) {
     refetchInterval: 10_000,
   })
 }
+export function useAlertSoundSettings() {
+  return useQuery({
+    queryKey: ["alert-sounds"],
+    queryFn: getAlertSoundSettings,
+    refetchInterval: 30_000,
+  })
+}
+export function useRecentAlerts(enabled: boolean) {
+  return useQuery({
+    queryKey: ["alerts", "recent"],
+    queryFn: () => getViolations({ page_size: 10, status: "open" }),
+    refetchInterval: enabled ? 8_000 : false,
+    enabled,
+  })
+}
 export function useUsers() {
   return useQuery({ queryKey: ["users"], queryFn: getUsers })
 }
@@ -52,8 +68,8 @@ export function useRefresh() {
   const client = useQueryClient()
   return async () => {
     await Promise.all(
-      ["cameras", "sites", "dashboard", "violations", "users"].map((key) =>
-        client.invalidateQueries({ queryKey: [key] }),
+      ["cameras", "sites", "dashboard", "violations", "users", "alert-sounds", "alerts"].map(
+        (key) => client.invalidateQueries({ queryKey: [key] }),
       ),
     )
   }

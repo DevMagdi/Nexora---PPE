@@ -9,9 +9,11 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -175,3 +177,47 @@ class AlertLog(Base):
     error_msg: Mapped[str | None] = mapped_column(String(1000), nullable=True)
 
     violation: Mapped[Violation | None] = relationship("Violation", back_populates="alert_logs")
+
+
+class AlertSoundSetting(Base):
+    """One alert-sound choice, at exactly one scope.
+
+    ``scope`` decides which columns are filled: a tenant default has no site and
+    no camera, a site override has its site, a camera override has its camera.
+    The check constraint enforces that shape so a half-filled row cannot be
+    written, and the resolver (``app/core/alert_sounds.py``) walks camera → site
+    → default → built-in.
+    """
+
+    __tablename__ = "alert_sound_settings"
+    __table_args__ = (
+        CheckConstraint("scope IN ('default', 'site', 'camera')", name="ck_alert_sound_scope"),
+        CheckConstraint(
+            "(scope = 'default' AND site_id IS NULL AND camera_id IS NULL)"
+            " OR (scope = 'site' AND site_id IS NOT NULL AND camera_id IS NULL)"
+            " OR (scope = 'camera' AND camera_id IS NOT NULL AND site_id IS NULL)",
+            name="ck_alert_sound_target",
+        ),
+        UniqueConstraint(
+            "scope", "site_id", "camera_id", "alert_type", name="uq_alert_sound_target"
+        ),
+        Index("ix_alert_sound_type", "alert_type"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    scope: Mapped[str] = mapped_column(String(10), nullable=False)
+    site_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("sites.id", ondelete="CASCADE"), nullable=True
+    )
+    camera_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=True
+    )
+    alert_type: Mapped[str] = mapped_column(String(50), nullable=False)
+    sound: Mapped[str] = mapped_column(String(30), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_by_user_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utc_now, onupdate=utc_now, nullable=False
+    )

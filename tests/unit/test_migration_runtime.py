@@ -74,15 +74,20 @@ async def test_alembic_upgrade_applies_the_full_schema_to_sqlite(tmp_path, monke
     engine = sa.create_engine(f"sqlite:///{database_path.as_posix()}")
     try:
         inspector = sa.inspect(engine)
-        assert {"users", "cameras", "violations", "alert_log", "audit_logs"}.issubset(
-            set(inspector.get_table_names())
-        )
+        assert {
+            "users",
+            "cameras",
+            "violations",
+            "alert_log",
+            "audit_logs",
+            "alert_sound_settings",
+        }.issubset(set(inspector.get_table_names()))
         user_columns = {column["name"] for column in inspector.get_columns("users")}
         assert {"role", "is_active", "must_change_password", "token_version"}.issubset(user_columns)
         with engine.connect() as connection:
             revision = connection.execute(
                 sa.text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        assert revision == "20261218zones"
+        assert revision == "20261218snd"
     finally:
         engine.dispose()

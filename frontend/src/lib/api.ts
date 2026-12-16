@@ -1,5 +1,8 @@
 import axios from "axios"
 import type {
+  AlertSoundEntry,
+  AlertSoundPayload,
+  AlertSoundSettings,
   Camera,
   CameraCreatePayload,
   CameraUpdatePayload,
@@ -128,6 +131,20 @@ export async function downloadViolationsCsv(params: ViolationFilters): Promise<v
   link.download = "mantik-industrial-events.csv"
   link.click()
   URL.revokeObjectURL(url)
+}
+export async function getAlertSoundSettings(): Promise<AlertSoundSettings> {
+  return (await api.get("/alert-sounds")).data
+}
+export async function saveAlertSound(payload: AlertSoundPayload): Promise<AlertSoundEntry> {
+  return (await api.put("/alert-sounds", payload)).data
+}
+export async function clearAlertSound(params: {
+  scope: AlertSoundPayload["scope"]
+  alert_type: string
+  site_id?: number | null
+  camera_id?: number | null
+}): Promise<void> {
+  await api.delete("/alert-sounds", { params })
 }
 export async function getUsers(): Promise<UserAccount[]> {
   return (await api.get("/auth/users")).data

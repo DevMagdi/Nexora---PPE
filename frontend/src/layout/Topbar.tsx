@@ -1,5 +1,6 @@
-import { Bell, LogOut, Menu, RefreshCw } from "lucide-react"
+import { Bell, LogOut, Menu, RefreshCw, Volume2, VolumeX } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { setAudioEnabled, useAudioEnabled } from "@/alerts/useAlertAudio"
 import { ROLE_LABEL, TAB_TITLES, num } from "@/lib/formatters"
 import type { MeResponse, TabKey } from "@/types"
 
@@ -24,6 +25,7 @@ export default function Topbar({
   onEvents: () => void
   onLogout: () => void
 }) {
+  const audioOn = useAudioEnabled()
   return (
     <header className="topbar">
       <div className="flex min-w-0 items-center gap-3">
@@ -52,6 +54,16 @@ export default function Topbar({
           <span className="status-dot" />
           {healthy ? "الخادم متصل" : "بانتظار الخادم"}
         </span>
+        <Button
+          variant="outline"
+          size="icon"
+          aria-pressed={audioOn}
+          aria-label={audioOn ? "تنبيهات الصوت مفعّلة، اضغط للكتم" : "تشغيل تنبيهات الصوت"}
+          className={audioOn ? "text-primary" : ""}
+          onClick={() => setAudioEnabled(!audioOn)}
+        >
+          {audioOn ? <Volume2 /> : <VolumeX />}
+        </Button>
         <Button
           variant="ghost"
           size="icon"

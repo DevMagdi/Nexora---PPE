@@ -10,6 +10,8 @@ import SitesPage from "@/dashboard/SitesPage"
 import UsersPage from "@/dashboard/UsersPage"
 import CamerasPage from "@/cameras/CamerasPage"
 import ViolationsPage from "@/violations/ViolationsPage"
+import AlertSoundPage from "@/alerts/AlertSoundPage"
+import AlertSoundWatcher from "@/alerts/AlertSoundWatcher"
 import Modal from "@/components/Modal"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import { Button } from "@/components/ui/button"
@@ -34,11 +36,13 @@ const DESCRIPTIONS: Record<TabKey, string> = {
   violations: "راجع الأدلة المرئية، تابع الأحداث المفتوحة، ووثّق المعالجة.",
   sites: "نظّم مصادر المراقبة حسب المصانع ومواقع الإنشاء والورش والمستودعات.",
   users: "وصول واضح للمدير والمشرف والمشاهد، مع إدارة محلية للحسابات.",
+  alerts: "لكل نوع إنذار صوته: افتراضي، ولكل موقع وكاميرا تخصيصه.",
 }
 function validTab(value: string, user: MeResponse): TabKey {
   if (
     !(value in TAB_TITLES) ||
     (value === "users" && user.role !== "admin") ||
+    (value === "alerts" && user.role === "viewer") ||
     (value === "uploads" && user.role === "viewer")
   )
     return "overview"
@@ -175,6 +179,15 @@ export default function App({ user }: { user: MeResponse }) {
       />
     )
   else if (tab === "users") content = <UsersPage refresh={refresh} />
+  else if (tab === "alerts")
+    content = (
+      <AlertSoundPage
+        sites={siteList}
+        cameras={cameraList}
+        canOperate={canOperate}
+        notify={notify}
+      />
+    )
   else
     content = stats.isPending ? (
       <Loading />
@@ -192,6 +205,7 @@ export default function App({ user }: { user: MeResponse }) {
 
   return (
     <div className="app-shell" dir="rtl" lang="ar">
+      <AlertSoundWatcher />
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:z-50 focus:bg-primary focus:p-3 focus:text-background"

@@ -258,6 +258,7 @@ def create_app() -> FastAPI:
 
     for router in (dashboard_router, inference_router, sites_router):
         app.include_router(router, prefix="/api/v1")
+    from app.api.routes.alert_sounds import router as alert_sounds_router
     from app.api.routes.auth import router as auth_router
     from app.api.routes.cameras import router as cameras_router
     from app.api.routes.health import router as health_router
@@ -269,6 +270,7 @@ def create_app() -> FastAPI:
     app.include_router(meta_router, prefix="/api/v1")
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(cameras_router, prefix="/api/v1")
+    app.include_router(alert_sounds_router, prefix="/api/v1")
     app.include_router(violations_router, prefix="/api/v1")
     app.include_router(stream_router, prefix="/api/v1")
 

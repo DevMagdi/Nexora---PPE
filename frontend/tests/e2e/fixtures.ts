@@ -75,6 +75,15 @@ export async function mockApi(
     { key: "boots", label_ar: "حذاء أمان", label_en: "Safety Boots" },
     { key: "goggles", label_ar: "نظارات واقية", label_en: "Goggles" },
   ]
+  let soundOverridesSeed: Array<{
+    scope: string
+    site_id: number | null
+    camera_id: number | null
+    alert_type: string
+    sound: string
+    enabled: boolean
+    updated_at: string
+  }> = []
   let users = [
     {
       id: 1,
@@ -346,6 +355,141 @@ export async function mockApi(
         ...users.find((user) => user.id === id),
         initial_password: "Temporary!2026-New",
       })
+    }
+    if (path === "/alert-sounds") {
+      const soundOptions = [
+        {
+          key: "chime",
+          label_ar: "نغمة صاعدة",
+          label_en: "Rising chime",
+          url: "/sounds/chime.wav",
+        },
+        { key: "beep", label_ar: "صفير ثلاثي", label_en: "Triple beep", url: "/sounds/beep.wav" },
+        {
+          key: "siren",
+          label_ar: "إنذار صاعد",
+          label_en: "Rising siren",
+          url: "/sounds/siren.wav",
+        },
+        { key: "pulse", label_ar: "نبض منخفض", label_en: "Low pulse", url: "/sounds/pulse.wav" },
+        {
+          key: "alarm",
+          label_ar: "إنذار متناوب",
+          label_en: "Alternating alarm",
+          url: "/sounds/alarm.wav",
+        },
+      ].map((option) => ({ ...option, description_ar: "نغمة مولّدة داخل المشروع." }))
+      const alertTypes = [
+        {
+          key: "NO-Hardhat",
+          label_ar: "بدون خوذة أمان",
+          label_en: "No Hardhat",
+          default_sound: "siren",
+        },
+        {
+          key: "NO-Safety Vest",
+          label_ar: "بدون سترة عاكسة",
+          label_en: "No Safety Vest",
+          default_sound: "chime",
+        },
+        {
+          key: "NO-Gloves",
+          label_ar: "بدون قفازات عمل",
+          label_en: "No Gloves",
+          default_sound: "beep",
+        },
+        { key: "NO-Boot", label_ar: "بدون حذاء أمان", label_en: "No Boot", default_sound: "pulse" },
+        {
+          key: "NO-Goggles",
+          label_ar: "بدون نظارات واقية",
+          label_en: "No Goggles",
+          default_sound: "alarm",
+        },
+      ]
+      const builtin: Record<string, string> = Object.fromEntries(
+        alertTypes.map((type) => [type.key, type.default_sound]),
+      )
+      let soundOverrides = soundOverridesSeed
+      const choice = (alertType: string, site: number | null, camera: number | null) => {
+        const cameraRow = soundOverrides.find(
+          (row) =>
+            row.scope === "camera" && row.camera_id === camera && row.alert_type === alertType,
+        )
+        if (cameraRow)
+          return { sound: cameraRow.sound, enabled: cameraRow.enabled, source: "camera" }
+        const siteRow = soundOverrides.find(
+          (row) => row.scope === "site" && row.site_id === site && row.alert_type === alertType,
+        )
+        if (siteRow) return { sound: siteRow.sound, enabled: siteRow.enabled, source: "site" }
+        const tenantRow = soundOverrides.find(
+          (row) => row.scope === "default" && row.alert_type === alertType,
+        )
+        if (tenantRow)
+          return { sound: tenantRow.sound, enabled: tenantRow.enabled, source: "default" }
+        return { sound: builtin[alertType], enabled: true, source: "builtin" }
+      }
+      const matrix = (site: number | null, camera: number | null) =>
+        Object.fromEntries(alertTypes.map((type) => [type.key, choice(type.key, site, camera)]))
+      if (method === "GET")
+        return json({
+          sounds: soundOptions,
+          alert_types: alertTypes,
+          overrides: soundOverrides,
+          defaults: matrix(null, null),
+          sites: Object.fromEntries(sites.map((site) => [site.id, matrix(site.id, null)])),
+          cameras: Object.fromEntries(
+            cameras.map((camera) => [camera.id, matrix(camera.site_id, camera.id)]),
+          ),
+        })
+      if (method === "PUT") {
+        const body = payload() as {
+          scope: "default" | "site" | "camera"
+          site_id: number | null
+          camera_id: number | null
+          alert_type: string
+          sound: string
+          enabled: boolean
+        }
+        const row = {
+          scope: body.scope,
+          site_id: body.scope === "site" ? body.site_id : null,
+          camera_id: body.scope === "camera" ? body.camera_id : null,
+          alert_type: body.alert_type,
+          sound: body.sound,
+          enabled: body.enabled,
+          updated_at: stamp,
+        }
+        soundOverrides = soundOverrides.filter(
+          (item) =>
+            !(
+              item.scope === row.scope &&
+              item.site_id === row.site_id &&
+              item.camera_id === row.camera_id &&
+              item.alert_type === row.alert_type
+            ),
+        )
+        soundOverrides.push(row)
+        soundOverridesSeed = soundOverrides
+        return json(row)
+      }
+      if (method === "DELETE") {
+        const scope = params.get("scope")
+        const site = params.get("site_id") ? Number(params.get("site_id")) : null
+        const camera = params.get("camera_id") ? Number(params.get("camera_id")) : null
+        const alertType = params.get("alert_type")
+        const before = soundOverrides.length
+        soundOverrides = soundOverrides.filter(
+          (row) =>
+            !(
+              row.scope === scope &&
+              row.site_id === site &&
+              row.camera_id === camera &&
+              row.alert_type === alertType
+            ),
+        )
+        soundOverridesSeed = soundOverrides
+        return before === soundOverrides.length ? json({ detail: "No override" }, 404) : empty()
+      }
     }
     return json({ detail: "Unmocked browser contract endpoint" }, 404)
   })
