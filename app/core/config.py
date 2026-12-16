@@ -76,8 +76,11 @@ class Settings(BaseSettings):
     # Source security (SSRF & path traversal protection)
     ALLOWED_RTSP_PREFIXES: str = ""
     ALLOWED_HTTP_CAMERA_PREFIXES: str = ""
-    # Two explicit opt-ins, strictly development-only. Never enable in staging/prod.
+    # Explicit opt-ins, strictly development-only. Never enable in staging/prod.
     ALLOW_LOOPBACK_HTTP_SOURCES: bool = False
+    # Same dev-only escape hatch for RTSP, so a local relay (mediamtx/FFmpeg) on the
+    # same host can be used for field trials. Production rejects loopback regardless.
+    ALLOW_LOOPBACK_RTSP_SOURCES: bool = False
     ENABLE_USB_SOURCES: bool = False
     ALLOWED_USB_DEVICE_INDICES: str = "0"
     ALLOWED_VIDEO_DIR: str = ""
@@ -190,8 +193,13 @@ class Settings(BaseSettings):
                 "ephemeral random key)."
             )
 
-        if (self.ENABLE_USB_SOURCES or self.ALLOW_LOOPBACK_HTTP_SOURCES) and self.APP_ENV != "dev":
-            raise ValueError("USB and loopback HTTP sources are development-only")
+        dev_only_sources = (
+            self.ENABLE_USB_SOURCES,
+            self.ALLOW_LOOPBACK_HTTP_SOURCES,
+            self.ALLOW_LOOPBACK_RTSP_SOURCES,
+        )
+        if any(dev_only_sources) and self.APP_ENV != "dev":
+            raise ValueError("USB and loopback HTTP/RTSP sources are development-only")
         if not self.usb_device_indices or any(i < 0 or i > 15 for i in self.usb_device_indices):
             raise ValueError("ALLOWED_USB_DEVICE_INDICES must contain indices between 0 and 15")
         for prefix in self.http_camera_prefixes:

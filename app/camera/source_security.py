@@ -32,7 +32,12 @@ def loopback_http_enabled() -> bool:
     return settings.APP_ENV == "dev" and settings.ALLOW_LOOPBACK_HTTP_SOURCES
 
 
-def validate_resolved_address(host: str, *, http: bool = False) -> None:
+def loopback_rtsp_enabled() -> bool:
+    """Dev-only escape hatch for a local RTSP relay; production always refuses."""
+    return settings.APP_ENV == "dev" and settings.ALLOW_LOOPBACK_RTSP_SOURCES
+
+
+def validate_resolved_address(host: str, *, http: bool = False, rtsp: bool = False) -> None:
     """Called on every HTTP DNS answer before connecting to the pinned IP."""
     address = ipaddress.ip_address(host)
     if str(address) in {"100.100.100.200", "168.63.129.16", "fd00:ec2::254"}:
@@ -40,6 +45,8 @@ def validate_resolved_address(host: str, *, http: bool = False) -> None:
     if address.version == 4 and address in ipaddress.ip_network("0.0.0.0/8"):
         raise ValueError("The current-network address range is forbidden")
     if address.is_loopback and http and loopback_http_enabled():
+        return
+    if address.is_loopback and rtsp and loopback_rtsp_enabled():
         return
     if (
         address.is_loopback
@@ -52,7 +59,7 @@ def validate_resolved_address(host: str, *, http: bool = False) -> None:
             "Loopback, link-local, multicast, reserved and unspecified camera addresses are forbidden"
         )
     if address.version == 6 and address.ipv4_mapped:
-        validate_resolved_address(str(address.ipv4_mapped), http=http)
+        validate_resolved_address(str(address.ipv4_mapped), http=http, rtsp=rtsp)
 
 
 def _safe_path(path: str) -> str:
@@ -90,16 +97,17 @@ def _validate_network_uri(uri: str, schemes: set[str], *, http: bool) -> None:
         raise ValueError(
             "Camera source URI must not contain authentication tokens in its query; use credentials fields or a restricted relay"
         )
-    if (host in _BLOCKED_HOSTS or host.endswith(".localhost")) and not (
+    loopback_name_allowed = (
         http and loopback_http_enabled() and host in {"localhost", "localhost.localdomain"}
-    ):
+    ) or (not http and loopback_rtsp_enabled() and host in {"localhost", "localhost.localdomain"})
+    if (host in _BLOCKED_HOSTS or host.endswith(".localhost")) and not loopback_name_allowed:
         raise ValueError("Localhost and metadata service URLs are not valid camera sources")
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
         address = None
     if address:
-        validate_resolved_address(str(address), http=http)
+        validate_resolved_address(str(address), http=http, rtsp=not http)
     allowed = settings.http_camera_prefixes if http else settings.rtsp_prefixes
     key = "ALLOWED_HTTP_CAMERA_PREFIXES" if http else "ALLOWED_RTSP_PREFIXES"
     if not allowed:

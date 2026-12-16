@@ -17,6 +17,7 @@ services:
       ALLOWED_HTTP_CAMERA_PREFIXES: ${ALLOWED_HTTP_CAMERA_PREFIXES:-}
       ENABLE_USB_SOURCES: "false"
       ALLOW_LOOPBACK_HTTP_SOURCES: "false"
+      ALLOW_LOOPBACK_RTSP_SOURCES: "false"
       ALLOWED_VIDEO_DIR: /var/nexora/videos
       UPLOADS_DIR: /var/nexora/videos/uploads
       BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?Run scripts/setup_onprem.py first}
