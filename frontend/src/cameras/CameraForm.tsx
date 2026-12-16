@@ -241,12 +241,13 @@ export default function CameraForm({
                   onChange={(e) => setDvrVendor(e.target.value)}
                 >
                   {(meta?.dvr_vendors ?? [
-                    { key: "hikvision", label: "Hikvision / HiLook", note: "" },
-                    { key: "dahua", label: "Dahua / CP Plus", note: "" },
-                    { key: "uniview", label: "Uniview (UNV)", note: "" },
+                    { key: "hikvision", label: "Hikvision", note: "" },
+                    { key: "dahua", label: "Dahua", note: "" },
+                    { key: "uniview", label: "Uniview", note: "" },
                   ]).map((vendor) => (
                     <option key={vendor.key} value={vendor.key}>
-                      {vendor.label}
+                      {/* The family name only: the long label is clipped inside a select. */}
+                      {vendor.label.split(" (")[0].split(" / ")[0]}
                     </option>
                   ))}
                 </select>
@@ -345,7 +346,9 @@ export default function CameraForm({
                 type="number"
                 min={1}
                 max={65535}
-                placeholder={kind === "rtsp" ? "554" : kind === "rtsps" ? "322" : "80 / 443"}
+                placeholder={
+                kind === "rtsp" || kind === "dvr" ? "554" : kind === "rtsps" ? "322" : "80 / 443"
+              }
                 value={port}
                 onChange={(e) => setPort(e.target.value)}
               />
