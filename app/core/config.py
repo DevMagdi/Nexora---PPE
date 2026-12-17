@@ -204,6 +204,15 @@ class Settings(BaseSettings):
     EMAIL_PASSWORD: str = ""
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
+    # How the alert email starts TLS with the relay. This used to be a hardcoded
+    # start_tls=True, which made email alerts impossible against a plain internal relay -
+    # the normal thing inside a plant network - and reported the failure as a generic send
+    # error. Three explicit modes:
+    #   starttls - connect in clear text, then upgrade (the public-relay norm, port 587)
+    #   ssl      - implicit TLS from the first byte (usually port 465)
+    #   plain    - no TLS at all; only for a relay on a trusted network, and every send
+    #              says so in the log
+    SMTP_TLS_MODE: Literal["starttls", "ssl", "plain"] = "starttls"
     ALERT_SMTP_TIMEOUT_SECONDS: float = 10.0
 
     # Optional webhook alerts

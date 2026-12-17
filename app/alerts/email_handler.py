@@ -37,6 +37,27 @@ class EmailHandler(AlertHandler):
 
         return os.path.join(settings.FRAMES_DIR, frame_path)
 
+    @staticmethod
+    def _tls_settings() -> dict:
+        """How to start TLS with this relay, from one setting with three explicit modes.
+
+        start_tls was hardcoded to True, so a plain internal relay could never receive an
+        alert and the failure surfaced as a generic send error. The same policy is
+        hardcoded in the sibling product in the opposite direction, where TLS is never
+        started at all: both are one mistake, a transport decision made in code instead of
+        configured and named where an operator can see it.
+        """
+        mode = settings.SMTP_TLS_MODE
+        if mode == "ssl":
+            return {"use_tls": True}
+        if mode == "plain":
+            logger.warning(
+                "SMTP_TLS_MODE=plain: alert email to %s travels in clear text",
+                settings.SMTP_HOST,
+            )
+            return {"start_tls": False, "use_tls": False}
+        return {"start_tls": True}
+
     async def send(self, violation: ViolationEvent) -> bool:
         if not settings.SENDER_EMAIL or not settings.RECEIVER_EMAIL or not settings.EMAIL_PASSWORD:
             logger.warning(
@@ -87,8 +108,8 @@ class EmailHandler(AlertHandler):
                 port=settings.SMTP_PORT,
                 username=settings.SENDER_EMAIL,
                 password=settings.EMAIL_PASSWORD,
-                start_tls=True,
                 timeout=settings.ALERT_SMTP_TIMEOUT_SECONDS,
+                **self._tls_settings(),
             )
             logger.info(
                 "Email alert sent for camera %d (%s)",
