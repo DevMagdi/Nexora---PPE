@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 # Imported first on purpose: importing the app package installs SQLAlchemy's
 # pure-Python fallback when an Application Control policy blocks the compiled
 # modules (see app/native_compat.py), so the `sqlalchemy` imports below — here and
@@ -18,12 +20,18 @@ from app.core.auth import create_access_token, hash_password, media_cookie_name 
 from app.db.models import Base, User  # noqa: E402
 from app.db.session import get_db  # noqa: E402
 
-TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+# The suite's database. SQLite by default, PostgreSQL when TEST_DATABASE_URL says so: the
+# deployment ships PostgreSQL, where a migration is a plain ALTER instead of the table copy
+# batch_alter_table performs on SQLite, and where the outer joins in the failure report are
+# planned differently. scripts/ci.sh postgres runs this same suite against PostgreSQL.
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
 
 
-@pytest.fixture(scope="session")
-def anyio_backend():
-    return "asyncio"
+# There is deliberately no anyio_backend fixture here. Some async tests used to be marked
+# @pytest.mark.anyio, which ran the test on anyio's own event loop while the async fixtures
+# stayed on pytest-asyncio's: two loops sharing one asyncpg connection. SQLite's driver
+# tolerated that; PostgreSQL answers "another operation is in progress". Every async test now
+# runs on the one loop pytest-asyncio owns (asyncio_mode = auto in pyproject.toml).
 
 
 @pytest.fixture(autouse=True)
@@ -61,9 +69,15 @@ async def db_session():
     async with session_factory() as session:
         yield session
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
+    # Drop the schema on a connection nobody else has used. On SQLite the engine is a private
+    # in-memory database, so this never mattered; on PostgreSQL a pooled connection can come
+    # back still carrying the transaction a request left open, and DDL on it fails with
+    # "cannot use Connection.transaction() in a manually started transaction".
     await engine.dispose()
+    cleanup = create_async_engine(TEST_DATABASE_URL, future=True)
+    async with cleanup.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+    await cleanup.dispose()
 
 
 @pytest.fixture

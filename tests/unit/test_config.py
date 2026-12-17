@@ -14,7 +14,10 @@ def test_camera_recovery_defaults_allow_a_real_network_outage():
     assert config.CAMERA_RECONNECT_ATTEMPTS * config.CAMERA_RECONNECT_DELAY_SECONDS >= 10
 
 
-def test_industrial_defaults():
+def test_industrial_defaults(monkeypatch):
+    # The defaults, not the ambient environment: the postgres stage sets DATABASE_URL to a
+    # PostgreSQL database, and a default is only a default when nothing overrides it.
+    monkeypatch.delenv("DATABASE_URL", raising=False)
     config = Settings(_env_file=None)
     assert config.APP_ENV == "dev"
     assert config.PPE_MODEL_PATH == "Model/ppe.pt"

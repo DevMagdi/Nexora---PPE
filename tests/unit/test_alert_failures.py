@@ -110,7 +110,6 @@ async def _fixture_rows(
     return camera, violation
 
 
-@pytest.mark.anyio
 async def test_the_api_lists_failures_with_their_reason_and_counts_them(
     test_client, db_session
 ) -> None:
@@ -160,7 +159,6 @@ async def test_the_api_lists_failures_with_their_reason_and_counts_them(
     assert body["by_handler"] == {"whatsapp": 1, "telegram": 1}
 
 
-@pytest.mark.anyio
 async def test_a_confined_account_sees_only_its_own_sites_failures(test_client, db_session) -> None:
     from app.core.auth import create_access_token
 
@@ -292,7 +290,6 @@ async def test_the_handlers_own_code_wins_and_an_invented_one_is_refused(capture
     assert "meta_9000" not in (captured[1]["error_msg"] or "")
 
 
-@pytest.mark.anyio
 async def test_the_list_is_the_window_the_header_counts(test_client, db_session) -> None:
     """A header saying "2 in the last 7 days" over a list of older rows is a screen that lies."""
     _camera, violation = await _fixture_rows(db_session)
@@ -319,7 +316,6 @@ async def test_the_list_is_the_window_the_header_counts(test_client, db_session)
     assert body["by_handler"] == {}
 
 
-@pytest.mark.anyio
 async def test_the_per_channel_counts_cover_the_window_not_the_page(
     test_client, db_session
 ) -> None:
@@ -372,7 +368,6 @@ def test_every_handler_type_the_code_can_emit_has_an_arabic_name():
     assert len({CHANNEL_LABELS[name] for name in emitted}) == len(emitted)
 
 
-@pytest.mark.anyio
 async def test_every_row_carries_the_name_of_its_handler(test_client, db_session) -> None:
     _camera, violation = await _fixture_rows(db_session)
     now = datetime.now(UTC).replace(tzinfo=None)
@@ -406,7 +401,6 @@ async def test_every_row_carries_the_name_of_its_handler(test_client, db_session
     assert rows["db"]["channel"] == "قاعدة البيانات"
 
 
-@pytest.mark.anyio
 async def test_the_unattributed_count_covers_the_window_not_the_page(
     test_client, db_session
 ) -> None:

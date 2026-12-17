@@ -114,7 +114,6 @@ def test_a_configured_production_installation_starts(bare, monkeypatch):
     channels.assert_delivery_configured()
 
 
-@pytest.mark.anyio
 async def test_the_api_says_whether_alerts_can_be_delivered(test_client, bare):
     response = await test_client.get("/api/v1/alerts/failures")
     assert response.status_code == 200, response.text

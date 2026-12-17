@@ -1,0 +1,9 @@
+# Build output, test output and the lockfile: not source, and reformatting them would show up
+# as noise in every diff. Everything else in frontend/ is format-checked, including
+# index.html, vite.config.ts and the tsconfig files.
+node_modules/
+dist/
+test-results/
+playwright-report/
+coverage/
+package-lock.json

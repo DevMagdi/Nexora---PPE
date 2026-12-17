@@ -168,21 +168,13 @@ python -m app.cli list-users
 يمكن تشغيل الاختبارات المعزولة دون حزم ML أو أوزان:
 
 ```bash
-python -m pip install -r requirements/test.txt
-ruff check app migrations scripts tests
-ruff format --check app migrations scripts tests
-pytest -q --cov=app --cov-fail-under=75 --junitxml=test-results/backend.xml
-cd frontend
-npm ci
-npm run lint
-npm run format:check
-npm test
-npm run build
-npx playwright install --with-deps chromium
-npm run test:e2e
+scripts/ci.sh                 # كل المراحل، بنفس ترتيب CI
+scripts/ci.sh backend         # مرحلة واحدة
 ```
 
-اختبارات المتصفح تعمل على سطح المكتب والهاتف مع API مضبوط للاختبار فقط، وتفحص الإتاحة بـ axe. اختبار خط الفيديو يستخدم OpenCV وقاعدة SQL وصور أدلة حقيقية **وكاشفاً اصطناعياً صريحاً**؛ ليس اختبار دقة أو اعتماداً للوزن. يضيف `industrial-ci.yml` نفس بوابات الجودة إلى Pull Requests.
+كل أوامر بوابات الجودة معرّفة في `scripts/ci.sh` وحده، و`industrial-ci.yml` بينادي نفس المراحل بدون ما يكرّر أي أمر — فاللي بتشغّله محليًا هو اللي بيشتغل في CI بالحرف. المرحلة `postgres` محتاجة `TEST_DATABASE_URL` على قاعدة فاضية.
+
+اختبارات المتصفح تعمل على سطح المكتب والهاتف مع API مضبوط للاختبار فقط، وتفحص الإتاحة بـ axe، وتشتغل على البيلد اللي بيخدمه `vite preview` مش على سيرفر التطوير. اختبار خط الفيديو يستخدم OpenCV وقاعدة SQL وصور أدلة حقيقية **وكاشفاً اصطناعياً صريحاً**؛ ليس اختبار دقة أو اعتماداً للوزن.
 
 ## نشر الموقع والترقية
 
