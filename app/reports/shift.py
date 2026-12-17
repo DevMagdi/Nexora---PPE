@@ -179,8 +179,7 @@ def build_shift_report(
     unzoned = sum(1 for row in ordered if not row.zone)
     if unzoned:
         notes.append(
-            f"{counted(unzoned, 'violation')} بلا منطقة مسجّلة؛ "
-            "راجع صورها قبل اعتمادها في التقرير."
+            f"{counted(unzoned, 'violation')} بلا منطقة مسجّلة؛ راجع صورها قبل اعتمادها في التقرير."
         )
     if not ordered:
         notes.append("لا مخالفات مسجّلة في هذه الوردية.")
