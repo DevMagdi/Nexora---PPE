@@ -90,6 +90,8 @@ export default function Topbar({
         </Button>
         <div className="hidden border-s border-border ps-4 text-start sm:block">
           <p className="latin text-xs text-foreground">{user.username}</p>
+          {/* Every role the API has is in this map, and a test keeps the two in step: a raw
+              key here would be a second opinion about what a role is called. */}
           <p className="mt-1 text-[10px] text-muted-foreground">{ROLE_LABEL[user.role]}</p>
         </div>
         <Button variant="ghost" size="icon" onClick={onLogout} aria-label="تسجيل الخروج">

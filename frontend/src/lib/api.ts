@@ -17,7 +17,6 @@ import type {
   SitePayload,
   SystemMeta,
   UserAccount,
-  UserRole,
   Violation,
   ZoneKind,
   CameraZone,
@@ -97,7 +96,8 @@ export async function deleteCameraZone(id: number, zoneId: number): Promise<void
   await api.delete(`/cameras/${id}/zones/${zoneId}`)
 }
 /** Failed alerts with the reason the handler gave, and the last seven days counted. */
-export async function getRoles() {
+/** The role catalogue the server owns, unwrapped from the {roles: [...]} it answers with. */
+export async function getRoles(): Promise<RoleOption[]> {
   const { data } = await api.get<{ roles: RoleOption[] }>("/auth/roles")
   return data.roles
 }
@@ -179,15 +179,22 @@ export async function clearAlertSound(params: {
 export async function getUsers(): Promise<UserAccount[]> {
   return (await api.get("/auth/users")).data
 }
+/**
+ * The role catalogue belongs to the API so a role added there appears here without a
+ * frontend release. The contract is what the backend actually holds: `key` and `label_ar`,
+ * with `label_en` and `description_ar` optional. A deployment without the route answers 404
+ * and the screen falls back to the three roles it ships with.
+ */
 export async function createUser(
   username: string,
-  role: Exclude<UserRole, "admin">,
+  role: string,
+  siteId: number | null = null,
 ): Promise<IssuedAccount> {
-  return (await api.post("/auth/users", { username, role })).data
+  return (await api.post("/auth/users", { username, role, site_id: siteId })).data
 }
 export async function updateUser(
   id: number,
-  payload: { role?: Exclude<UserRole, "admin">; is_active?: boolean },
+  payload: { role?: string; is_active?: boolean; site_id?: number | null },
 ): Promise<UserAccount> {
   return (await api.patch(`/auth/users/${id}`, payload)).data
 }

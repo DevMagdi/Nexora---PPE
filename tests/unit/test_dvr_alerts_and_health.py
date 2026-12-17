@@ -552,6 +552,9 @@ async def test_a_configured_template_is_used_for_a_message_outside_the_24_hour_w
         recipients=["201234567890"],
         frames_dir=str(tmp_path),
         template_name="ppe_alert_ar",
+        # No frame in this test, so the text template is the one that carries the alert:
+        # an image-header template cannot be sent without an image.
+        text_template_name="ppe_alert_ar",
         template_language="ar",
     )
     from app.core.violation_checker import ViolationEvent

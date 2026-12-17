@@ -1,0 +1,196 @@
+import { expect, test } from "@playwright/test"
+
+/**
+ * These run against the real FastAPI backend and its real database, not a fixture.
+ * The Vite dev server proxies /api to it, and the browser starts with a session cookie
+ * produced by a single real login (see /tmp/nexora-real/setup_state.py), so the login
+ * rate limiter is not tripped by a test suite.
+ *
+ * Skipped unless REAL_API=1, because CI has no backend to talk to.
+ */
+test.skip(!process.env.REAL_API, "needs a real API on 127.0.0.1:8000")
+test.use({ storageState: process.env.REAL_STATE ?? "/tmp/nexora-real/state.json" })
+test.describe.configure({ mode: "serial" })
+
+const BASE = "http://127.0.0.1:5173"
+
+test.beforeAll(async ({ playwright }) => {
+  // Start from the state the tests describe, whatever a previous run left behind.
+  const context = await playwright.request.newContext({
+    baseURL: BASE,
+    storageState: process.env.REAL_STATE ?? "/tmp/nexora-real/state.json",
+  })
+  await context.patch("/api/v1/auth/users/2", { data: { role: "supervisor", site_id: null } })
+  await context.dispose()
+})
+
+async function openUsers(page: import("@playwright/test").Page) {
+  await page.goto("/#users")
+  await expect(page.getByLabel("دور line.supervisor")).toBeVisible()
+}
+
+test("the real server has no role catalogue, and the screen keeps working on its fallback", async ({
+  page,
+}) => {
+  const roles = await page.request.get("/api/v1/auth/roles")
+  // Both deployments are legitimate: one serves the catalogue, one does not. The screen must
+  // be right either way, so the assertion follows the server rather than fixing one answer.
+  expect([200, 404]).toContain(roles.status())
+  const served = roles.status() === 200 ? ((await roles.json()) as { roles?: unknown }).roles : null
+
+  await openUsers(page)
+  const legend = page.getByRole("region", { name: "الأدوار وما يسمح به كل دور" })
+  if (Array.isArray(served)) {
+    for (const role of served as { label_ar: string }[])
+      await expect(legend.getByText(role.label_ar, { exact: true })).toBeVisible()
+  } else {
+    for (const label of ["مدير النظام", "مشرف السلامة", "مشاهد"])
+      await expect(legend.getByText(label, { exact: true })).toBeVisible()
+  }
+  await expect(page.getByText("تعذّر تحميل قائمة الأدوار")).toHaveCount(0)
+  const rows = (await (await page.request.get("/api/v1/auth/users")).json()) as {
+    username: string
+    role: string
+  }[]
+  const stored = rows.find((row) => row.username === "line.supervisor")
+  await expect(page.getByLabel("دور line.supervisor")).toHaveValue(stored?.role ?? "")
+})
+
+test("the scope cell reads the real site_id, and a change survives a reload", async ({ page }) => {
+  const sites = (await (await page.request.get("/api/v1/sites")).json()) as {
+    id: number
+    name: string
+  }[]
+  const site = sites.find((row) => row.name === "مصنع اختبار حقيقي")
+  expect(site).toBeTruthy()
+
+  await openUsers(page)
+  const scope = page.getByLabel("نطاق line.supervisor")
+  await expect(scope).toHaveValue("")
+  await scope.selectOption(String(site?.id))
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toBeVisible()
+  await dialog.getByRole("button", { name: "تأكيد تغيير النطاق" }).click()
+  await expect(page.getByRole("status")).toContainText("تم تحديث نطاق")
+
+  await page.reload()
+  await expect(page.getByLabel("نطاق line.supervisor")).toHaveValue(String(site?.id))
+  const rows = (await (await page.request.get("/api/v1/auth/users")).json()) as {
+    username: string
+    site_id: number | null
+  }[]
+  expect(rows.find((row) => row.username === "line.supervisor")?.site_id).toBe(site?.id)
+})
+
+test("the signed-in row is read-only, and the server refuses the same change", async ({ page }) => {
+  await openUsers(page)
+  const selfRow = page.locator("tr, article").filter({ hasText: "site.admin" })
+  await expect(selfRow).toContainText("حسابك")
+  await expect(selfRow.getByRole("button")).toHaveCount(0)
+
+  const refused = await page.request.patch("/api/v1/auth/users/1", { data: { is_active: false } })
+  expect(refused.status()).toBe(400)
+  expect((await refused.json()).detail).toContain("cannot deactivate")
+})
+
+test("creating an account writes a real row that survives a reload and can sign in", async ({
+  page,
+}) => {
+  const username = `shift.viewer.${Date.now().toString().slice(-6)}`
+  await openUsers(page)
+  await page.getByRole("button", { name: "إضافة مستخدم" }).click()
+  await page.getByLabel("اسم المستخدم", { exact: true }).fill(username)
+  await page.getByRole("button", { name: "إصدار الحساب" }).click()
+  await expect(page.getByRole("heading", { name: "بيانات الدخول المؤقتة" })).toBeVisible()
+  const password = (await page.locator("code").innerText()).trim()
+  expect(password.length).toBeGreaterThan(12)
+  await page.getByRole("button", { name: "تم تسليم البيانات بأمان" }).click()
+
+  await page.reload()
+  await expect(page.getByText(username, { exact: true })).toBeVisible()
+
+  const rows = (await (await page.request.get("/api/v1/auth/users")).json()) as {
+    username: string
+    role: string
+  }[]
+  expect(rows.find((row) => row.username === username)?.role).toBe("viewer")
+
+  // The credentials the screen showed are a real login, not a row the mock agreed to.
+  const fresh = await page.request.post("/api/v1/auth/login", {
+    form: { username, password },
+  })
+  expect(fresh.status()).toBe(200)
+  expect((await fresh.json()).must_change_password).toBe(true)
+})
+
+test("a duplicate username is refused by the real server and reads in Arabic", async ({ page }) => {
+  await openUsers(page)
+  await page.getByRole("button", { name: "إضافة مستخدم" }).click()
+  await page.getByLabel("اسم المستخدم", { exact: true }).fill("line.supervisor")
+  await page.getByRole("button", { name: "إصدار الحساب" }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("alert")).toContainText("اسم المستخدم مستخدم بالفعل")
+  await expect(dialog).toBeVisible()
+})
+
+test("a real 401 mid-action reads in Arabic and never looks like success", async ({ page }) => {
+  await openUsers(page)
+  // Drop this context's cookies only: the real server then answers 401 for the change,
+  // and the session other tests share stays valid.
+  await page.context().clearCookies()
+  await page.getByLabel("دور line.supervisor").selectOption("viewer")
+  await page.getByRole("dialog").getByRole("button", { name: "تأكيد تغيير الدور" }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("alert")).toContainText("انتهت الجلسة")
+  await expect(page.getByRole("status")).toHaveCount(0)
+})
+
+test("a real 403 for a supervisor, and the console does not offer the screen", async ({
+  page,
+  browser,
+}) => {
+  const supervisor = await browser.newContext()
+  const response = await supervisor.request.post("/api/v1/auth/login", {
+    form: { username: "line.supervisor", password: "LineSupervisor!2026" },
+  })
+  expect(response.status()).toBe(200)
+  const refused = await supervisor.request.patch("/api/v1/auth/users/1", {
+    data: { role: "viewer" },
+  })
+  expect(refused.status()).toBe(403)
+  const list = await supervisor.request.get("/api/v1/auth/users")
+  expect(list.status()).toBe(403)
+
+  const pageInSupervisor = await supervisor.newPage()
+  await pageInSupervisor.goto("/")
+  await expect(
+    pageInSupervisor.getByRole("heading", { name: "نظرة عامة", exact: true }),
+  ).toBeVisible()
+  await expect(pageInSupervisor.getByRole("button", { name: "المستخدمون والأدوار" })).toHaveCount(0)
+  await pageInSupervisor.goto("/#users")
+  await expect(
+    pageInSupervisor.getByRole("heading", { name: "نظرة عامة", exact: true }),
+  ).toBeVisible()
+  await supervisor.close()
+  void page
+})
+
+test("two changes to one account fired at once leave one consistent role", async ({ page }) => {
+  const [first, second] = await Promise.all([
+    page.request.patch("/api/v1/auth/users/2", { data: { role: "viewer" } }),
+    page.request.patch("/api/v1/auth/users/2", { data: { role: "supervisor" } }),
+  ])
+  expect([200, 409]).toContain(first.status())
+  expect([200, 409]).toContain(second.status())
+  const rows = (await (await page.request.get("/api/v1/auth/users")).json()) as {
+    id: number
+    role: string
+  }[]
+  const stored = rows.find((row) => row.id === 2)
+  expect(["viewer", "supervisor"]).toContain(stored?.role)
+  await openUsers(page)
+  await expect(page.getByLabel("دور line.supervisor")).toHaveValue(stored?.role ?? "")
+
+  // Leave the account as the other tests expect to find it, so a rerun starts equal.
+  await page.request.patch("/api/v1/auth/users/2", { data: { role: "supervisor" } })
+})

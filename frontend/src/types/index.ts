@@ -1,11 +1,16 @@
-export interface RoleOption {
-  key: UserRole
-  label_ar: string
-  /** False for admin: provisioning an administrator is the CLI's job, not a screen's. */
-  assignable: boolean
-}
-
 export type UserRole = "admin" | "supervisor" | "hse" | "site_manager" | "contractor" | "viewer"
+/**
+ * One entry of the role catalogue the API owns; a role the console has never met still arrives
+ * with its own Arabic name, so nothing here needs a release to learn it.
+ */
+export interface RoleOption {
+  key: string
+  label_ar: string
+  label_en?: string
+  description_ar?: string | null
+  /** The server's own answer to "may an administrator hand this role out". */
+  assignable?: boolean
+}
 export type RangeKey = "24h" | "7d"
 export type TabKey =
   | "overview"
@@ -209,6 +214,8 @@ export interface DashboardData {
 export interface UserAccount extends MeResponse {
   is_active: boolean
   created_at: string
+  /** NULL means every site; a value confines the account to that site. */
+  site_id?: number | null
 }
 export interface IssuedAccount extends UserAccount {
   initial_password: string
