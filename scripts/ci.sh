@@ -21,16 +21,20 @@
 #   docker     docker build of docker/Dockerfile, then the artifact inside the image
 #   deployed   the deployment image against the compose database: the installer's own .env,
 #              then the migration the serving process runs itself, then the schema check
-#   deployed-e2e
-#              the serving half: app, Caddy, readiness, and the browser suite through the
-#              deployed frontend. NOT run by CI yet - it needs Model/ppe.pt provisioned and a
-#              seeded database with the accounts the real-API specs sign in as. See its header.
+#   serving    the serving half, and the only stage that runs the browser suite against a real
+#              backend: the application in APP_ENV=prod against PostgreSQL, the built console
+#              served by it, a loopback webhook alert channel, a seeded database, and the
+#              real-API browser specs. See its header.
 #
 # Environment:
 #   PYTHON             interpreter for the backend stages (default: python3). Must be 3.11:
 #                      CI uses 3.11, docker/Dockerfile uses 3.11, and pyproject says so.
 #   TEST_DATABASE_URL  postgresql+asyncpg:// URL for the postgres stage. Point it at an empty
 #                      database: the stage applies the migrations from scratch.
+#   SERVING_DATABASE_URL
+#                      postgresql+asyncpg:// URL for the serving stage. Its own empty database:
+#                      not the postgres stage's, and not the demo dataset's. The stage empties
+#                      it and seeds the CI accounts (ids 1 and 2) itself.
 #   CI_IMAGE           image tag for the docker stage (default: mantik-ci:local).
 
 set -uo pipefail
@@ -173,7 +177,9 @@ PY
 # installs the browser's system libraries through the host package manager, which needs root:
 # CI has it, a developer's shell may not.
 install_pinned_browser() {
-  if [ "$(id -u)" = "0" ] || command -v sudo >/dev/null 2>&1; then
+  # sudo being on PATH is not the same as sudo working: a container can ship the binary with
+  # no-new-privileges set, and then --with-deps fails the stage instead of falling back.
+  if [ "$(id -u)" = "0" ] || sudo -n true 2>/dev/null; then
     npx playwright install --with-deps chromium
   else
     npx playwright install chromium
@@ -391,81 +397,328 @@ async def main() -> int:
 sys.exit(asyncio.run(main()))
 ' || return 1
 
-  # This stage stops here on purpose, and says so where a reviewer will see it. The serving
-  # half - app, Caddy, the browser suite - is `scripts/ci.sh deployed-e2e`, which needs the
-  # provisioned checkpoint and a seeded database. A green tick on a job that did not run the
-  # browser suite would read as "the deployed stack was verified", which it was not.
+  # This stage stops here on purpose, and says so where a reviewer will see it. It proves the
+  # installer's .env, the image, the compose database and the migration the image runs itself.
+  # The serving half - the app process, the console it serves and the browser suite - is
+  # `scripts/ci.sh serving`, and CI runs it as its own job.
   printf '\nNOTICE: this stage did not start the app and did not run the browser suite.\n'
-  printf 'NOTICE: The serving half is `scripts/ci.sh deployed-e2e`; it needs Model/ppe.pt, which\n'
-  printf 'NOTICE: is not in this repository and which the serving process fails closed without.\n'
-  printf 'NOTICE: What ran: the installer .env, the image, the compose database, the migration\n'
-  printf 'NOTICE: the image runs itself, and the migrated schema.\n'
+  printf 'NOTICE: It exercised the installer .env, the image, the compose database and the\n'
+  printf 'NOTICE: migration the image runs itself. The serving half is `scripts/ci.sh serving`,\n'
+  printf 'NOTICE: which CI runs as the `serving` job.\n'
   if [ -n "${GITHUB_ACTIONS:-}" ]; then
-    echo "::warning title=Deployed stack not verified::this job exercised the database and the image's own migration; it did not start the app and did not run the browser suite against it, because Model/ppe.pt is not provisioned. scripts/ci.sh deployed-e2e is the serving half and is not in CI."
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
       {
         printf '### Deployed stack: database and migration only\n\n'
-        printf 'The app was not started and the browser suite did not run against it. '
-        printf '`Model/ppe.pt` is not provisioned in CI and the serving process fails closed '
-        printf 'without it. `scripts/ci.sh deployed-e2e` is the serving half; it is not in CI.\n'
+        printf 'This job exercised the installer .env, the image, the compose database and the '
+        printf 'migration the image runs itself. The app process and the browser suite are the '
+        printf '`serving` job (`scripts/ci.sh serving`).\n'
       } >>"$GITHUB_STEP_SUMMARY"
     fi
   fi
 }
 
-# The serving half of the deployed stack: the app and Caddy come up against the compose
-# database, and the browser suite runs through the deployed frontend.
+# The serving half of the deployed stack, and the only stage that runs the browser suite
+# against a real backend.
 #
-# Not in CI, and not green anywhere yet. Three things are missing before it can run:
-#   * Model/ppe.pt, the provisioned checkpoint. The serving process fails closed without it.
-#   * An alert channel. The .env the `deployed` stage writes is APP_ENV=prod with no channel, and
-#     app.main's lifespan calls assert_delivery_configured(), which raises in prod when nothing
-#     can deliver. Export TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (or add them to .env) between
-#     the two stages, or /api/v1/ready is never reached even with the checkpoint and a seeded
-#     database.
-#   * A seeded database with the accounts the real-API specs sign in as (REAL_API=1,
-#     REAL_STATE pointing at a Playwright storage state). Without REAL_API those specs skip,
-#     and they are the only ones that exercise the backend through the UI - a green run that
-#     skips them proves less than it looks.
-# Run it by hand on a machine that has all three: `scripts/ci.sh deployed deployed-e2e`.
-stage_deployed_e2e() {
+# The `deployed` stage proves the installer's .env, the image, the compose database and the
+# migration the image runs itself, then stops. This stage is where the app starts: the same
+# application package and the same `uvicorn app.main:app` entrypoint the container runs, in
+# APP_ENV=prod, against a real PostgreSQL, serving the built console, with the real-API browser
+# specs signing in and editing real rows.
+#
+# The three things the retired `deployed-e2e` stage listed as missing, and what answers each:
+#   * the checkpoint. The approved Model/ppe.pt is a deployment artifact: it is not in this
+#     repository and CI must not download it. The stage builds tests/serving/build_stub_onnx.py
+#     into .serving/ppe_ci_stub.onnx and binds PPE_MODEL_PATH to that. The stub is generated
+#     (git-ignored), lives outside Model/, reads no pixels and carries no accuracy, and is
+#     never given a PPE_MODEL_SHA256 pin - that pin guards the real artifact. The stage says in
+#     its own output that the app ran without approved weights and that inference quality is
+#     not exercised here.
+#   * the alert channel. A production install refuses to start when no alert can reach anybody.
+#     The stage runs tests/serving/webhook_sink.py on the loopback interface, points
+#     WEBHOOK_URL at it, and tests/serving/check_alert_channel.py posts a real alert through the
+#     application's own WebhookHandler and requires the sink to record it. No third-party token,
+#     and APP_ENV stays prod: switching it to dev would switch off the production secret and
+#     channel checks this stage exists to exercise.
+#   * the database. SERVING_DATABASE_URL is its own database, emptied at the start of the run;
+#     the app applies its own migrations, then tests/serving/seed.py writes the accounts the
+#     real-API specs address (ids 1 and 2, reserved for CI). It is a CI fixture, not the demo
+#     dataset, and it shares no database with it.
+#
+# The browser run is deterministic: the two real-API specs only, one project, one worker. The
+# mocked suite is the `frontend` stage's job - running it again here would prove nothing about
+# the backend, and two copies of the real specs in two projects would race on the same rows.
+#
+# What this stage does not do, written down so it is not mistaken for covered:
+#   * No CI step runs the built image as a server. The `docker` stage builds it and checks its
+#     contents, the `deployed` stage runs its migration step, and the process verified here is
+#     the source tree's, not the image's. That gap is older than this stage.
+#   * It does not reuse the compose healthcheck's literal command. That probe is
+#     http://127.0.0.1:8000/api/v1/ready (docker-compose.yml:57-70), and in APP_ENV=prod the app
+#     answers 400 "HTTPS is required" to any request whose scheme is not https and whose
+#     X-Forwarded-Proto is not https (app/main.py:215-224). On a real installation that
+#     healthcheck therefore reports the app container unhealthy while it is serving. This stage
+#     probes the same endpoint over TLS. The installation's fix is a forwarded-proto header on
+#     that probe, or probing through Caddy - not a switch to /health, which would drop the
+#     database and camera checks. It is a separate defect and is deliberately not changed here.
+stage_serving() {
   check_interpreter || return 1
-  local host=${DEPLOY_HOST:-mantik.ci.lan}
 
-  if [ ! -f Model/ppe.pt ]; then
-    err "Model/ppe.pt is not provisioned: the serving process fails closed without it, so the deployed browser run cannot happen"
-    return 1
-  fi
-
-  log "deployed-e2e: bring up the full stack behind Caddy"
-  docker compose up -d app proxy || return 1
-
-  log "deployed-e2e: wait for /api/v1/ready through Caddy"
-  local ready=0 attempt
-  for attempt in $(seq 1 90); do
-    if curl --fail --silent --show-error --insecure \
-      --resolve "$host:443:127.0.0.1" "https://$host/api/v1/ready" >/dev/null 2>&1; then
-      ready=1
-      break
-    fi
-    sleep 2
+  local tool
+  for tool in npm node curl openssl; do
+    command -v "$tool" >/dev/null 2>&1 || {
+      err "$tool is required for the serving stage"
+      return 1
+    }
   done
-  if [ "$ready" != "1" ]; then
-    docker compose logs app
-    err "the deployed stack never reported ready"
+  if [ -z "${SERVING_DATABASE_URL:-}" ]; then
+    err "SERVING_DATABASE_URL is not set; the serving stage needs its own empty database, not the postgres stage's and not the demo dataset's"
     return 1
   fi
 
-  log "deployed-e2e: browser tests through the deployed frontend"
+  local port=${SERVING_PORT:-8443}
+  local sink_port=${SERVING_WEBHOOK_PORT:-9099}
+  local run_dir=.serving
+
   (
-    cd frontend || exit 1
-    npm ci || exit 1
-    install_pinned_browser || exit 1
-    CI=true \
-      PLAYWRIGHT_BASE_URL="https://$host" \
-      REAL_API=1 \
-      REAL_STATE="${REAL_STATE:-}" \
-      npm run test:e2e || exit 1
+    rm -rf "$run_dir" || exit 1
+    mkdir -p "$run_dir/frames" "$run_dir/backups" "$run_dir/videos/uploads" "$run_dir/tls" ||
+      exit 1
+
+    log "serving: install requirements/serving.txt"
+    "$PYTHON" -m pip install -q -r requirements/serving.txt || exit 1
+
+    # From scratch, every run: the seed asserts the ids the specs address, and those ids only
+    # exist on a database that has never held another installation's rows.
+    log "serving: empty the serving database"
+    if ! DATABASE_URL="$SERVING_DATABASE_URL" "$PYTHON" - <<'PY'
+import asyncio
+import sys
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.core.config import settings
+
+
+async def main() -> int:
+    engine = create_async_engine(settings.DATABASE_URL)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text("drop schema if exists public cascade"))
+            await conn.execute(text("create schema public"))
+    finally:
+        await engine.dispose()
+    return 0
+
+
+sys.exit(asyncio.run(main()))
+PY
+    then
+      err "the serving database could not be emptied"
+      exit 1
+    fi
+
+    log "serving: build the CI checkpoint stub (no approved weights are used)"
+    "$PYTHON" tests/serving/build_stub_onnx.py --output "$run_dir/ppe_ci_stub.onnx" || exit 1
+
+    log "serving: write the installation environment (APP_ENV=prod)"
+    if ! SERVING_PORT="$port" SERVING_WEBHOOK_PORT="$sink_port" "$PYTHON" - >"$run_dir/env" <<'PY'
+import os
+import secrets
+import string
+from pathlib import Path
+
+root = Path.cwd()
+port = os.environ["SERVING_PORT"]
+sink_port = os.environ["SERVING_WEBHOOK_PORT"]
+
+# Three character classes by construction, no shell metacharacters, no placeholder token, and
+# never the username: the production config refuses anything else.
+password = "Qz7" + "".join(
+    secrets.choice(string.ascii_letters + string.digits) for _ in range(30)
+)
+
+values = {
+    # The deployment's own environment shape, in the deployment's own mode.
+    "APP_ENV": "prod",
+    "LOG_LEVEL": "INFO",
+    "DB_SQL_ECHO": "false",
+    "DATABASE_URL": os.environ["SERVING_DATABASE_URL"],
+    # The browser talks to this process directly over TLS, so the only trusted origin is its
+    # own. Production refuses a wildcard, an http origin, and any request that arrives without
+    # HTTPS, which is why the stage terminates TLS in the app rather than in front of it.
+    "CORS_ORIGINS": f"https://127.0.0.1:{port}",
+    "ALLOWED_HOSTS": "127.0.0.1",
+    "JWT_SECRET": secrets.token_urlsafe(48),
+    "BOOTSTRAP_USERNAME": "site.admin",
+    "BOOTSTRAP_PASSWORD": password,
+    "BACKUP_ENCRYPTION_KEY": secrets.token_urlsafe(32),
+    "CAMERA_CREDENTIAL_KEY": secrets.token_urlsafe(32),
+    # The installer's documentation-range camera network; no camera is created by this stage.
+    "ALLOWED_RTSP_PREFIXES": "rtsp://192.168.10.",
+    "ENABLE_USB_SOURCES": "false",
+    "ALLOW_LOOPBACK_HTTP_SOURCES": "false",
+    "ALLOW_LOOPBACK_RTSP_SOURCES": "false",
+    "ALLOWED_VIDEO_DIR": str(root / ".serving" / "videos"),
+    "UPLOADS_DIR": str(root / ".serving" / "videos" / "uploads"),
+    "FRAMES_DIR": str(root / ".serving" / "frames"),
+    "BACKUP_DIR": str(root / ".serving" / "backups"),
+    # The generated stub, not the approved weight, and deliberately unpinned.
+    "PPE_MODEL_PATH": str(root / ".serving" / "ppe_ci_stub.onnx"),
+    "PPE_MODEL_BACKEND": "onnx",
+    # The loopback sink: a real channel with no third-party credential.
+    "WEBHOOK_URL": f"http://127.0.0.1:{sink_port}/alerts",
+    "DETECTION_CONFIDENCE": "0.50",
+}
+for key, value in values.items():
+    if "'" in value:
+        raise SystemExit(f"{key} cannot be written to a sourced environment file")
+    print(f"{key}='{value}'")
+PY
+    then
+      err "the installation environment could not be written"
+      exit 1
+    fi
+    test -s "$run_dir/env" || {
+      err "the installation environment is empty"
+      exit 1
+    }
+
+    # shellcheck disable=SC1091
+    set -a
+    . "$run_dir/env" || exit 1
+    set +a
+
+    log "serving: build the console the application serves"
+    (
+      cd frontend || exit 1
+      npm ci || exit 1
+      npm run build || exit 1
+    ) || exit 1
+    test -f frontend/dist/index.html || {
+      err "frontend/dist/index.html is missing; the app would serve an API with no console"
+      exit 1
+    }
+    grep -q 'src="/assets/' frontend/dist/index.html || {
+      err "the console build does not reference a hashed asset; that is not the artifact"
+      exit 1
+    }
+
+    log "serving: a certificate for the loopback address"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=127.0.0.1" \
+      -addext "subjectAltName=IP:127.0.0.1" \
+      -keyout "$run_dir/tls/key.pem" -out "$run_dir/tls/cert.pem" \
+      >"$run_dir/openssl.log" 2>&1 || {
+      cat "$run_dir/openssl.log"
+      err "could not generate the loopback certificate"
+      exit 1
+    }
+
+    log "serving: start the loopback alert sink"
+    "$PYTHON" tests/serving/webhook_sink.py --port "$sink_port" --log "$run_dir/webhook.log" \
+      >"$run_dir/webhook-sink.log" 2>&1 &
+    local sink_pid=$!
+
+    log "serving: start the application (APP_ENV=prod, the container's own entrypoint)"
+    "$PYTHON" -m uvicorn app.main:app --host 127.0.0.1 --port "$port" \
+      --ssl-keyfile "$run_dir/tls/key.pem" --ssl-certfile "$run_dir/tls/cert.pem" \
+      >"$run_dir/app.log" 2>&1 &
+    local app_pid=$!
+
+    cleanup() {
+      kill "$app_pid" "$sink_pid" 2>/dev/null
+      wait "$app_pid" "$sink_pid" 2>/dev/null
+    }
+    trap cleanup EXIT
+
+    # Fail closed: a stack that does not answer readiness is a red stage, with its own log.
+    log "serving: wait for /api/v1/ready"
+    local ready=0 attempt body=
+    for attempt in $(seq 1 90); do
+      if body=$(curl --fail --silent --show-error --insecure \
+        "https://127.0.0.1:$port/api/v1/ready" 2>/dev/null); then
+        ready=1
+        break
+      fi
+      kill -0 "$app_pid" 2>/dev/null || break
+      sleep 2
+    done
+    if [ "$ready" != "1" ]; then
+      printf '\n--- %s ---\n' "$run_dir/app.log"
+      tail -n 120 "$run_dir/app.log"
+      err "the serving stack never reported ready"
+      exit 1
+    fi
+    printf 'ready: %s\n' "$body"
+    case "$body" in
+      *'"database":"ok"'*) ;;
+      *)
+        err "readiness answered without a working database: $body"
+        exit 1
+        ;;
+    esac
+
+    log "serving: the application serves the built console"
+    curl --fail --silent --show-error --insecure "https://127.0.0.1:$port/" \
+      >"$run_dir/index.html" || exit 1
+    grep -q 'src="/assets/' "$run_dir/index.html" || {
+      err "the running application did not serve the built console"
+      exit 1
+    }
+
+    log "serving: seed the accounts the real-API specs address"
+    PYTHONPATH="$PWD" "$PYTHON" tests/serving/seed.py || exit 1
+
+    log "serving: an alert reaches the loopback sink"
+    WEBHOOK_SINK_LOG="$PWD/$run_dir/webhook.log" PYTHONPATH="$PWD" \
+      "$PYTHON" tests/serving/check_alert_channel.py || exit 1
+
+    log "serving: one real sign-in, kept as the browser session"
+    PLAYWRIGHT_BASE_URL="https://127.0.0.1:$port" \
+      REAL_USERNAME="$BOOTSTRAP_USERNAME" \
+      REAL_PASSWORD="$BOOTSTRAP_PASSWORD" \
+      REAL_STATE="$PWD/$run_dir/state.json" \
+      node frontend/tests/e2e/real-login.mjs || exit 1
+
+    log "serving: install the pinned browser"
+    (cd frontend && install_pinned_browser) || exit 1
+
+    log "serving: the real-API browser specs against the served stack"
+    (
+      cd frontend || exit 1
+      CI=true \
+        PLAYWRIGHT_BASE_URL="https://127.0.0.1:$port" \
+        REAL_API=1 \
+        REAL_STATE="$PWD/../$run_dir/state.json" \
+        npx playwright test tests/e2e/users-real.spec.ts tests/e2e/users-catalogue.spec.ts \
+          --project=desktop --workers=1 || exit 1
+    ) || exit 1
+
+    log "serving: the real-API specs ran and passed, with no skips"
+    "$PYTHON" tests/serving/assert_real_specs.py frontend/test-results/browser-results.json ||
+      exit 1
+
+    printf '\nNOTICE: the application ran without the approved weights.\n'
+    printf 'NOTICE: Model/ppe.pt is a deployment artifact that is not in this repository, so this\n'
+    printf 'NOTICE: stage generated a stub checkpoint (tests/serving/build_stub_onnx.py) and\n'
+    printf 'NOTICE: pointed PPE_MODEL_PATH at it. The stub reads no pixels and carries no\n'
+    printf 'NOTICE: accuracy: inference quality is not exercised here and this job is no\n'
+    printf 'NOTICE: evidence about it.\n'
+    printf 'NOTICE: What ran: the app in APP_ENV=prod against PostgreSQL, its own migrations, the\n'
+    printf 'NOTICE: built console served by it, a webhook alert delivered to a loopback sink, and\n'
+    printf 'NOTICE: the real-API browser specs against that server.\n'
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+      {
+        printf '### Serving stack: app, database and console verified\n\n'
+        printf 'The application started in `APP_ENV=prod` against PostgreSQL, applied its own '
+        printf 'migrations, served the built console, delivered an alert to a loopback webhook '
+        printf 'sink, and passed the real-API browser specs.\n\n'
+        printf 'It ran **without the approved weights**: `Model/ppe.pt` is not in the repository, '
+        printf 'so a generated stub checkpoint was used. The stub reads no pixels and carries no '
+        printf 'accuracy; no inference quality was exercised.\n'
+      } >>"$GITHUB_STEP_SUMMARY"
+    fi
   )
 }
 
@@ -476,7 +729,7 @@ run_stage() {
     frontend) stage_frontend ;;
     docker) stage_docker ;;
     deployed) stage_deployed ;;
-    deployed-e2e) stage_deployed_e2e ;;
+    serving) stage_serving ;;
     *)
       err "unknown stage: $1"
       return 2
@@ -485,7 +738,7 @@ run_stage() {
 }
 
 if [ "$#" -eq 0 ]; then
-  set -- backend postgres frontend docker deployed
+  set -- backend postgres frontend docker deployed serving
 fi
 
 status=0

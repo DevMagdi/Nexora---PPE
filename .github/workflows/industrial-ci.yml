@@ -97,10 +97,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - run: bash scripts/ci.sh docker
 
-  # The database and migration half of the deployed stack. The serving half - app, Caddy, the
-  # browser suite - is `scripts/ci.sh deployed-e2e` and is not in CI: it needs Model/ppe.pt
-  # provisioned, which is deliberately not in this repository. The stage emits a warning
-  # annotation saying so, so this job's green tick is not read as "the stack was verified".
+  # The database and migration half of the deployed stack. The serving half - the app process,
+  # the console it serves and the browser suite - is the `serving` job below.
   deployed:
     name: "Deployed stack: database and migrations"
     runs-on: ubuntu-24.04
@@ -117,3 +115,53 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: bash scripts/ci.sh deployed
+
+  # The serving half: the application in APP_ENV=prod against a real PostgreSQL, the built
+  # console served by it, a loopback webhook alert channel, and the real-API browser specs.
+  # It has its own database - not the postgres job's, and not the demo dataset's - and it
+  # generates its own checkpoint stub, because the approved weight is deliberately not in this
+  # repository. It does not use docker compose: the image and the compose database are the
+  # `docker` and `deployed` jobs. See the stage header in scripts/ci.sh.
+  serving:
+    name: Serving app against a real backend
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: mantik
+          POSTGRES_PASSWORD: mantik
+          POSTGRES_DB: nexora_serving_ci
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -U mantik -d nexora_serving_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      SERVING_DATABASE_URL: postgresql+asyncpg://mantik:mantik@127.0.0.1:5432/nexora_serving_ci
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: "requirements/*.txt"
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: bash scripts/ci.sh serving
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: serving-results
+          path: |
+            frontend/test-results/
+            frontend/playwright-report/
+            .serving/app.log
+            .serving/webhook.log
+            .serving/webhook-sink.log
+          if-no-files-found: ignore

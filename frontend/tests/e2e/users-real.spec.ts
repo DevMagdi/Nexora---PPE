@@ -2,17 +2,20 @@ import { expect, test } from "@playwright/test"
 
 /**
  * These run against the real FastAPI backend and its real database, not a fixture.
- * The Vite dev server proxies /api to it, and the browser starts with a session cookie
- * produced by a single real login (see /tmp/nexora-real/setup_state.py), so the login
+ * PLAYWRIGHT_BASE_URL points at the served stack (the deployed app, or a Vite dev server a
+ * developer runs by hand), and the browser starts with a session cookie produced by a single
+ * real login (frontend/tests/e2e/real-login.mjs, run by `scripts/ci.sh serving`), so the login
  * rate limiter is not tripped by a test suite.
  *
- * Skipped unless REAL_API=1, because CI has no backend to talk to.
+ * Skipped unless REAL_API=1. `scripts/ci.sh serving` sets it and fails the job if these specs
+ * skip.
  */
-test.skip(!process.env.REAL_API, "needs a real API on 127.0.0.1:8000")
+test.skip(!process.env.REAL_API, "needs a real API (REAL_API=1)")
 test.use({ storageState: process.env.REAL_STATE ?? "/tmp/nexora-real/state.json" })
 test.describe.configure({ mode: "serial" })
 
-const BASE = "http://127.0.0.1:5173"
+// The served stack, not the dev server: whatever the suite was pointed at.
+const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:5173"
 
 test.beforeAll(async ({ playwright }) => {
   // Start from the state the tests describe, whatever a previous run left behind.

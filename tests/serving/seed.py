@@ -1,0 +1,118 @@
+"""Seed the serving stage's database with the rows the real-API specs need.
+
+`frontend/tests/e2e/users-real.spec.ts` addresses accounts by id (user 1 is the signed-in
+administrator, user 2 is the supervisor whose role and site scope it edits) and signs in as
+`line.supervisor` with a literal password. That contract has to exist in the database before
+the browser starts, and it is the only thing this script creates.
+
+This is not the demo dataset. It is the smallest deterministic set of rows those two specs
+address, it asserts the ids it depends on instead of assuming them, and it is safe to run twice:
+every row is matched by its natural key and rewritten to the same values.
+
+Run with the application's own settings in the environment (DATABASE_URL, BOOTSTRAP_PASSWORD),
+after the application has applied its migrations:  python tests/serving/seed.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+
+from sqlalchemy import select
+
+from app.core.auth import hash_password
+from app.core.config import settings
+from app.db.models import Site, User
+from app.db.session import AsyncSessionLocal
+
+SITE_NAME = "مصنع اختبار حقيقي"
+ADMIN_USERNAME = "site.admin"
+ADMIN_ID = 1
+SUPERVISOR_USERNAME = "line.supervisor"
+# The literal `users-real.spec.ts` signs in with, so it is a fixture, not a secret.
+SUPERVISOR_PASSWORD = "LineSupervisor!2026"
+SUPERVISOR_ID = 2
+
+
+async def _site(session) -> Site:
+    site = (await session.execute(select(Site).where(Site.name == SITE_NAME))).scalar_one_or_none()
+    if site is None:
+        site = Site(name=SITE_NAME, kind="factory", location="CI")
+        session.add(site)
+        await session.flush()
+    return site
+
+
+async def _user(session, username: str) -> User | None:
+    return (
+        await session.execute(select(User).where(User.username == username))
+    ).scalar_one_or_none()
+
+
+async def main() -> int:
+    async with AsyncSessionLocal() as session:
+        await _site(session)
+
+        # The application creates the bootstrap administrator on first start with a forced
+        # password change. The specs sign in and stay signed in, so that flag is cleared here.
+        admin = await _user(session, ADMIN_USERNAME)
+        if admin is None:
+            print(
+                f"no {ADMIN_USERNAME} account: the application did not create its bootstrap "
+                "user, so this database is not the fresh one the stage expects",
+                file=sys.stderr,
+            )
+            return 1
+        admin.password_hash = hash_password(settings.BOOTSTRAP_PASSWORD)
+        admin.role = "admin"
+        admin.site_id = None
+        admin.is_active = True
+        admin.must_change_password = False
+
+        supervisor = await _user(session, SUPERVISOR_USERNAME)
+        if supervisor is None:
+            supervisor = User(username=SUPERVISOR_USERNAME, password_hash="", role="supervisor")
+            session.add(supervisor)
+        supervisor.password_hash = hash_password(SUPERVISOR_PASSWORD)
+        supervisor.role = "supervisor"
+        # The specs start from "a supervisor with no site scope" and then assign one.
+        supervisor.site_id = None
+        supervisor.is_active = True
+        supervisor.must_change_password = False
+
+        await session.commit()
+        await session.refresh(admin)
+        await session.refresh(supervisor)
+
+        # The specs address these two by id. A different id is a fixture the suite will
+        # silently edit into the wrong row, so it is a failure here instead.
+        if (admin.id, supervisor.id) != (ADMIN_ID, SUPERVISOR_ID):
+            print(
+                "the specs address user 1 and user 2; this database has "
+                f"{admin.username}={admin.id}, {supervisor.username}={supervisor.id}",
+                file=sys.stderr,
+            )
+            return 1
+
+        print(
+            json.dumps(
+                {
+                    "site": SITE_NAME,
+                    "users": [
+                        {"id": admin.id, "username": admin.username, "role": admin.role},
+                        {
+                            "id": supervisor.id,
+                            "username": supervisor.username,
+                            "role": supervisor.role,
+                        },
+                    ],
+                },
+                ensure_ascii=False,
+            )
+        )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

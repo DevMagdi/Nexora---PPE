@@ -1,0 +1,10 @@
+# The serving stage: the application runtime, the PostgreSQL drivers the deployment uses, the
+# ONNX runtime the .onnx checkpoint loads through, and the onnx package that builds the CI
+# checkpoint stub (tests/serving/build_stub_onnx.py). No torch and no ultralytics: CI never
+# loads the approved weight, so it never installs the stack that loads it.
+-r runtime.txt
+asyncpg>=0.29.0
+psycopg2-binary>=2.9.9
+PyYAML>=6.0
+onnxruntime>=1.18.0
+onnx>=1.16.0

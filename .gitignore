@@ -79,3 +79,7 @@ Thumbs.db
 
 /frontend/test-results/
 /frontend/playwright-report/
+
+# ── The serving stage's scratch directory and generated checkpoint stub ──
+/.serving/
+tests/serving/*.onnx

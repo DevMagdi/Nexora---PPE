@@ -4,7 +4,7 @@ import { expect, test } from "@playwright/test"
  * The catalogue path, against a backend that actually serves GET /auth/roles.
  * Skipped unless REAL_API=1, because CI has no backend.
  */
-test.skip(!process.env.REAL_API, "needs a real API on 127.0.0.1:8000")
+test.skip(!process.env.REAL_API, "needs a real API (REAL_API=1)")
 test.use({ storageState: process.env.REAL_STATE ?? "/tmp/nexora-real/state.json" })
 test.describe.configure({ mode: "serial" })
 
