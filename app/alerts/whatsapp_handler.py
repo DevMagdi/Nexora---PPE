@@ -6,7 +6,7 @@ WhatsApp Business account, a phone number and a Meta app, and the client pays fo
 conversations beyond the free tier. That is why Telegram stays the default and this is
 a configured option.
 
-Four things about the Cloud API shape matter here, and three of them are easy to get
+Five things about the Cloud API shape matter here, and four of them are easy to get
 wrong:
 
 - media is not attached to a message; it is uploaded first, and the message then refers
@@ -25,6 +25,10 @@ wrong:
   accepts the send and delivers the outcome later on the `messages` webhook, which this
   app does not expose yet. What is recorded here is the refusal, which is the half that
   would otherwise be silent.
+- a refused request is retried once, and only when Meta answered that it refused it, so
+  nothing had reached the supervisor. A network error is recorded instead of retried: the
+  request may have arrived and only the reply been lost, and a supervisor reading the same
+  alert twice is worse than one recorded failure with its code on it.
 
 Read on 17 Dec 2026, because this API moves and a remembered payload is a wrong payload:
 
@@ -48,8 +52,10 @@ dispatcher can put the reason into `alert_log` instead of "see handler logs".
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -80,6 +86,15 @@ _MAX_PARAMETER = 1024
 # A parameter cannot be empty, and an alert line that says nothing is worse than one
 # that says "not recorded", so an absent zone or site reads as a dash.
 _EMPTY_VALUE = "—"
+
+# The upload declares its own content type, so a PNG frame sent as image/jpeg is a
+# rejected upload and a lost photo. Frames are JPEG unless the source says otherwise.
+_IMAGE_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png"}
+
+# One more attempt, and only when Meta refused the request itself (see `should_retry`).
+# Short enough that a supervisor waits through it, long enough that a throughput limit
+# has a chance of having passed.
+_RETRY_DELAY_SECONDS = 2.0
 
 # The templates the client submits, and the parameters they carry in this order. Two,
 # because a template with an image header must receive an image on every send, and a
@@ -126,7 +141,25 @@ async def aclose_shared_client() -> None:
 
 def configured_recipients(raw: str | None = None) -> list[str]:
     value = settings.WHATSAPP_RECIPIENT if raw is None else raw
-    return [item.strip() for item in (value or "").split(",") if item.strip()]
+    return [
+        recipient
+        for recipient in (normalize_recipient(item) for item in (value or "").split(","))
+        if recipient
+    ]
+
+
+def normalize_recipient(raw: str) -> str:
+    """Digits, plus a leading + if it was there.
+
+    Meta's own examples send both "16505551234" and "+16505551234", so the plus is kept;
+    spaces, dashes and brackets from a number copied out of a phone book are not
+    something the API accepts, and a stray space comes back as a 131009 that says
+    nothing about the space.
+    """
+    digits = "".join(character for character in raw if character.isdigit())
+    if not digits:
+        return ""
+    return ("+" if raw.strip().startswith("+") else "") + digits
 
 
 def whatsapp_configured() -> bool:
@@ -160,6 +193,10 @@ def parameter_value(raw: Any) -> str:
     """
     text = " ".join(str(raw).split()) if raw is not None else ""
     return (text or _EMPTY_VALUE)[:_MAX_PARAMETER]
+
+
+def _image_content_type(path: str) -> str:
+    return _IMAGE_TYPES.get(os.path.splitext(path)[1].lower(), "image/jpeg")
 
 
 @dataclass(frozen=True)
@@ -298,6 +335,18 @@ class DeliveryFailure:
         return f"{where}{self.message_ar}{code}"
 
 
+# The last refusal of the send running in this task, not of the handler object.
+#
+# One handler instance serves every camera, and two cameras alerting at the same moment
+# run in two tasks. As a plain attribute, the second send would clear the first one's
+# reason, or worse, leave its own there for the first one to be recorded with, and
+# alert_log would carry a failure that belongs to another alert. A context variable is
+# per task, and `send` runs inside the task that later reads it.
+_last_failure: ContextVar[DeliveryFailure | None] = ContextVar(
+    "whatsapp_last_failure", default=None
+)
+
+
 def classify_error(
     status: int | None, payload: Any, *, template: str | None = None
 ) -> DeliveryFailure:
@@ -332,6 +381,18 @@ def classify_error(
     )
 
 
+def should_retry(failure: DeliveryFailure) -> bool:
+    """Whether a second attempt is safe, not whether it might help.
+
+    Only a refusal that came back as a response is retried: Meta answered, so it did not
+    accept the message and nothing reached the supervisor. A network error is not retried
+    here even though its category is transient, because the request may have arrived and
+    only the reply been lost, and a supervisor reading the same alert twice is a worse
+    outcome than one recorded failure with its code on it.
+    """
+    return failure.retryable and failure.http_status is not None
+
+
 def _error_payload(response: httpx.Response) -> dict[str, Any]:
     """The Graph error object, or {} when the reply is not JSON at all."""
     try:
@@ -360,7 +421,10 @@ class WhatsAppCloudHandler(AlertHandler):
         self._phone_id = (
             settings.WHATSAPP_PHONE_NUMBER_ID if phone_number_id is None else phone_number_id
         )
-        self._recipients = configured_recipients() if recipients is None else list(recipients)
+        raw_recipients = configured_recipients() if recipients is None else recipients
+        self._recipients = [
+            clean for clean in (normalize_recipient(item) for item in raw_recipients) if clean
+        ]
         self.frames_dir = settings.FRAMES_DIR if frames_dir is None else frames_dir
         self._version = api_version or settings.WHATSAPP_API_VERSION
         photo_name = settings.WHATSAPP_TEMPLATE_NAME if template_name is None else template_name
@@ -397,11 +461,19 @@ class WhatsAppCloudHandler(AlertHandler):
             language=language,
             parameter_format=parameter_format,
         )
-        # The dispatcher records a row per handler attempt; `last_error` is the reason it
-        # should put there instead of a generic line, and `last_failure` is the same fact
-        # with the code and the trace id for anything that wants to act on it.
-        self.last_failure: DeliveryFailure | None = None
-        self.last_error: str | None = None
+        # The dispatcher records a row per handler attempt and reads `last_error` after
+        # `send` returns; see the context variable below for why it is not an attribute.
+
+    # -- what went wrong, for whoever records it --------------------------
+
+    @property
+    def last_failure(self) -> DeliveryFailure | None:
+        return _last_failure.get()
+
+    @property
+    def last_error(self) -> str | None:
+        failure = _last_failure.get()
+        return failure.alert_log_message() if failure is not None else None
 
     # -- plumbing ---------------------------------------------------------
 
@@ -414,14 +486,20 @@ class WhatsAppCloudHandler(AlertHandler):
     def _resolve_frame(self, frame_path: str | None) -> str | None:
         if not frame_path:
             return None
-        cleaned = frame_path.replace("\\", "/").lstrip("/")
+        cleaned = frame_path.replace("\\", "/")
+        # An absolute path is the frame the caller already resolved; a relative one is
+        # relative to the frames directory. (This used to strip the leading slash first,
+        # which made every absolute path look relative and quietly look in the wrong place.)
         if os.path.isabs(cleaned):
             return cleaned
-        return os.path.join(self.frames_dir, cleaned)
+        return os.path.join(self.frames_dir, cleaned.lstrip("/"))
+
+    def _reset(self) -> None:
+        """Forget the previous send's outcome before this one starts."""
+        _last_failure.set(None)
 
     def _fail(self, failure: DeliveryFailure) -> None:
-        self.last_failure = failure
-        self.last_error = failure.alert_log_message()
+        _last_failure.set(failure)
         logger.error("WhatsApp alert not delivered: %s", failure.log_message())
 
     async def _upload_image(self, frame_path: str) -> str | None:
@@ -434,12 +512,13 @@ class WhatsAppCloudHandler(AlertHandler):
             return None
         with open(frame_path, "rb") as handle:
             payload = handle.read()
+        content_type = _image_content_type(frame_path)
         try:
             response = await shared_client().post(
                 f"{self._base()}/{self._phone_id}/media",
                 headers=self._headers(),
-                data={"messaging_product": "whatsapp", "type": "image/jpeg"},
-                files={"file": (os.path.basename(frame_path), payload, "image/jpeg")},
+                data={"messaging_product": "whatsapp", "type": content_type},
+                files={"file": (os.path.basename(frame_path), payload, content_type)},
             )
         except Exception as exc:
             logger.warning(
@@ -462,7 +541,10 @@ class WhatsAppCloudHandler(AlertHandler):
             return None
         return str(media_id)
 
-    async def _send(self, to: str, body: dict, *, template: str | None = None) -> bool:
+    async def _post(
+        self, to: str, body: dict, *, template: str | None = None
+    ) -> tuple[bool, DeliveryFailure | None]:
+        """One request to the Messages API, and what came back. Does not record."""
         payload = {
             "messaging_product": "whatsapp",
             "recipient_type": "individual",
@@ -478,25 +560,33 @@ class WhatsAppCloudHandler(AlertHandler):
         except Exception as exc:
             # The exception type is the safe diagnostic: the message text can carry the
             # URL, and the URL carries the phone number id.
-            failure = DeliveryFailure(
+            return False, DeliveryFailure(
                 category=_UNREACHABLE[0],
                 retryable=_UNREACHABLE[1],
                 message_ar=_UNREACHABLE[2],
                 detail=type(exc).__name__,
                 template=template,
             )
-            self._fail(failure)
-            return False
         if response.status_code >= 400:
-            self._fail(
-                classify_error(response.status_code, _error_payload(response), template=template)
+            return False, classify_error(
+                response.status_code, _error_payload(response), template=template
             )
-            return False
-        return True
+        return True, None
+
+    async def _send(self, to: str, body: dict, *, template: str | None = None) -> bool:
+        sent, failure = await self._post(to, body, template=template)
+        if not sent and failure is not None and should_retry(failure):
+            logger.warning(
+                "WhatsApp refused the request (%s); one more attempt", failure.log_message()
+            )
+            await asyncio.sleep(_RETRY_DELAY_SECONDS)
+            sent, failure = await self._post(to, body, template=template)
+        if not sent and failure is not None:
+            self._fail(failure)
+        return sent
 
     async def _deliver(self, text: str, frame_path: str | None, values: Mapping[str, Any]) -> bool:
-        self.last_failure = None
-        self.last_error = None
+        self._reset()
         if not self._token or not self._phone_id or not self._recipients:
             self._fail(
                 DeliveryFailure(
@@ -598,7 +688,9 @@ __all__ = [
     "classify_error",
     "configured_recipients",
     "configured_template_setting",
+    "normalize_recipient",
     "parameter_value",
     "shared_client",
+    "should_retry",
     "whatsapp_configured",
 ]

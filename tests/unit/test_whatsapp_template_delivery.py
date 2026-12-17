@@ -255,6 +255,8 @@ def test_the_submission_document_carries_the_body_the_code_fills():
     for index, name in enumerate(whatsapp.ALERT_PARAMETERS, start=1):
         assert f"{{{{{index}}}}}" in whatsapp.TEMPLATE_BODY_AR
         assert name in text, f"the document never explains parameter {name}"
+    positions = [text.index(name) for name in whatsapp.ALERT_PARAMETERS]
+    assert positions == sorted(positions), "the document lists the parameters out of order"
 
 
 async def test_a_health_alert_carries_the_health_summary(cloud_api, make_handler):
@@ -324,13 +326,17 @@ async def test_a_paused_template_is_not_retried(cloud_api, make_handler):
     assert "جودة" in handler.last_error
 
 
-async def test_a_rate_limit_is_marked_retryable(cloud_api, make_handler):
-    cloud_api.message_replies = [_graph_error(130429)]
+async def test_a_rate_limit_is_retried_once_then_reported(cloud_api, make_handler, monkeypatch):
+    import app.alerts.whatsapp_handler as whatsapp
+
+    monkeypatch.setattr(whatsapp, "_RETRY_DELAY_SECONDS", 0.0)
+    cloud_api.message_replies = [_graph_error(130429), _graph_error(130429)]
     handler = make_handler()
 
     assert await handler.send(_violation()) is False
     assert handler.last_failure.category == "transient"
     assert handler.last_failure.retryable is True
+    assert len(cloud_api.messages()) == 2  # the first refusal, then one more attempt
 
 
 async def test_a_closed_window_without_a_template_names_the_missing_template(
@@ -349,13 +355,21 @@ async def test_a_closed_window_without_a_template_names_the_missing_template(
     assert cloud_api.messages()[0]["type"] == "text"
 
 
-async def test_a_non_json_error_page_is_transient_instead_of_crashing(cloud_api, make_handler):
-    cloud_api.message_replies = [(502, b"<html><body>Bad gateway</body></html>")]
+async def test_a_non_json_error_page_is_transient_instead_of_crashing(
+    cloud_api, make_handler, monkeypatch
+):
+    """A gateway page is a 5xx: Meta never processed it, so it is worth one more try."""
+    import app.alerts.whatsapp_handler as whatsapp
+
+    monkeypatch.setattr(whatsapp, "_RETRY_DELAY_SECONDS", 0.0)
+    page = (502, b"<html><body>Bad gateway</body></html>")
+    cloud_api.message_replies = [page, page]
     handler = make_handler()
 
     assert await handler.send(_violation()) is False
     assert handler.last_failure.category == "transient"
     assert handler.last_failure.code is None
+    assert len(cloud_api.messages()) == 2
 
 
 async def test_a_failed_photo_upload_still_delivers_the_alert_and_says_why(
@@ -410,7 +424,7 @@ async def test_an_unconfigured_channel_records_why_it_sent_nothing(cloud_api, ma
 
 
 async def test_a_successful_send_clears_a_previous_failure(cloud_api, make_handler):
-    cloud_api.message_replies = [_graph_error(130429)]
+    cloud_api.message_replies = [_graph_error(130429), _graph_error(130429)]
     handler = make_handler()
     await handler.send(_violation())
     assert handler.last_error is not None
@@ -461,3 +475,183 @@ async def test_an_unknown_parameter_format_falls_back_to_positional_and_says_so(
     first = cloud_api.messages()[0]["template"]["components"][0]["parameters"][0]
     assert "parameter_name" not in first
     assert "WHATSAPP_TEMPLATE_PARAMETER_FORMAT" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# Delivery details the first pass left unasserted
+# ---------------------------------------------------------------------------
+
+
+async def test_a_refused_request_is_tried_once_more_and_can_succeed(
+    cloud_api, make_handler, monkeypatch
+):
+    """Meta answered, so nothing reached the supervisor: one more attempt is safe."""
+    import app.alerts.whatsapp_handler as whatsapp
+
+    monkeypatch.setattr(whatsapp, "_RETRY_DELAY_SECONDS", 0.0)
+    cloud_api.message_replies = [_graph_error(131016), (200, {"messages": [{"id": "wamid.2"}]})]
+    handler = make_handler()
+
+    assert await handler.send(_violation()) is True
+    assert len(cloud_api.messages()) == 2
+    assert handler.last_error is None and handler.last_failure is None
+
+
+async def test_a_non_retryable_refusal_is_not_tried_again(cloud_api, make_handler, monkeypatch):
+    import app.alerts.whatsapp_handler as whatsapp
+
+    monkeypatch.setattr(whatsapp, "_RETRY_DELAY_SECONDS", 0.0)
+    cloud_api.message_replies = [_graph_error(132001), (200, {"messages": [{"id": "wamid.3"}]})]
+    handler = make_handler()
+
+    assert await handler.send(_violation()) is False
+    assert len(cloud_api.messages()) == 1
+
+
+async def test_a_network_error_is_recorded_and_not_retried(cloud_api, make_handler, monkeypatch):
+    """The request may have arrived and only the reply been lost: no second copy."""
+    import app.alerts.whatsapp_handler as whatsapp
+
+    monkeypatch.setattr(whatsapp, "_GRAPH", "http://127.0.0.1:9")
+    handler = make_handler()
+
+    assert await handler.send(_violation()) is False
+    failure = handler.last_failure
+    assert failure.category == "transient"
+    assert failure.retryable is True  # worth another try later, by a human or a scheduler
+    assert whatsapp.should_retry(failure) is False  # but not by this handler, right now
+
+
+def test_should_retry_only_a_refusal_that_came_back_as_a_response():
+    import app.alerts.whatsapp_handler as whatsapp
+
+    refused = whatsapp.classify_error(400, {"error": {"code": 130429}})
+    rejected = whatsapp.classify_error(400, {"error": {"code": 132001}})
+    unreachable = whatsapp.DeliveryFailure(
+        category="transient", retryable=True, message_ar="…", detail="ConnectError"
+    )
+
+    assert whatsapp.should_retry(refused) is True
+    assert whatsapp.should_retry(rejected) is False
+    assert whatsapp.should_retry(unreachable) is False
+
+
+async def test_the_upload_declares_the_content_type_of_the_frame(cloud_api, make_handler, tmp_path):
+    """A PNG frame sent as image/jpeg is a rejected upload and a lost photo."""
+    folder = tmp_path / "camera_88"
+    folder.mkdir()
+    (folder / "violation_4.png").write_bytes(b"\x89PNG\r\n\x1a\nframe")
+    handler = make_handler(frames_dir=str(tmp_path))
+
+    assert await handler.send(_violation(camera_id=88, frame_path="camera_88/violation_4.png"))
+
+    upload = cloud_api.requests[0]
+    assert b"image/png" in upload["body"]
+    assert b'name="messaging_product"' in upload["body"]
+    assert upload["authorization"] == "Bearer cloud-token"
+
+
+async def test_an_oversized_frame_is_not_uploaded_and_the_alert_still_goes(
+    cloud_api, make_handler, tmp_path, caplog
+):
+    caplog.set_level(logging.WARNING)
+    folder = tmp_path / "camera_99"
+    folder.mkdir()
+    (folder / "violation_5.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"x" * (5 * 1024 * 1024))
+    handler = make_handler(frames_dir=str(tmp_path))
+
+    assert await handler.send(_violation(camera_id=99, frame_path="camera_99/violation_5.jpg"))
+
+    assert [request["path"] for request in cloud_api.requests] == ["/v21.0/109999/messages"]
+    assert cloud_api.messages()[0]["template"]["name"] == "nexora_alert"
+    assert "too large" in caplog.text
+
+
+async def test_one_upload_serves_every_recipient(cloud_api, make_handler, frame):
+    handler = make_handler(
+        frames_dir=str(frame.parents[1]), recipients=["201234567890", "201000000000"]
+    )
+
+    assert await handler.send(_violation(frame_path="camera_77/violation_3.jpg"))
+
+    paths = [request["path"] for request in cloud_api.requests]
+    assert paths.count("/v21.0/109999/media") == 1
+    assert paths.count("/v21.0/109999/messages") == 2
+    assert {body["template"]["name"] for body in cloud_api.messages()} == {"nexora_alert_photo"}
+
+
+async def test_an_absolute_frame_path_is_used_as_given(cloud_api, make_handler, frame):
+    """The caller already resolved the path; looking it up under frames_dir loses the photo."""
+    handler = make_handler(frames_dir="/nonexistent")
+
+    assert await handler.send(_violation(frame_path=str(frame)))
+
+    assert cloud_api.requests[0]["path"] == "/v21.0/109999/media"
+    assert cloud_api.messages()[0]["template"]["name"] == "nexora_alert_photo"
+
+
+async def test_a_recipient_is_normalized_before_it_is_sent(cloud_api, make_handler):
+    import app.alerts.whatsapp_handler as whatsapp
+
+    assert whatsapp.configured_recipients("+20 100-000-0000, 201234567890") == [
+        "+201000000000",
+        "201234567890",
+    ]
+    assert whatsapp.configured_recipients(" , ") == []
+    handler = make_handler(recipients=["+20 100 000 0000"])
+
+    await handler.send(_violation())
+
+    assert cloud_api.messages()[0]["to"] == "+201000000000"
+
+
+async def test_a_failure_belongs_to_the_alert_that_failed(make_handler):
+    """One handler instance, two cameras alerting at once: neither may see the other's reason.
+
+    The dispatcher reads `last_error` after `send` returns, in the same task it awaited
+    it in, so the reason has to be per task and not per object.
+    """
+    import asyncio
+
+    import app.alerts.whatsapp_handler as whatsapp
+
+    handler = make_handler()
+
+    async def failing_alert():
+        handler._fail(whatsapp.classify_error(400, {"error": {"code": 132001}}))
+        await asyncio.sleep(0.01)
+        return handler.last_error
+
+    async def clean_alert():
+        await asyncio.sleep(0.002)
+        handler._reset()  # what every send does before it starts
+        await asyncio.sleep(0.02)
+        return handler.last_error
+
+    failed_reason, other_reason = await asyncio.gather(failing_alert(), clean_alert())
+
+    assert failed_reason is not None and "132001" in failed_reason
+    assert other_reason is None
+
+
+async def test_a_frame_that_is_no_longer_on_disk_still_delivers_the_alert(
+    cloud_api, make_handler, tmp_path, caplog
+):
+    """The frame is deleted between capture and send: the photo is lost, the alert is not."""
+    caplog.set_level(logging.WARNING)
+    handler = make_handler(frames_dir=str(tmp_path))
+
+    assert await handler.send(_violation(frame_path="camera_5/gone.jpg"))
+
+    assert [request["path"] for request in cloud_api.requests] == ["/v21.0/109999/messages"]
+    assert cloud_api.messages()[0]["template"]["name"] == "nexora_alert"
+    assert "missing" in caplog.text
+
+
+async def test_a_health_notice_without_detail_reads_as_one_sentence(cloud_api, make_handler):
+    handler = make_handler()
+
+    assert await handler.send_health(camera_id=77, kind="stream_restored", detail=None)
+
+    parameters = cloud_api.messages()[0]["template"]["components"][0]["parameters"]
+    assert parameters[0]["text"] == "عاد بث الكاميرا"
