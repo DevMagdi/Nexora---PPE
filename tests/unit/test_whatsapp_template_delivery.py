@@ -725,3 +725,246 @@ async def test_a_successful_send_feeds_neither_column(cloud_api, make_handler):
 
     assert await handler.send(_violation()) is True
     assert handler.last_error_code is None and handler.last_error_detail is None
+
+
+# ---------------------------------------------------------------------------
+# Aggressive: both sides of every limit
+# ---------------------------------------------------------------------------
+
+
+async def test_a_parameter_at_the_limit_is_kept_whole_and_one_over_is_cut(cloud_api, make_handler):
+    import app.alerts.whatsapp_handler as whatsapp
+
+    assert len(whatsapp.parameter_value("س" * 1023)) == 1023
+    assert len(whatsapp.parameter_value("س" * 1024)) == 1024
+    assert len(whatsapp.parameter_value("س" * 1025)) == 1024
+    handler = make_handler()
+
+    await handler.send(_violation(zone="س" * 1025))
+
+    parameters = cloud_api.messages()[0]["template"]["components"][0]["parameters"]
+    assert len(parameters[2]["text"]) == 1024
+
+
+async def test_a_frame_of_exactly_the_limit_is_uploaded_and_one_byte_more_is_not(
+    cloud_api, make_handler, tmp_path
+):
+    limit = 5 * 1024 * 1024
+    for name, size in (("exact", limit), ("over", limit + 1)):
+        folder = tmp_path / name
+        folder.mkdir()
+        (folder / "frame.jpg").write_bytes(b"\xff\xd8\xff\xe0" + b"x" * (size - 4))
+    exact = make_handler(frames_dir=str(tmp_path / "exact"))
+    over = make_handler(frames_dir=str(tmp_path / "over"))
+
+    assert await exact.send(_violation(frame_path="frame.jpg"))
+    assert await over.send(_violation(frame_path="frame.jpg"))
+
+    paths = [request["path"] for request in cloud_api.requests]
+    assert paths == [
+        "/v21.0/109999/media",
+        "/v21.0/109999/messages",
+        "/v21.0/109999/messages",
+    ]
+    assert [body["template"]["name"] for body in cloud_api.messages()] == [
+        "nexora_alert_photo",
+        "nexora_alert",
+    ]
+
+
+async def test_the_free_form_caption_and_body_are_cut_at_their_limits(
+    cloud_api, make_handler, frame
+):
+    handler = make_handler(template_name="", frames_dir=str(frame.parents[1]))
+
+    await handler.send(_violation(frame_path="camera_77/violation_3.jpg", zone="س" * 1100))
+    await handler.send(_violation(zone="س" * 5000))
+
+    caption, text = cloud_api.messages()
+    assert caption["type"] == "image" and len(caption["image"]["caption"]) == 1024
+    assert text["type"] == "text" and len(text["text"]["body"]) == 4096
+
+
+async def test_the_same_number_written_twice_is_one_alert(cloud_api, make_handler):
+    """A comma in the setting must not deliver the same alert twice."""
+    handler = make_handler(recipients=["201000000000", "+20 100 000 0000"])
+
+    assert await handler.send(_violation())
+
+    assert [body["to"] for body in cloud_api.messages()] == ["201000000000"]
+
+
+async def test_a_recipient_that_is_not_a_number_is_dropped(cloud_api, make_handler):
+    handler = make_handler(recipients=["not-a-number", "   "])
+
+    assert await handler.send(_violation()) is False
+    assert handler.last_error_code == "not_configured"
+    assert cloud_api.requests == []
+
+
+async def test_extra_values_do_not_change_the_parameter_count():
+    """The count is the template's, not the caller's: an extra key must not shift it."""
+    import app.alerts.whatsapp_handler as whatsapp
+
+    template = whatsapp.AlertTemplate(name="nexora_alert", language="ar")
+    values = dict.fromkeys(whatsapp.ALERT_PARAMETERS, "x")
+    values["unexpected"] = "y"
+
+    message = template.message(values)
+
+    assert len(message["template"]["components"][0]["parameters"]) == len(whatsapp.ALERT_PARAMETERS)
+
+
+async def test_a_template_with_no_language_is_refused_before_any_request(cloud_api, make_handler):
+    handler = make_handler(template_language="")
+
+    assert await handler.send(_violation()) is False
+    assert handler.last_error_code == "not_configured"
+    assert "language" in handler.last_error_detail
+    assert cloud_api.requests == []
+
+
+# ---------------------------------------------------------------------------
+# Aggressive: malformed and truncated input
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        [],
+        "boom",
+        42,
+        {"error": "boom"},
+        {"error": {"code": "132001"}},
+        {"error": {"error_data": None}},
+        {"error": {"error_data": "x"}},
+        {"error": {"code": 132001, "error_data": {"details": "x" * 10000}}},
+        {},
+    ],
+)
+def test_a_malformed_error_object_is_classified_without_crashing(payload):
+    import app.alerts.whatsapp_handler as whatsapp
+
+    failure = whatsapp.classify_error(400, payload, template="nexora_alert")
+
+    assert failure.code_name in AGREED_CODES
+    assert len(failure.log_message()) < 700
+    if payload == {"error": {"code": 132001, "error_data": {"details": "x" * 10000}}}:
+        assert failure.code_name == "no_template_for_language"
+        assert len(failure.alert_log_detail()) < 1000  # alert_log.error_msg is 1000 wide
+    else:
+        assert failure.code_name == "handler_failed"
+
+
+async def test_a_truncated_json_reply_is_classified_and_recorded(
+    cloud_api, make_handler, monkeypatch
+):
+    import app.alerts.whatsapp_handler as whatsapp
+
+    monkeypatch.setattr(whatsapp, "_RETRY_DELAY_SECONDS", 0.0)
+    broken = (400, b'{"error": {"code": 132')
+    cloud_api.message_replies = [broken, broken]
+    handler = make_handler()
+
+    assert await handler.send(_violation()) is False
+    assert handler.last_error_code == "handler_failed"
+    assert handler.last_failure.code is None
+    # A body we cannot read is an unknown refusal, and an unknown refusal gets one more
+    # attempt like any other: nothing arrived, so a second copy is impossible.
+    assert len(cloud_api.messages()) == 2
+
+
+async def test_a_500_is_retried_and_a_200_with_no_message_id_is_still_accepted(
+    cloud_api, make_handler, monkeypatch
+):
+    import app.alerts.whatsapp_handler as whatsapp
+
+    monkeypatch.setattr(whatsapp, "_RETRY_DELAY_SECONDS", 0.0)
+    cloud_api.message_replies = [(500, b"oops"), (200, {"messages": []})]
+    handler = make_handler()
+
+    assert await handler.send(_violation()) is True
+    assert len(cloud_api.messages()) == 2
+    assert handler.last_error_code is None
+
+
+# ---------------------------------------------------------------------------
+# Aggressive: the retry, and a session that expires between two alerts
+# ---------------------------------------------------------------------------
+
+
+async def test_a_retry_does_not_upload_the_photo_again(cloud_api, make_handler, frame, monkeypatch):
+    import app.alerts.whatsapp_handler as whatsapp
+
+    monkeypatch.setattr(whatsapp, "_RETRY_DELAY_SECONDS", 0.0)
+    cloud_api.message_replies = [_graph_error(131016), (200, {"messages": [{"id": "wamid.9"}]})]
+    handler = make_handler(frames_dir=str(frame.parents[1]))
+
+    assert await handler.send(_violation(frame_path="camera_77/violation_3.jpg"))
+
+    paths = [request["path"] for request in cloud_api.requests]
+    assert paths == ["/v21.0/109999/media", "/v21.0/109999/messages", "/v21.0/109999/messages"]
+
+
+async def test_a_retry_that_fails_differently_reports_the_second_refusal(
+    cloud_api, make_handler, monkeypatch
+):
+    import app.alerts.whatsapp_handler as whatsapp
+
+    monkeypatch.setattr(whatsapp, "_RETRY_DELAY_SECONDS", 0.0)
+    cloud_api.message_replies = [_graph_error(130429), _graph_error(132001)]
+    handler = make_handler()
+
+    assert await handler.send(_violation()) is False
+    assert handler.last_error_code == "no_template_for_language"
+    assert handler.last_failure.retryable is False
+    assert len(cloud_api.messages()) == 2  # never a third
+
+
+async def test_a_token_that_expires_between_two_alerts_stops_the_second(
+    cloud_api, make_handler, monkeypatch
+):
+    """The nearest thing this channel has to a session dying mid-flow."""
+    import app.alerts.whatsapp_handler as whatsapp
+
+    monkeypatch.setattr(whatsapp, "_RETRY_DELAY_SECONDS", 0.0)
+    cloud_api.message_replies = [(200, {"messages": [{"id": "wamid.1"}]}), _graph_error(190)]
+    handler = make_handler()
+
+    assert await handler.send(_violation()) is True
+    assert await handler.send(_violation()) is False
+    assert handler.last_error_code == "auth_failed"
+    assert len(cloud_api.messages()) == 2  # an expired token is not retried
+
+
+# ---------------------------------------------------------------------------
+# Aggressive: the same operation fired twice at once
+# ---------------------------------------------------------------------------
+
+
+async def test_two_alerts_at_the_same_moment_each_keep_their_own_outcome(cloud_api, make_handler):
+    """One refusal and one success, concurrently: neither task may see the other's reason."""
+    import asyncio
+
+    cloud_api.message_replies = [_graph_error(132001), (200, {"messages": [{"id": "wamid.2"}]})]
+    handler = make_handler()
+
+    async def send_once():
+        sent = await handler.send(_violation())
+        return sent, handler.last_error_code
+
+    outcomes = sorted(await asyncio.gather(send_once(), send_once()), key=str)
+
+    assert outcomes == [(False, "no_template_for_language"), (True, None)]
+    assert len(cloud_api.messages()) == 2  # one message per send, no fan-out
+
+
+async def test_two_alerts_at_once_do_not_duplicate_a_recipient(cloud_api, make_handler):
+    import asyncio
+
+    handler = make_handler(recipients=["201000000000", "201000000000"])
+
+    await asyncio.gather(handler.send(_violation()), handler.send(_violation()))
+
+    assert [body["to"] for body in cloud_api.messages()] == ["201000000000", "201000000000"]

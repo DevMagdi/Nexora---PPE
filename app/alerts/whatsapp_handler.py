@@ -262,9 +262,11 @@ class AlertTemplate:
 # `error_data.details` rather than the HTTP status is what Meta recommends, because a 400
 # covers everything from an expired token to a template paused for low quality.
 #
-# Four codes here are not in the alert path's original list and are proposed to it,
-# because a WhatsApp failure that is one of these cannot be expressed by the others:
-# `template_mismatch`, `template_paused`, `recipient_unreachable`, `account_restricted`.
+# Four codes were added to the alert path's list for this channel, because a WhatsApp
+# failure that is one of them cannot be expressed by the others and each sends the reader
+# somewhere different: `template_mismatch` (a content or variable rewrite),
+# `template_paused` (a resubmission), `recipient_unreachable` (a wrong number) and
+# `account_restricted` (a payment or an appeal).
 
 FailureCategory = Literal["template", "config", "recipient", "account", "transient"]
 
@@ -448,6 +450,8 @@ class DeliveryFailure:
         which template, which Meta code, which trace.
         """
         identifiers = []
+        if self.detail:
+            identifiers.append(self.detail[:200])
         if self.template:
             identifiers.append(f"template {self.template}")
         if self.code is not None:
@@ -455,7 +459,7 @@ class DeliveryFailure:
         if self.fbtrace_id:
             identifiers.append(f"trace {self.fbtrace_id}")
         sentence = f"WhatsApp refused the message: {self.reason_en}"
-        return f"{sentence} ({', '.join(identifiers)})" if identifiers else sentence
+        return f"{sentence} ({'; '.join(identifiers)})" if identifiers else sentence
 
 
 # The last refusal of the send running in this task, not of the handler object.
@@ -546,13 +550,22 @@ class WhatsAppCloudHandler(AlertHandler):
             settings.WHATSAPP_PHONE_NUMBER_ID if phone_number_id is None else phone_number_id
         )
         raw_recipients = configured_recipients() if recipients is None else recipients
-        self._recipients = [
-            clean for clean in (normalize_recipient(item) for item in raw_recipients) if clean
-        ]
+        # dict.fromkeys keeps the first occurrence and the order: the same number written
+        # twice in the setting is one supervisor, and sending the alert twice because of a
+        # comma is the kind of duplicate that makes people mute the channel.
+        unique: dict[str, str] = {}
+        for item in raw_recipients:
+            clean = normalize_recipient(item)
+            if clean:
+                unique.setdefault(clean.lstrip("+"), clean)
+        self._recipients = list(unique.values())
         self.frames_dir = settings.FRAMES_DIR if frames_dir is None else frames_dir
         self._version = api_version or settings.WHATSAPP_API_VERSION
         photo_name = settings.WHATSAPP_TEMPLATE_NAME if template_name is None else template_name
-        language = template_language or settings.WHATSAPP_TEMPLATE_LANGUAGE
+        # Same rule as template_name: None means "take the setting", "" means "none".
+        language = (
+            settings.WHATSAPP_TEMPLATE_LANGUAGE if template_language is None else template_language
+        )
         text_name = (
             configured_template_setting("WHATSAPP_TEXT_TEMPLATE_NAME", TEXT_TEMPLATE_NAME)
             if text_template_name is None
@@ -733,6 +746,19 @@ class WhatsAppCloudHandler(AlertHandler):
                     retryable=False,
                     reason_en="WhatsApp is not configured: the token, the phone number id "
                     "or the recipients are missing",
+                )
+            )
+            return False
+
+        if self._templates and not self._photo_template.language.strip():
+            self._fail(
+                DeliveryFailure(
+                    code_name="not_configured",
+                    category="config",
+                    retryable=False,
+                    reason_en="no template language is configured, and a template cannot be "
+                    "sent without the language code it was approved under",
+                    template=self._photo_template.name,
                 )
             )
             return False
