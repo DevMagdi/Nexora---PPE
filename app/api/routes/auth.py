@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.password_policy import generate_password, validate_password
 from app.core.rate_limit import get_client_ip
-from app.core.roles import capabilities, requires_site
+from app.core.roles import ADMIN, ROLE_LABELS, ROLES, capabilities, requires_site
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import AuditLog, Site, User, utc_now
 from app.db.session import get_db
@@ -29,6 +29,8 @@ from app.schemas.auth import (
     LoginResponse,
     MeResponse,
     PasswordChangeRequest,
+    RoleOption,
+    RolesResponse,
     UserCreateRequest,
     UserIssuedResponse,
     UserResponse,
@@ -304,6 +306,26 @@ async def change_password(
     await db.refresh(user)
     set_session_cookies(response, user)
     return LoginResponse(must_change_password=False)
+
+
+@router.get("/roles", response_model=RolesResponse)
+async def list_roles(user: User = Depends(require_roles(*ROLES))):
+    """The roles this installation has, named once, by the server.
+
+    The users screen carried its own list of two roles and its own Arabic for them, so it
+    disagreed with the server about what exists and what a supervisor is called. A catalogue is
+    the single source: the screen stops keeping a second opinion.
+    """
+    return RolesResponse(
+        roles=[
+            RoleOption(
+                key=role,
+                label_ar=ROLE_LABELS[role],
+                assignable=role != ADMIN,
+            )
+            for role in ROLES
+        ]
+    )
 
 
 @router.get("/users", response_model=list[UserResponse])

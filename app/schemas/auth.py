@@ -26,6 +26,17 @@ class MeResponse(BaseModel):
     site_id: int | None = None
 
 
+class RoleOption(BaseModel):
+    key: str
+    label_ar: str
+    # Provisioning an administrator is the CLI's job, so no screen offers it.
+    assignable: bool
+
+
+class RolesResponse(BaseModel):
+    roles: list[RoleOption]
+
+
 class PasswordChangeRequest(BaseModel):
     current_password: str = Field(min_length=1, max_length=128)
     new_password: str = Field(min_length=12, max_length=128)
