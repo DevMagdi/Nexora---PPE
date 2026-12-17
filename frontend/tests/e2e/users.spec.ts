@@ -504,3 +504,21 @@ test("a confined account still reads as confined when the site list is unavailab
   await expect(scope.locator("option:checked")).toHaveText("موقع رقم 2")
   await expect(scope.locator("option:checked")).not.toHaveText("كل المواقع")
 })
+
+test("the top bar asks for the catalogue once, not once per screen", async ({ page }) => {
+  // The top bar renders above the content, not inside a router outlet, so it mounts once for
+  // the session. This pins that: three navigations, one request, shared with the users screen
+  // by the query cache. If the bar ever moves inside an outlet this fails instead of quietly
+  // costing a round trip on every click.
+  const asked: string[] = []
+  await mockApi(page)
+  page.on("request", (request) => {
+    if (request.url().includes("/auth/roles")) asked.push(request.url())
+  })
+  await page.goto("/")
+  await navigate(page, "المصانع والمواقع")
+  await navigate(page, "المستخدمون والأدوار")
+  await navigate(page, "نظرة عامة")
+  await page.waitForTimeout(500)
+  expect(asked).toHaveLength(1)
+})
