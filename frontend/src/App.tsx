@@ -123,6 +123,9 @@ export default function App({ user }: { user: MeResponse }) {
   }
   const cameraList = cameras.data ?? []
   const siteList = sites.data ?? []
+  // The site this account is confined to, when it is confined to one.
+  const confinedSite =
+    user.site_id != null ? siteList.find((item) => item.id === user.site_id) : undefined
   const pendingId = resolve.isPending ? resolve.variables : undefined
   const commonEvents = {
     cameras: cameraList,
@@ -260,19 +263,28 @@ export default function App({ user }: { user: MeResponse }) {
             </div>
             {(tab === "overview" || tab === "violations") && (
               <div className="flex flex-wrap items-center gap-3">
-                <select
-                  className="field !h-10 !w-auto max-w-[220px]"
-                  aria-label="تصفية حسب الموقع"
-                  value={site}
-                  onChange={(event) => setSite(event.target.value)}
-                >
-                  <option value="">جميع المواقع</option>
-                  {siteList.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
+                {/* An account confined to one site is not offered "all sites": it cannot see them,
+                    and a filter that promises them is the same lie as a nav item labelled
+                    management on an account that cannot manage. */}
+                {confinedSite ? (
+                  <span className="field !h-10 !w-auto max-w-[220px]" aria-label="الموقع">
+                    موقعك: {confinedSite.name}
+                  </span>
+                ) : (
+                  <select
+                    className="field !h-10 !w-auto max-w-[220px]"
+                    aria-label="تصفية حسب الموقع"
+                    value={site}
+                    onChange={(event) => setSite(event.target.value)}
+                  >
+                    <option value="">جميع المواقع</option>
+                    {siteList.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <div className="segmented">
                   <button aria-pressed={range === "24h"} onClick={() => setRange("24h")}>
                     24 ساعة

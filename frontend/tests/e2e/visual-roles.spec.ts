@@ -70,5 +70,8 @@ test("a contractor sees the events of its own site and nothing else", async ({ p
   await expect(page.getByRole("button", { name: "المصانع والمواقع" })).toHaveCount(0)
   // The camera address on the card is a host, never a credential.
   await expect(page.getByText(/@/)).toHaveCount(0)
+  // A confined account is not offered "all sites": it cannot see them.
+  await expect(page.getByText("جميع المواقع")).toHaveCount(0)
+  await expect(page.getByText(/موقعك:/)).toBeVisible()
   await page.screenshot({ path: "/tmp/vis/role-contractor.png", fullPage: false })
 })
