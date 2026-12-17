@@ -269,8 +269,14 @@ stage_deployed() {
   log "deployed: install requirements/test.txt"
   "$PYTHON" -m pip install -q -r requirements/test.txt || return 1
 
+  # The installer refuses a site with no camera network and no alert channel: a plant that
+  # cannot watch anything or tell anyone is not an installation. The CI installation names a
+  # documentation-range camera network and no channel, which is what it is.
   log "deployed: generate the installation .env (scripts/setup_onprem.py)"
-  "$PYTHON" scripts/setup_onprem.py --host "$host" --allow-no-alert-channel || return 1
+  "$PYTHON" scripts/setup_onprem.py \
+    --host "$host" \
+    --rtsp-prefix "${DEPLOY_RTSP_PREFIX:-rtsp://192.168.10.}" \
+    --allow-no-alert-channel || return 1
 
   log "deployed: build the deployment image"
   docker build --file docker/Dockerfile --tag "$IMAGE" . || return 1
