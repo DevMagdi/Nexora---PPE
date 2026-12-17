@@ -8,6 +8,7 @@ stands at it in front of a client. So every quoted value is asserted here.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from app.demo.plan import (
@@ -56,12 +57,33 @@ def test_the_runbook_names_the_sites_and_their_areas():
         assert head in text, f"the runbook no longer names {head}"
 
 
-def test_the_runbook_names_the_zones_the_tenant_actually_has():
-    """Both directions: an area the runbook names that does not exist is a document lying."""
+ZONE_SENTENCE_MARKER = "المناطق بأسماء المكان الحقيقية"
+
+
+def _zone_sentence() -> str:
+    """The one sentence that lists the tenant's areas, from its marker to its full stop."""
     text = _text()
-    for camera in DEMO_CAMERAS:
-        for zone in camera.zones:
-            assert zone.name in text, f"the runbook no longer names the area {zone.name}"
+    start = text.index(ZONE_SENTENCE_MARKER)
+    return text[start : text.index(".", start)]
+
+
+def test_the_runbook_zone_sentence_is_exactly_the_tenants_zones():
+    """Read the sentence, not the document.
+
+    Asserting that each name appears somewhere in the runbook passed while the sentence listed
+    seven areas for a tenant with five, because the two repeated names were also present. The
+    claim is about this sentence, so the test is about this sentence: every area the tenant has
+    appears in it exactly once, no area is repeated, and no area is named that does not exist.
+    """
+    sentence = _zone_sentence()
+    names = {zone.name for camera in DEMO_CAMERAS for zone in camera.zones}
+    for name in names:
+        assert sentence.count(name) == 1, f"{name} appears {sentence.count(name)} times"
+    quoted = re.findall(r"«([^»]+)»", sentence)
+    assert len(quoted) == len(set(quoted)), f"an area is listed twice: {quoted}"
+    assert set(quoted) <= names, (
+        f"the runbook names an area the tenant does not have: {set(quoted) - names}"
+    )
 
 
 def test_the_runbook_quotes_the_shifts_the_product_defines():
