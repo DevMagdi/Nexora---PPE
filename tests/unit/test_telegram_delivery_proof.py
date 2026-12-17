@@ -175,6 +175,8 @@ async def test_the_probe_keeps_telegrams_record_and_the_failed_attempt(tmp_path,
 
     # The supervisor must be able to tell a proof run from a real violation.
     assert "اختبار قناة التنبيه" in evidence["delivery"]["text"]
+    assert "القناة تعمل" in evidence["delivery"]["text"]
+    assert "ليست مخالفة حقيقية" in evidence["delivery"]["text"]
     assert "بدون خوذة سلامة" in evidence["delivery"]["text"]
     body = next(r["body"] for r in stand_in.requests if r["method"] == "sendPhoto")
     assert b"probe-jpeg" in body

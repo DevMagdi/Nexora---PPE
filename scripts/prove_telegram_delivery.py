@@ -61,7 +61,9 @@ from app.alerts.dispatcher import AlertDispatcher
 from app.core.config import settings
 from app.core.violation_checker import ViolationEvent
 
-TEST_BANNER = "🔧 اختبار قناة التنبيه — ليست مخالفة حقيقية"
+TEST_BANNER = (
+    "🔧 اختبار قناة التنبيه — القناة تعمل ✅\nهذه ليست مخالفة حقيقية، ولا حاجة لاتخاذ أي إجراء."
+)
 DEFAULT_BAD_CHAT_ID = "1000000000000"
 
 
