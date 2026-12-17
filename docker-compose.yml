@@ -74,8 +74,6 @@ services:
         bind:
           create_host_path: false
       - encrypted_backups:/var/nexora/backups
-    security_opt:
-      - no-new-privileges:true
     # An unattended month must not let one container starve the host: the inference
     # worker is CPU-bound and the model is the biggest consumer on the box.
     deploy:
