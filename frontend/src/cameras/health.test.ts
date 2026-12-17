@@ -35,6 +35,8 @@ function camera(health: CameraHealthState | null, connection: Camera["connection
             resolution: null,
             view_changed: false,
             clock_drift_seconds: null,
+            clock_measured: false,
+            clock_note: null,
           },
   }
 }

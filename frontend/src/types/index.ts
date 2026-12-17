@@ -46,6 +46,10 @@ export interface CameraHealth {
   resolution: { width: number; height: number } | null
   view_changed: boolean
   clock_drift_seconds: number | null
+  // Whether the clock is a measured fact, and the sentence to show when it is not: a
+  // clean card must not read the same for "no drift" and "never measured".
+  clock_measured: boolean
+  clock_note: string | null
 }
 export interface Camera {
   id: number

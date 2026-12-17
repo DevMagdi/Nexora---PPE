@@ -1,4 +1,4 @@
-import { test } from "@playwright/test"
+import { expect, test } from "@playwright/test"
 
 // Render at 2x so a screenshot can be read and cropped without guessing at 10px digits.
 test.use({ deviceScaleFactor: 2 })
@@ -37,6 +37,8 @@ const CAMERA = {
     resolution: { width: 640, height: 360 },
     view_changed: true,
     clock_drift_seconds: -192,
+    clock_measured: true,
+    clock_note: null,
   },
   created_at: stamp,
 }
@@ -66,4 +68,40 @@ test("the DVR form shows the URL it will open", async ({ page }) => {
   await page.locator("#camera-dvr-channel").fill("2")
   await page.waitForTimeout(400)
   await page.screenshot({ path: "/tmp/vis/dvr-form.png", fullPage: true })
+})
+
+test("a camera whose clock was never read says so instead of looking clean", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await mockApi(page)
+  await page.route("**/api/v1/cameras", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback()
+    await route.fulfill({
+      json: [
+        {
+          ...CAMERA,
+          id: 2,
+          name: "ساحة التحميل",
+          zones_stale: false,
+          health: {
+            ...CAMERA.health,
+            state: "ok",
+            reasons: [],
+            view_changed: false,
+            resolution: { width: 1920, height: 1080 },
+            clock_drift_seconds: null,
+            clock_measured: false,
+            clock_note:
+              "لم تُقرأ ساعة الـDVR بعد، فلا يمكن الحكم على فرق التوقيت بينها وبين الخادم.",
+          },
+        },
+      ],
+    })
+  })
+  await page.goto("/")
+  await page.getByText("إدارة الكاميرات").first().click()
+  await page.waitForTimeout(600)
+  // The camera is otherwise healthy, and the card still says the clock is unknown.
+  await expect(page.getByText("لم تُقرأ ساعة الـDVR بعد", { exact: false })).toBeVisible()
+  await expect(page.getByText("سليمة")).toHaveCount(0)
+  await page.screenshot({ path: "/tmp/vis/cameras-clock-unknown.png", fullPage: true })
 })

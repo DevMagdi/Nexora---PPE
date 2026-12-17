@@ -65,12 +65,14 @@ class HealthTracker:
         min_width: int,
         min_height: int,
         drift_warn_seconds: float,
+        clock_probe_enabled: bool = True,
     ) -> None:
         self.camera_id = camera_id
         self.stale_seconds = stale_seconds
         self.min_width = min_width
         self.min_height = min_height
         self.drift_warn_seconds = drift_warn_seconds
+        self.clock_probe_enabled = clock_probe_enabled
 
         self.frame_at: float | None = None
         self.frame_wall_at: float | None = None
@@ -78,6 +80,10 @@ class HealthTracker:
         self.height: int | None = None
         self.view_changed = False
         self.drift: float | None = None
+        # When the device was last asked about its clock, and whether it answered. A
+        # device that states no clock is not the same as one whose clock agrees.
+        self.clock_checked_at: float | None = None
+        self.clock_stated = False
         self.stopped = False
 
         self._lost = False
@@ -180,6 +186,14 @@ class HealthTracker:
         ]
 
     def note_clock(self, drift: float | None) -> list[HealthEvent]:
+        """Record what the device said about its clock; None means it said nothing.
+
+        The attempt is recorded either way, because "we never asked", "we asked and the
+        device stayed silent" and "the clock agrees" are three different facts and a
+        supervisor reading a clean card is entitled to know which one they have.
+        """
+        self.clock_checked_at = datetime.now(UTC).timestamp()
+        self.clock_stated = drift is not None
         self.drift = drift
         if drift is None:
             return []
@@ -200,6 +214,23 @@ class HealthTracker:
             ]
         self._drift_reported = False
         return []
+
+    def clock_note(self) -> str | None:
+        """What to say when the clock is not a measured fact.
+
+        Null drift used to render as nothing at all, so "no drift" and "never measured"
+        looked identical on screen. The screen now carries the difference.
+        """
+        if self.drift is not None:
+            return None
+        if not self.clock_probe_enabled:
+            return "قياس ساعة الـDVR معطّل في الإعدادات، فلا يمكن الحكم على فرق التوقيت."
+        if self.clock_checked_at is None:
+            return "لم تُقرأ ساعة الـDVR بعد، فلا يمكن الحكم على فرق التوقيت بينها وبين الخادم."
+        return (
+            "الجهاز لا يذكر ساعته، فتعذّر قياس فرق التوقيت؛ "
+            "توقيت المخالفات في التقرير يأتي من الخادم."
+        )
 
     def mark_stopped(self) -> None:
         """The operator stopped this camera on purpose: not a fault, not an alert."""
@@ -262,6 +293,8 @@ class HealthTracker:
             ),
             "view_changed": self.view_changed,
             "clock_drift_seconds": None if self.drift is None else round(self.drift, 1),
+            "clock_measured": self.drift is not None,
+            "clock_note": self.clock_note(),
         }
 
 

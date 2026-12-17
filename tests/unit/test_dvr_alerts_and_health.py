@@ -759,3 +759,47 @@ def test_the_api_snapshot_judges_silence_with_the_running_threshold():
     assert manager.camera_health(9)["state"] == "ok"
     entry.health.note_frame(_time.monotonic() - 65.0, 1920, 1080)
     assert manager.camera_health(9)["state"] == "blind"
+
+
+# ---------------------------------------------------------------------------
+# An unread clock is not a clock that agrees
+# ---------------------------------------------------------------------------
+
+
+def test_an_unmeasured_clock_says_so_instead_of_rendering_nothing():
+    tracker = HealthTracker(
+        1, stale_seconds=20, min_width=960, min_height=540, drift_warn_seconds=60
+    )
+    tracker.note_frame(0.0, 1920, 1080)
+
+    # Never asked: the card has to say that, because nothing at all reads as "no drift".
+    snapshot = tracker.snapshot(0.5)
+    assert snapshot["clock_drift_seconds"] is None
+    assert snapshot["clock_measured"] is False
+    assert "لم تُقرأ ساعة الـDVR بعد" in snapshot["clock_note"]
+
+    # Asked, and the device stated nothing: a different fact, so a different sentence.
+    tracker.note_clock(None)
+    snapshot = tracker.snapshot(0.5)
+    assert snapshot["clock_measured"] is False
+    assert "لا يذكر ساعته" in snapshot["clock_note"]
+
+    # Measured and within tolerance: the note disappears, and the clock is a fact.
+    tracker.note_clock(4.0)
+    snapshot = tracker.snapshot(0.5)
+    assert snapshot["clock_measured"] is True
+    assert snapshot["clock_note"] is None
+    assert snapshot["clock_drift_seconds"] == 4.0
+
+
+def test_a_disabled_clock_probe_says_so_rather_than_looking_clean():
+    tracker = HealthTracker(
+        1,
+        stale_seconds=20,
+        min_width=960,
+        min_height=540,
+        drift_warn_seconds=60,
+        clock_probe_enabled=False,
+    )
+    tracker.note_frame(0.0, 1920, 1080)
+    assert "معطّل" in tracker.snapshot(0.5)["clock_note"]

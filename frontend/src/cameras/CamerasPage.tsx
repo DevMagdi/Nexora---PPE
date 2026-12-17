@@ -48,18 +48,21 @@ function HealthNotice({
   onConfirmView: (id: number) => void
 }) {
   const state = badgeState(camera)
-  if (state === null || state === "ok") return null
+  const clockNote = camera.health?.clock_note ?? null
+  if ((state === null || state === "ok") && !clockNote) return null
   // A camera the API is retrying has no health reason of its own, so the connection
   // message stands in rather than leaving a heading with nothing under it.
   const reasons = camera.health?.reasons.length
     ? camera.health.reasons
-    : [CONNECTION_LABEL[camera.connection_status] ?? ""]
+    : state && state !== "ok"
+      ? [CONNECTION_LABEL[camera.connection_status] ?? ""]
+      : []
   return (
     <div
       className={`mb-5 ${state === "blind" ? "notice notice-error" : "notice"}`}
       role="status"
     >
-      <p className="text-xs font-medium">{HEALTH_LABEL[state]}</p>
+      {state && state !== "ok" && <p className="text-xs font-medium">{HEALTH_LABEL[state]}</p>}
       {reasons
         .filter(Boolean)
         .map((reason) => (
@@ -67,6 +70,9 @@ function HealthNotice({
             {reason}
           </p>
         ))}
+      {/* The clock, when it is not a measured fact: an unread clock is not a clock
+          that agrees, and the two must not look the same here. */}
+      {clockNote && <p className="mt-1.5 text-[11px] text-muted-foreground">{clockNote}</p>}
       {camera.zones_stale && canOperate && (
         <Button
           variant="outline"

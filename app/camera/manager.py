@@ -437,6 +437,7 @@ class CameraManager:
                     min_width=settings.STREAM_MIN_WIDTH,
                     min_height=settings.STREAM_MIN_HEIGHT,
                     drift_warn_seconds=settings.CLOCK_DRIFT_WARN_SECONDS,
+                    clock_probe_enabled=settings.CLOCK_PROBE_ENABLED,
                 ),
                 view_ref=decode_reference(view_ref_bytes),
             )
@@ -837,8 +838,10 @@ class CameraManager:
             entry.probe_uri, timeout=settings.CLOCK_PROBE_TIMEOUT_SECONDS
         )
         if device_time is None:
-            # The device did not state its clock. Unknown is not the same as correct,
-            # and the API reports it as unknown rather than as zero drift.
+            # The device did not state its clock. Unknown is not the same as correct, so
+            # the attempt is recorded and the card says the clock was not read instead of
+            # rendering nothing, which used to look exactly like zero drift.
+            entry.health.note_clock(None)
             return
         events = entry.health.note_clock(drift_seconds(device_time))
         if events:
