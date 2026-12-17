@@ -401,7 +401,7 @@ sys.exit(asyncio.run(main()))
   printf 'NOTICE: What ran: the installer .env, the image, the compose database, the migration\n'
   printf 'NOTICE: the image runs itself, and the migrated schema.\n'
   if [ -n "${GITHUB_ACTIONS:-}" ]; then
-    echo "::warning title=Deployed stack not verified::this job exercised the database and the image's own migration; it did not start the app or run the browser suite, because Model/ppe.pt is not provisioned. scripts/ci.sh deployed-e2e is the serving half and is not in CI."
+    echo "::warning title=Deployed stack not verified::this job exercised the database and the image's own migration; it did not start the app and did not run the browser suite against it, because Model/ppe.pt is not provisioned. scripts/ci.sh deployed-e2e is the serving half and is not in CI."
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
       {
         printf '### Deployed stack: database and migration only\n\n'
@@ -416,13 +416,18 @@ sys.exit(asyncio.run(main()))
 # The serving half of the deployed stack: the app and Caddy come up against the compose
 # database, and the browser suite runs through the deployed frontend.
 #
-# Not in CI, and not green anywhere yet. Two things are missing before it can run:
+# Not in CI, and not green anywhere yet. Three things are missing before it can run:
 #   * Model/ppe.pt, the provisioned checkpoint. The serving process fails closed without it.
+#   * An alert channel. The .env the `deployed` stage writes is APP_ENV=prod with no channel, and
+#     app.main's lifespan calls assert_delivery_configured(), which raises in prod when nothing
+#     can deliver. Export TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (or add them to .env) between
+#     the two stages, or /api/v1/ready is never reached even with the checkpoint and a seeded
+#     database.
 #   * A seeded database with the accounts the real-API specs sign in as (REAL_API=1,
 #     REAL_STATE pointing at a Playwright storage state). Without REAL_API those specs skip,
 #     and they are the only ones that exercise the backend through the UI - a green run that
 #     skips them proves less than it looks.
-# Run it by hand on a machine that has the artifact: `scripts/ci.sh deployed deployed-e2e`.
+# Run it by hand on a machine that has all three: `scripts/ci.sh deployed deployed-e2e`.
 stage_deployed_e2e() {
   check_interpreter || return 1
   local host=${DEPLOY_HOST:-mantik.ci.lan}

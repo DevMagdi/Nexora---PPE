@@ -1,8 +1,7 @@
 name: Industrial quality gates
 
-# Every command lives in scripts/ci.sh. This workflow installs the toolchain a stage needs and
-# calls the stage; it never restates a path list, a flag or a check, so a local run of the same
-# stage is the same run.
+# Every check lives in scripts/ci.sh. This workflow installs the toolchain a stage needs, starts
+# the PostgreSQL service, uploads the artifacts, and calls the stage.
 on:
   pull_request:
     branches: [main]

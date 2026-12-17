@@ -17,6 +17,6 @@ scripts/ci.sh backend      # one stage
 The `postgres` stage needs `TEST_DATABASE_URL` pointing at an empty PostgreSQL database; it
 applies the migrations from scratch and runs the suite against them.
 
-Add regression tests for behavior changes. Browser fixtures and synthetic detectors must remain test-only and must never be reported as genuine-model accuracy. Explain schema migrations, data deletion, model-contract changes and deployment limitations in the PR. The industrial CI workflow repeats these checks.
+Add regression tests for behavior changes. Browser fixtures and synthetic detectors must remain test-only and must never be reported as genuine-model accuracy. Explain schema migrations, data deletion, model-contract changes and deployment limitations in the PR. The workflow runs those same stages.
 
 Follow the [Code of Conduct](CODE_OF_CONDUCT.md). For vulnerabilities use the private reporting guidance in [SECURITY.md](SECURITY.md), not a public issue containing secrets.
