@@ -51,13 +51,9 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("acknowledged_at", sa.DateTime(), nullable=True),
     )
-    op.create_index(
-        "ix_camera_health_events_camera_id", "camera_health_events", ["camera_id"]
-    )
+    op.create_index("ix_camera_health_events_camera_id", "camera_health_events", ["camera_id"])
     op.create_index("ix_camera_health_events_kind", "camera_health_events", ["kind"])
-    op.create_index(
-        "ix_camera_health_events_created_at", "camera_health_events", ["created_at"]
-    )
+    op.create_index("ix_camera_health_events_created_at", "camera_health_events", ["created_at"])
 
 
 def downgrade() -> None:
