@@ -64,7 +64,9 @@ export function createRoleOptions(roles: RoleOption[]): RoleOption[] {
 }
 
 export function roleLabel(roles: RoleOption[], key: string): string {
-  return roles.find((role) => role.key === key)?.label_ar ?? key
+  const label = roles.find((role) => role.key === key)?.label_ar ?? key
+  // A payload that lost its role must not render as an empty badge that reads as "no role".
+  return label.trim() || "دور غير محدد"
 }
 
 export function roleDescription(roles: RoleOption[], key: string): string {
@@ -131,6 +133,9 @@ export function userErrorMessage(error: unknown): string {
     if (detail.includes("cannot deactivate or demote your own admin account"))
       return "لا يمكنك تعطيل حسابك أو تغيير دوره من هنا."
     if (detail.includes("User not found")) return "هذا الحساب لم يعد موجودًا؛ حدّث القائمة."
+    // The server answers these two in English; the person reading this screen should not see it.
+    if (status === 401)
+      return "انتهت الجلسة أو لم تعد صالحة. سجّل الدخول من جديد؛ لم يتغيّر أي حساب."
     if (status === 403) return "هذه العملية تحتاج حساب مدير نظام."
     if (status === 409) return "تعارض مع حالة الحساب الحالية؛ حدّث القائمة ثم أعد المحاولة."
     if (status === 422) return `الخادم رفض البيانات: ${detail || "تحقّق من القيم المدخلة."}`

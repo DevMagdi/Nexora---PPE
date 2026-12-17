@@ -106,6 +106,11 @@ describe("role catalogue", () => {
     expect(roleLabel(normaliseRoles(undefined), "auditor")).toBe("auditor")
     expect(roleDescription(normaliseRoles(undefined), "auditor")).toBe("")
   })
+
+  it("never renders a blank role when the payload lost the field", () => {
+    expect(roleLabel(normaliseRoles(undefined), "")).toBe("دور غير محدد")
+    expect(roleLabel(normaliseRoles(undefined), "   ")).toBe("دور غير محدد")
+  })
 })
 
 describe("confirmations name the person and the change", () => {
@@ -184,6 +189,8 @@ describe("account errors speak Arabic", () => {
     ).toContain("حسابك")
     expect(userErrorMessage(httpError(404, "User not found"))).toContain("لم يعد موجودًا")
     expect(userErrorMessage(httpError(403))).toContain("مدير نظام")
+    expect(userErrorMessage(httpError(401, "Not authenticated"))).toContain("انتهت الجلسة")
+    expect(userErrorMessage(httpError(401, "Not authenticated"))).not.toContain("Not authenticated")
   })
 
   it("keeps the server's own words when it rejects a value", () => {
