@@ -25,7 +25,7 @@ import {
   useSystem,
 } from "@/hooks/useNexora"
 import { logout, resolveFrameUrl, resolveViolation } from "@/lib/api"
-import { TAB_TITLES, formatDate, formatTime } from "@/lib/formatters"
+import { TAB_TITLES, formatDate, formatTime, tabLabel } from "@/lib/formatters"
 import { canDo } from "@/lib/capabilities"
 import { getErrorMessage } from "@/lib/utils"
 import type { MeResponse, RangeKey, TabKey, Violation } from "@/types"
@@ -251,8 +251,12 @@ export default function App({ user }: { user: MeResponse }) {
               <div className="eyebrow" dir="ltr">
                 MANTIK / INDUSTRIAL OPERATIONS
               </div>
-              <h1>{TAB_TITLES[tab]}</h1>
-              <p>{DESCRIPTIONS[tab]}</p>
+              <h1>{tabLabel(tab, canManageCameras)}</h1>
+              <p>
+                {tab === "cameras" && !canManageCameras
+                  ? "مصادر المراقبة في موقعك وحالتها. العرض فقط: الإضافة والتعديل والتشغيل لدى المشرف."
+                  : DESCRIPTIONS[tab]}
+              </p>
             </div>
             {(tab === "overview" || tab === "violations") && (
               <div className="flex flex-wrap items-center gap-3">

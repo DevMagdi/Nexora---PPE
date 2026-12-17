@@ -76,6 +76,15 @@ export const TAB_TITLES: Record<TabKey, string> = {
   users: "المستخدمون والأدوار",
   alerts: "أصوات التنبيهات",
 }
+/**
+ * A nav item is a promise. An account that cannot manage cameras is not shown "إدارة الكاميرات",
+ * and a page it cannot operate is titled for what it can actually do.
+ */
+export function tabLabel(tab: string, canManageCameras: boolean): string {
+  if (tab === "cameras" && !canManageCameras) return "الكاميرات"
+  return TAB_TITLES[tab as keyof typeof TAB_TITLES] ?? tab
+}
+
 export const NEGATIVE_LABELS: Record<string, string> = {
   "NO-Hardhat": "بدون خوذة أمان",
   "NO-Safety Vest": "بدون سترة عاكسة",

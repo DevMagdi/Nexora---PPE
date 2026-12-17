@@ -235,3 +235,36 @@ def test_every_code_the_handlers_can_emit_has_a_name_and_never_falls_back():
     for code in REASON_CODES:
         assert code == code.casefold()
         assert code.replace("_", "").isalnum()
+
+
+async def test_the_handlers_own_code_wins_and_an_invented_one_is_refused(captured):
+    """The contract with the WhatsApp path: last_error_code is the code, last_error is the detail."""
+    from app.alerts.dispatcher import AlertDispatcher
+    from app.core.violation_checker import ViolationEvent
+
+    class WithCode:
+        handler_type = "whatsapp"
+
+        def __init__(self, code: str) -> None:
+            self.last_error_code = code
+            self.last_error_detail = (
+                "WhatsApp refused the message: template paused (template site_alert; code 132015)"
+            )
+            self.last_error = self.last_error_detail
+
+        async def send(self, violation) -> bool:
+            return False
+
+    event = ViolationEvent(camera_id=1, violation_type="NO-Hardhat", confidence=0.9)
+
+    await AlertDispatcher([WithCode("template_paused")]).dispatch(event)
+    assert captured[0]["error_msg"] == "template_paused"
+    assert captured[0]["error_detail"].startswith("WhatsApp refused the message")
+
+    # A code the product has never heard of does not reach the column: it becomes the honest
+    # unknown, and the handler's sentence is still kept.
+    await AlertDispatcher([WithCode("meta_9000")]).dispatch(event)
+    # The invented code never reaches the column. The detail is classified instead, and a paused
+    # template is still recognised as a paused template.
+    assert captured[1]["error_msg"] == "template_paused"
+    assert "meta_9000" not in (captured[1]["error_msg"] or "")

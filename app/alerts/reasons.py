@@ -54,6 +54,9 @@ REASON_CODES: tuple[str, ...] = (
 _PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (NO_TEMPLATE_FOR_LANGUAGE, ("no approved template", "template", "language")),
     (OUTSIDE_SERVICE_WINDOW, ("24 hour", "service window", "outside the window")),
+    # Before the generic template pattern: a paused template is a content fix, an unapproved one
+    # is a submission, and the two send a person to different places.
+    (TEMPLATE_PAUSED, ("paused",)),
     (TEMPLATE_NOT_APPROVED, ("template",)),
     (CHAT_NOT_FOUND, ("chat not found", "chat_id", "recipient not found")),
     (AUTH_FAILED, ("unauthorized", "forbidden", "401", "403", "invalid token", "auth")),

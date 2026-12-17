@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 
 from app.alerts.base import AlertHandler
-from app.alerts.reasons import HANDLER_RAISED, code_for
+from app.alerts.reasons import HANDLER_RAISED, REASON_CODES, code_for
 from app.core.logging import get_logger
 from app.core.violation_checker import ViolationEvent
 from app.db.repository import record_alert_log
@@ -42,8 +42,14 @@ class AlertDispatcher:
             if not success:
                 # The handler's own reason, when it has one. "See the logs" is not an answer
                 # a supervisor can act on, and it is the only thing this row used to say.
-                error_detail = getattr(handler, "last_error", None)
-                error_msg = code_for(error_detail)
+                # The handler's own code when it has one, and the sentence beside it. The code is
+                # checked against the agreed set: a handler that invents one gets handler_failed
+                # rather than a string the screen cannot translate.
+                error_detail = getattr(handler, "last_error_detail", None) or getattr(
+                    handler, "last_error", None
+                )
+                reported = getattr(handler, "last_error_code", None)
+                error_msg = reported if reported in REASON_CODES else code_for(error_detail)
                 logger.warning("Handler %s reported failure: %s", handler.handler_type, error_msg)
         except Exception as exc:
             success = False

@@ -1,7 +1,8 @@
 import { Bell, LogOut, Menu, RefreshCw, Volume2, VolumeX } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { setAudioEnabled, useAudioEnabled } from "@/alerts/useAlertAudio"
-import { ROLE_LABEL, TAB_TITLES, num } from "@/lib/formatters"
+import { canDo } from "@/lib/capabilities"
+import { ROLE_LABEL, num, tabLabel } from "@/lib/formatters"
 import type { MeResponse, TabKey } from "@/types"
 
 export default function Topbar({
@@ -43,7 +44,7 @@ export default function Topbar({
             المنصة الصناعية <span className="mx-2 text-muted-foreground">/</span>غرفة العمليات
           </div>
           <div className="text-[15px] font-semibold leading-tight text-foreground">
-            {TAB_TITLES[tab]}
+            {tabLabel(tab, canDo(user, "manage_cameras"))}
           </div>
         </div>
       </div>

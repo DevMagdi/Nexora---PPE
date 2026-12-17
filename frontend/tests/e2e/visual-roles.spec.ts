@@ -44,8 +44,14 @@ test("an HSE officer gets the record and the reports, and no camera controls", a
   await expect(page.getByRole("button", { name: "أصوات التنبيهات" })).toHaveCount(0)
   await expect(page.getByRole("button", { name: "المستخدمون والأدوار" })).toHaveCount(0)
 
-  await page.getByRole("button", { name: "إدارة الكاميرات" }).first().click()
+  // A nav item is a promise: no "إدارة" for an account that cannot manage, and no management
+  // pages it cannot use.
+  await expect(page.getByRole("button", { name: "إدارة الكاميرات" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "المصانع والمواقع" })).toHaveCount(0)
+  await page.getByRole("button", { name: "الكاميرات", exact: true }).first().click()
   await page.waitForTimeout(500)
+  // The page is titled for what this account can do with it.
+  await expect(page.getByRole("heading", { name: "الكاميرات", exact: true })).toBeVisible()
   // No adding, editing or starting a camera: that is the supervisor's job, not the record's.
   await expect(page.getByRole("button", { name: "إضافة كاميرا", exact: true })).toHaveCount(0)
   await expect(page.getByRole("button", { name: /إضافة مصدر كاميرا/ })).toHaveCount(0)
@@ -60,6 +66,9 @@ test("a contractor sees the events of its own site and nothing else", async ({ p
   await expect(page.getByRole("button", { name: "تقارير الورديات" })).toHaveCount(0)
   await expect(page.getByRole("button", { name: "أصوات التنبيهات" })).toHaveCount(0)
   await expect(page.getByRole("button", { name: "المستخدمون والأدوار" })).toHaveCount(0)
-  // The site picker must not name a plant this account has nothing to do with.
+  await expect(page.getByRole("button", { name: "إدارة الكاميرات" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "المصانع والمواقع" })).toHaveCount(0)
+  // The camera address on the card is a host, never a credential.
+  await expect(page.getByText(/@/)).toHaveCount(0)
   await page.screenshot({ path: "/tmp/vis/role-contractor.png", fullPage: false })
 })

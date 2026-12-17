@@ -12,7 +12,7 @@ import {
 } from "lucide-react"
 import Brand from "@/components/Brand"
 import Modal from "@/components/Modal"
-import { TAB_TITLES } from "@/lib/formatters"
+import { tabLabel } from "@/lib/formatters"
 import type { MeResponse, SystemMeta, TabKey } from "@/types"
 
 const OPERATIONS = [
@@ -56,7 +56,7 @@ function Navigation({ tab, onNavigate, can, user, model }: Omit<Props, "open" | 
             onClick={() => onNavigate(item.key)}
           >
             <item.icon />
-            <span>{TAB_TITLES[item.key]}</span>
+            <span>{tabLabel(item.key, can(user, "manage_cameras"))}</span>
           </button>
         ))}
         <div className="nav-caption mt-7">المتابعة والإدارة</div>
@@ -64,7 +64,10 @@ function Navigation({ tab, onNavigate, can, user, model }: Omit<Props, "open" | 
           (item) =>
             (item.key !== "users" || can(user, "manage_users")) &&
             (item.key !== "alerts" || can(user, "manage_alert_sounds")) &&
-            (item.key !== "reports" || can(user, "view_reports")),
+            (item.key !== "reports" || can(user, "view_reports")) &&
+            // Sites is a management page: an account that cannot manage users is not offered the
+            // door, however well locked the handles inside are.
+            (item.key !== "sites" || can(user, "manage_users")),
         ).map((item) => (
           <button
             key={item.key}
@@ -73,7 +76,7 @@ function Navigation({ tab, onNavigate, can, user, model }: Omit<Props, "open" | 
             onClick={() => onNavigate(item.key)}
           >
             <item.icon />
-            <span>{TAB_TITLES[item.key]}</span>
+            <span>{tabLabel(item.key, can(user, "manage_cameras"))}</span>
           </button>
         ))}
       </nav>
