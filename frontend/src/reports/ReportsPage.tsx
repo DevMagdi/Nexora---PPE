@@ -4,6 +4,7 @@ import { Loader2, Printer } from "lucide-react"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import { Button } from "@/components/ui/button"
 import { getShiftReport, getShifts } from "@/lib/api"
+import { recordedViolations, violationCount } from "@/lib/formatters"
 import { getErrorMessage } from "@/lib/utils"
 import type { ShiftReport, Site } from "@/types"
 
@@ -16,12 +17,7 @@ function today(): string {
   return `${now.getFullYear()}-${month}-${day}`
 }
 
-function violationCount(count: number): string {
-  if (count === 1) return "مخالفة واحدة"
-  if (count === 2) return "مخالفتان"
-  if (count >= 3 && count <= 10) return `${count} مخالفات`
-  return `${count} مخالفة`
-}
+
 
 export default function ReportsPage({ sites }: { sites: Site[] }) {
   const [siteId, setSiteId] = useState<string>(sites[0] ? String(sites[0].id) : "")
@@ -134,7 +130,7 @@ export default function ReportsPage({ sites }: { sites: Site[] }) {
               <p>{report.window}</p>
               <p>أُنشئ: {report.generated_at}</p>
               <p className="font-medium text-foreground">
-                {violationCount(report.total)} مسجّلة
+                {recordedViolations(report.total)}
               </p>
             </div>
           </header>

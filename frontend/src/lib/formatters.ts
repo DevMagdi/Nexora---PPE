@@ -15,13 +15,32 @@ export function countLabel(
   return `${count} ${forms.many}`
 }
 
-export function eventCount(count: number): string {
-  return countLabel(count, {
-    one: "حدث واحد",
-    two: "حدثان",
-    few: "أحداث",
-    many: "حدثًا",
-  })
+/**
+ * A counted noun cannot be translated without the verb that follows it: the dual takes a dual
+ * verb ("حدثان تمت معالجتهما"), the plural of non-humans takes a feminine singular verb, and the
+ * singular takes its own. So the whole clause is built here instead of being glued together at
+ * the call site with a fixed verb that is wrong for three of the four forms.
+ */
+export function processedEvents(count: number): string {
+  if (count === 1) return "حدث واحد تمت معالجته"
+  if (count === 2) return "حدثان تمت معالجتهما"
+  if (count >= 3 && count <= 10) return `${count} أحداث تمت معالجتها`
+  return `${count} حدثًا تمت معالجتها`
+}
+
+/** The same rule for violations, which are feminine and plural in the same way. */
+export function violationCount(count: number): string {
+  if (count === 1) return "مخالفة واحدة"
+  if (count === 2) return "مخالفتان"
+  if (count >= 3 && count <= 10) return `${count} مخالفات`
+  return `${count} مخالفة`
+}
+
+export function recordedViolations(count: number): string {
+  if (count === 1) return "مخالفة واحدة مسجّلة"
+  if (count === 2) return "مخالفتان مسجّلتان"
+  if (count >= 3 && count <= 10) return `${count} مخالفات مسجّلة`
+  return `${count} مخالفة مسجّلة`
 }
 
 export const ROLE_LABEL: Record<UserRole, string> = {

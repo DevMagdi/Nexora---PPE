@@ -30,7 +30,7 @@ import {
   CHART_COLORS,
   LOCALE,
   classLabel,
-  eventCount,
+  processedEvents,
   formatDate,
   formatTime,
   num,
@@ -88,7 +88,7 @@ export default function Overview({
       value: data.open_events,
       // The window is named, because this card sits beside a seven-day count and two numbers
       // for the same idea with different windows is how a supervisor stops trusting both.
-      note: `خلال ${range === "24h" ? "24 ساعة" : "7 أيام"} · ${eventCount(data.resolved_events)} تمت معالجتها`,
+      note: `خلال ${range === "24h" ? "24 ساعة" : "7 أيام"} · ${processedEvents(data.resolved_events)}`,
       icon: TriangleAlert,
       alert: true,
     },

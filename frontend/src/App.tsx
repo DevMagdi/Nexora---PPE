@@ -70,7 +70,11 @@ export default function App({ user }: { user: MeResponse }) {
   const refresh = useRefresh()
   const client = useQueryClient()
   // The screens ask what the account may do; the role name alone no longer decides.
-  const canOperate = canDo(user, "resolve_violations")
+  // Each screen asks for the capability it actually needs, instead of one flag standing in for
+  // every kind of permission.
+  const canResolve = canDo(user, "resolve_violations")
+  const canManageCameras = canDo(user, "manage_cameras")
+  const canManageSounds = canDo(user, "manage_alert_sounds")
   const notify = (message: string, error = false) => setToast({ message, error })
   const resolve = useMutation({
     mutationFn: resolveViolation,
@@ -122,7 +126,7 @@ export default function App({ user }: { user: MeResponse }) {
   const pendingId = resolve.isPending ? resolve.variables : undefined
   const commonEvents = {
     cameras: cameraList,
-    canOperate,
+    canOperate: canResolve,
     pendingId,
     onResolve: (id: number) => resolve.mutate(id),
     onEvidence: setEvidence,
@@ -156,7 +160,7 @@ export default function App({ user }: { user: MeResponse }) {
         sites={siteList}
         selectedId={selected}
         onSelect={setSelected}
-        canOperate={canOperate}
+        canOperate={canResolve}
         refresh={refresh}
       />
     )
@@ -166,7 +170,7 @@ export default function App({ user }: { user: MeResponse }) {
         cameras={cameraList}
         sites={siteList}
         meta={system.data}
-        canOperate={canOperate}
+        canOperate={canManageCameras}
         onLive={live}
         refresh={refresh}
         notify={notify}
@@ -190,7 +194,7 @@ export default function App({ user }: { user: MeResponse }) {
       <AlertSoundPage
         sites={siteList}
         cameras={cameraList}
-        canOperate={canOperate}
+        canOperate={canManageSounds}
         notify={notify}
       />
     )

@@ -90,6 +90,9 @@ def test_the_report_counts_what_it_has_and_states_what_it_cannot_claim():
     joined = " | ".join(report.notes)
     assert "لا يتعرّف على هوية الأشخاص" in joined
     assert "بلا منطقة" in joined
+    # A counted noun carries its own form: "1 من المخالفات" is not Arabic.
+    assert "مخالفة واحدة بلا منطقة مسجّلة" in joined
+    assert "1 من المخالفات" not in joined
     assert "CAM-003" in joined
 
 

@@ -163,6 +163,10 @@ _UNITS: dict[str, tuple[str, str, str, str]] = {
     "second": ("ثانية واحدة", "ثانيتان", "ثوانٍ", "ثانية"),
     "minute": ("دقيقة واحدة", "دقيقتان", "دقائق", "دقيقة"),
     "hour": ("ساعة واحدة", "ساعتان", "ساعات", "ساعة"),
+    # Counted nouns the reports need. The forms are the whole phrase, because a counted noun
+    # without its own number form is how "1 من المخالفات" reaches a document an inspector reads.
+    "violation": ("مخالفة واحدة", "مخالفتان", "مخالفات", "مخالفة"),
+    "camera": ("كاميرا واحدة", "كاميرتان", "كاميرات", "كاميرا"),
 }
 
 
