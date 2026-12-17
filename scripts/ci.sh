@@ -2,10 +2,11 @@
 #
 # The industrial pipeline, defined once.
 #
-# Every command the quality gates run lives in this file. .github/workflows/industrial-ci.yml
-# calls a stage and restates nothing, so "what I ran locally" and "what CI runs" are the same
-# commands, in the same order, with the same path lists and the same flags. A new path, flag or
-# check is added here, once, and both places get it.
+# Every check the quality gates run lives in this file, and no check is restated anywhere else.
+# .github/workflows/industrial-ci.yml calls a stage; it still owns the toolchain (python and
+# node versions, pip and npm caches), the artifact paths it uploads, the PostgreSQL service and
+# its health flags, and TEST_DATABASE_URL for the postgres job. What it does not own is a path
+# list, a flag on a check, or a gate: add one here, once, and both places get it.
 #
 # Usage:
 #   scripts/ci.sh                    # every stage, in order
@@ -18,9 +19,12 @@
 #   postgres   alembic upgrade head on PostgreSQL, then the same pytest run against it
 #   frontend   npm ci, lint, format check, unit tests, build, browser tests against the build
 #   docker     docker build of docker/Dockerfile, then the artifact inside the image
-#   deployed   the deployment image against the compose database: it applies its own
-#              migrations, and with Model/ppe.pt provisioned the whole stack comes up and the
-#              browser suite runs against it through Caddy
+#   deployed   the deployment image against the compose database: the installer's own .env,
+#              then the migration the serving process runs itself, then the schema check
+#   deployed-e2e
+#              the serving half: app, Caddy, readiness, and the browser suite through the
+#              deployed frontend. NOT run by CI yet - it needs Model/ppe.pt provisioned and a
+#              seeded database with the accounts the real-API specs sign in as. See its header.
 #
 # Environment:
 #   PYTHON             interpreter for the backend stages (default: python3). Must be 3.11:
@@ -220,7 +224,9 @@ stage_frontend() {
     install_pinned_browser || exit 1
 
     log "frontend: browser tests against the built bundle"
-    npm run test:e2e || exit 1
+    # CI=true here as well as in CI: the workflow used to pass it to this step, and leaving it
+    # off locally made the reporter - and so the run - a different run.
+    CI=true npm run test:e2e || exit 1
   )
 }
 
@@ -247,6 +253,10 @@ stage_docker() {
     fi
     test -f /app/app/main.py
     python -c "import fastapi, uvicorn, asyncpg, sqlalchemy"
+    # An image whose application package does not import is not a deployment. This does not
+    # start the process (it needs a database and the checkpoint); it proves the package and its
+    # configuration load inside the image.
+    python -c "import app.main"
   ' || return 1
 }
 
@@ -381,22 +391,57 @@ async def main() -> int:
 sys.exit(asyncio.run(main()))
 ' || return 1
 
-  # A site is installed with the checkpoint provisioned beside the stack. It is deliberately
-  # not in this repository and the serving process fails closed without it, so the part that
-  # needs the artifact runs where the artifact exists, and says so where it does not.
+  # This stage stops here on purpose, and says so where a reviewer will see it. The serving
+  # half - app, Caddy, the browser suite - is `scripts/ci.sh deployed-e2e`, which needs the
+  # provisioned checkpoint and a seeded database. A green tick on a job that did not run the
+  # browser suite would read as "the deployed stack was verified", which it was not.
+  printf '\nNOTICE: this stage did not start the app and did not run the browser suite.\n'
+  printf 'NOTICE: The serving half is `scripts/ci.sh deployed-e2e`; it needs Model/ppe.pt, which\n'
+  printf 'NOTICE: is not in this repository and which the serving process fails closed without.\n'
+  printf 'NOTICE: What ran: the installer .env, the image, the compose database, the migration\n'
+  printf 'NOTICE: the image runs itself, and the migrated schema.\n'
+  if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    echo "::warning title=Deployed stack not verified::this job exercised the database and the image's own migration; it did not start the app and did not run the browser suite against it, because Model/ppe.pt is not provisioned. scripts/ci.sh deployed-e2e is the serving half and is not in CI."
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+      {
+        printf '### Deployed stack: database and migration only\n\n'
+        printf 'The app was not started and the browser suite did not run against it. '
+        printf '`Model/ppe.pt` is not provisioned in CI and the serving process fails closed '
+        printf 'without it. `scripts/ci.sh deployed-e2e` is the serving half; it is not in CI.\n'
+      } >>"$GITHUB_STEP_SUMMARY"
+    fi
+  fi
+}
+
+# The serving half of the deployed stack: the app and Caddy come up against the compose
+# database, and the browser suite runs through the deployed frontend.
+#
+# Not in CI, and not green anywhere yet. Three things are missing before it can run:
+#   * Model/ppe.pt, the provisioned checkpoint. The serving process fails closed without it.
+#   * An alert channel. The .env the `deployed` stage writes is APP_ENV=prod with no channel, and
+#     app.main's lifespan calls assert_delivery_configured(), which raises in prod when nothing
+#     can deliver. Export TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID (or add them to .env) between
+#     the two stages, or /api/v1/ready is never reached even with the checkpoint and a seeded
+#     database.
+#   * A seeded database with the accounts the real-API specs sign in as (REAL_API=1,
+#     REAL_STATE pointing at a Playwright storage state). Without REAL_API those specs skip,
+#     and they are the only ones that exercise the backend through the UI - a green run that
+#     skips them proves less than it looks.
+# Run it by hand on a machine that has all three: `scripts/ci.sh deployed deployed-e2e`.
+stage_deployed_e2e() {
+  check_interpreter || return 1
+  local host=${DEPLOY_HOST:-mantik.ci.lan}
+
   if [ ! -f Model/ppe.pt ]; then
-    printf '\nNOTICE: Model/ppe.pt is not provisioned here, so the serving process cannot start\n'
-    printf 'NOTICE: (it fails closed by design) and the browser suite was NOT run against the\n'
-    printf 'NOTICE: deployed stack. The compose database, the migration the image runs itself and\n'
-    printf 'NOTICE: the migrated schema were all exercised above.\n'
-    return 0
+    err "Model/ppe.pt is not provisioned: the serving process fails closed without it, so the deployed browser run cannot happen"
+    return 1
   fi
 
-  log "deployed: bring up the full stack behind Caddy"
+  log "deployed-e2e: bring up the full stack behind Caddy"
   docker compose up -d app proxy || return 1
 
-  log "deployed: wait for /api/v1/ready through Caddy"
-  local ready=0
+  log "deployed-e2e: wait for /api/v1/ready through Caddy"
+  local ready=0 attempt
   for attempt in $(seq 1 90); do
     if curl --fail --silent --show-error --insecure \
       --resolve "$host:443:127.0.0.1" "https://$host/api/v1/ready" >/dev/null 2>&1; then
@@ -411,12 +456,16 @@ sys.exit(asyncio.run(main()))
     return 1
   fi
 
-  log "deployed: browser tests against the deployed stack"
+  log "deployed-e2e: browser tests through the deployed frontend"
   (
     cd frontend || exit 1
     npm ci || exit 1
     install_pinned_browser || exit 1
-    PLAYWRIGHT_BASE_URL="https://$host" npm run test:e2e || exit 1
+    CI=true \
+      PLAYWRIGHT_BASE_URL="https://$host" \
+      REAL_API=1 \
+      REAL_STATE="${REAL_STATE:-}" \
+      npm run test:e2e || exit 1
   )
 }
 
@@ -427,6 +476,7 @@ run_stage() {
     frontend) stage_frontend ;;
     docker) stage_docker ;;
     deployed) stage_deployed ;;
+    deployed-e2e) stage_deployed_e2e ;;
     *)
       err "unknown stage: $1"
       return 2
