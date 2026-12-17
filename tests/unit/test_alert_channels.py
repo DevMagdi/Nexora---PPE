@@ -86,3 +86,10 @@ async def test_the_api_says_whether_alerts_can_be_delivered(test_client, bare):
     assert body["can_deliver"] is False
     assert body["configured_channels"] == []
     assert "لا توجد قناة تنبيه" in body["delivery_message"]
+
+
+def test_the_message_agrees_with_the_noun_it_opens_on():
+    """قناة is feminine: «لا توجد قناة», never «لا يوجد قناة». Pinned so it cannot drift."""
+    message = channels.NO_CHANNEL_MESSAGE
+    assert message.startswith("لا توجد قناة")
+    assert "لا يوجد قناة" not in message
