@@ -363,8 +363,9 @@ async def main() -> int:
             rows = await conn.execute(
                 text(
                     "select table_name from information_schema.tables "
-                    "where table_schema = 'public'"
-                )
+                    "where table_schema = :schema"
+                ),
+                {"schema": "public"},
             )
             present = {row[0] for row in rows}
     finally:
