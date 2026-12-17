@@ -20,6 +20,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.password_policy import generate_password, validate_password
 from app.core.rate_limit import get_client_ip
+from app.core.roles import requires_site
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import AuditLog, Site, User, utc_now
 from app.db.session import get_db
@@ -58,6 +59,15 @@ def _user_response(user: User) -> UserResponse:
         must_change_password=user.must_change_password,
         created_at=user.created_at,
     )
+
+
+def _require_site_for_role(role: str | None, site_id: int | None) -> None:
+    """A site role without a site would see every plant, which is the opposite of the point."""
+    if role and requires_site(role) and site_id is None:
+        raise HTTPException(
+            status_code=422,
+            detail="A contractor account must be confined to one site",
+        )
 
 
 def _generate_user_password(username: str) -> str:
@@ -317,6 +327,7 @@ async def create_user(
         raise HTTPException(status_code=409, detail="Username already exists")
 
     await _validate_site(db, body.site_id)
+    _require_site_for_role(body.role, body.site_id)
     password = _generate_user_password(username)
     user = User(
         username=username,
@@ -371,6 +382,9 @@ async def update_user(
         await _validate_site(db, body.site_id)
         user.site_id = body.site_id
         changes.append("site_id")
+    # The rule applies to the account's final shape, not to one field of one request: an
+    # account promoted to contractor while it still spans every site is not a contractor.
+    _require_site_for_role(user.role, user.site_id)
 
     if was_admin and (user.role != "admin" or not user.is_active):
         admins = await db.execute(

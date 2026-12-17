@@ -311,3 +311,19 @@ export interface ShiftReport {
   notes: string[]
   text: string
 }
+
+export interface AlertFailure {
+  id: number
+  handler_type: string
+  reason: string
+  sent_at: string
+  violation_id: number | null
+  camera: string | null
+}
+
+export interface AlertFailureSummary {
+  last_7_days: number
+  previous_7_days: number
+  recent: AlertFailure[]
+  by_handler: Record<string, number>
+}

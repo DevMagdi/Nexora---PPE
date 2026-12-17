@@ -1,0 +1,202 @@
+"""A failed alert must reach a person, with the reason the handler gave.
+
+Nothing read alert_log before this, so a supervisor whose phone received nothing saw a calm
+screen and had no way to learn the channel was broken.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.models import AlertLog, Camera, Site, User, Violation
+
+
+class FailingHandler:
+    handler_type = "whatsapp"
+
+    def __init__(self, reason: str | None) -> None:
+        self.last_error = reason
+
+    async def send(self, violation) -> bool:
+        return False
+
+
+class RaisingHandler:
+    handler_type = "telegram"
+    last_error = "chat not found"
+
+    async def send(self, violation) -> bool:
+        raise RuntimeError("boom")
+
+
+@pytest.fixture
+def captured(monkeypatch):
+    rows: list[dict] = []
+
+    async def fake_record(**kwargs):
+        rows.append(kwargs)
+
+    monkeypatch.setattr("app.alerts.dispatcher.record_alert_log", fake_record)
+    return rows
+
+
+async def test_the_log_row_carries_the_handlers_own_reason(captured):
+    from app.alerts.dispatcher import AlertDispatcher
+    from app.core.violation_checker import ViolationEvent
+
+    event = ViolationEvent(camera_id=1, violation_type="NO-Hardhat", confidence=0.9)
+    await AlertDispatcher([FailingHandler("24 hours passed and no approved template")]).dispatch(
+        event
+    )
+
+    assert captured[0]["success"] is False
+    assert captured[0]["error_msg"] == "24 hours passed and no approved template"
+
+
+async def test_a_handler_with_no_reason_still_writes_something_a_person_can_read(captured):
+    from app.alerts.dispatcher import AlertDispatcher
+    from app.core.violation_checker import ViolationEvent
+
+    event = ViolationEvent(camera_id=1, violation_type="NO-Hardhat", confidence=0.9)
+    await AlertDispatcher([FailingHandler(None)]).dispatch(event)
+    assert "see handler logs" in captured[0]["error_msg"]
+
+
+async def test_a_raised_exception_keeps_both_the_class_and_the_reason(captured):
+    from app.alerts.dispatcher import AlertDispatcher
+    from app.core.violation_checker import ViolationEvent
+
+    event = ViolationEvent(camera_id=1, violation_type="NO-Hardhat", confidence=0.9)
+    await AlertDispatcher([RaisingHandler()]).dispatch(event)
+    assert captured[0]["error_msg"].startswith("Handler raised RuntimeError")
+    assert "chat not found" in captured[0]["error_msg"]
+
+
+async def _fixture_rows(
+    db_session: AsyncSession, site_name: str = "مصنع"
+) -> tuple[Camera, Violation]:
+    site = Site(name=site_name, kind="factory")
+    db_session.add(site)
+    await db_session.commit()
+    await db_session.refresh(site)
+    camera = Camera(
+        name="CAM-001",
+        source_type="file",
+        source_uri="/downloads/real-input/site-only.mp4",
+        enabled_classes=["NO-Hardhat"],
+        zone_mode="silent",
+        site_id=site.id,
+    )
+    db_session.add(camera)
+    await db_session.commit()
+    await db_session.refresh(camera)
+    violation = Violation(
+        camera_id=camera.id,
+        violation_type="NO-Hardhat",
+        zone="خط التعبئة",
+        confidence=0.9,
+        timestamp=datetime.now(UTC).replace(tzinfo=None) - timedelta(hours=2),
+    )
+    db_session.add(violation)
+    await db_session.commit()
+    await db_session.refresh(violation)
+    return camera, violation
+
+
+@pytest.mark.anyio
+async def test_the_api_lists_failures_with_their_reason_and_counts_them(
+    test_client, db_session
+) -> None:
+    _camera, violation = await _fixture_rows(db_session)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db_session.add_all(
+        [
+            AlertLog(
+                violation_id=violation.id,
+                handler_type="whatsapp",
+                success=False,
+                error_msg="24 hours passed and no approved template",
+                sent_at=now - timedelta(hours=1),
+            ),
+            AlertLog(
+                violation_id=violation.id,
+                handler_type="telegram",
+                success=False,
+                error_msg="chat not found",
+                sent_at=now - timedelta(days=3),
+            ),
+            # A successful send is not a failure and must not appear.
+            AlertLog(
+                violation_id=violation.id,
+                handler_type="email",
+                success=True,
+                error_msg=None,
+                sent_at=now - timedelta(minutes=5),
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    response = await test_client.get("/api/v1/alerts/failures")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["last_7_days"] == 2
+    assert body["previous_7_days"] == 0
+    assert [row["reason"] for row in body["recent"]] == [
+        "24 hours passed and no approved template",
+        "chat not found",
+    ]
+    assert body["recent"][0]["camera"] == "CAM-001"
+    assert body["by_handler"] == {"whatsapp": 1, "telegram": 1}
+
+
+@pytest.mark.anyio
+async def test_a_confined_account_sees_only_its_own_sites_failures(test_client, db_session) -> None:
+    from app.core.auth import create_access_token
+
+    _camera, violation = await _fixture_rows(db_session, "مصنعي")
+    other_camera, other_violation = await _fixture_rows(db_session, "مصنع آخر")
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db_session.add_all(
+        [
+            AlertLog(
+                violation_id=violation.id,
+                handler_type="telegram",
+                success=False,
+                error_msg="mine",
+                sent_at=now,
+            ),
+            AlertLog(
+                violation_id=other_violation.id,
+                handler_type="telegram",
+                success=False,
+                error_msg="theirs",
+                sent_at=now,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    site_id = _camera.site_id
+    confined = User(
+        username="hse",
+        password_hash="x",
+        role="hse",
+        is_active=True,
+        must_change_password=False,
+        site_id=site_id,
+    )
+    db_session.add(confined)
+    await db_session.commit()
+    await db_session.refresh(confined)
+    headers = {
+        "Authorization": f"Bearer {create_access_token(str(confined.id), token_version=confined.token_version)}"
+    }
+
+    response = await test_client.get("/api/v1/alerts/failures", headers=headers)
+    assert response.status_code == 200, response.text
+    reasons = [row["reason"] for row in response.json()["recent"]]
+    assert reasons == ["mine"]

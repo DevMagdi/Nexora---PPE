@@ -94,6 +94,9 @@ test("camera creation, editing and confirmed deletion work end to end", async ({
   await page.getByRole("button", { name: "إضافة كاميرا", exact: true }).click()
   await page.getByLabel("اسم الكاميرا", { exact: true }).fill("كاميرا المستودع")
   await page.getByLabel("المصنع أو الموقع", { exact: true }).selectOption("1")
+  // The form opens on the DVR channel, which is the recommended source for a plant that
+  // already owns a recorder, so a plain RTSP camera is an explicit choice now.
+  await page.getByLabel("نوع المصدر").selectOption("rtsp")
   await page.getByLabel("رابط RTSP").fill("rtsp://192.168.10.25/live")
   await page
     .getByRole("dialog")

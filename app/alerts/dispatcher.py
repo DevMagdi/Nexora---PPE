@@ -38,11 +38,18 @@ class AlertDispatcher:
         try:
             success = await handler.send(violation)
             if not success:
-                error_msg = "Handler reported failure (see handler logs for details)"
-                logger.warning("Handler %s reported failure", handler.handler_type)
+                # The handler's own reason, when it has one. "See the logs" is not an answer
+                # a supervisor can act on, and it is the only thing this row used to say.
+                error_msg = getattr(handler, "last_error", None) or (
+                    "Handler reported failure (see handler logs for details)"
+                )
+                logger.warning("Handler %s reported failure: %s", handler.handler_type, error_msg)
         except Exception as exc:
             success = False
             error_msg = f"Handler raised {type(exc).__name__}"
+            reason = getattr(handler, "last_error", None)
+            if reason:
+                error_msg = f"{error_msg}: {reason}"
             logger.error("Handler %s raised (%s)", handler.handler_type, type(exc).__name__)
 
         await record_alert_log(

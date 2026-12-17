@@ -1,5 +1,6 @@
 import axios from "axios"
 import type {
+  AlertFailureSummary,
   AlertSoundEntry,
   AlertSoundPayload,
   AlertSoundSettings,
@@ -95,6 +96,11 @@ export async function createCameraZone(
 export async function deleteCameraZone(id: number, zoneId: number): Promise<void> {
   await api.delete(`/cameras/${id}/zones/${zoneId}`)
 }
+/** Failed alerts with the reason the handler gave, and the last seven days counted. */
+export async function getAlertFailures(): Promise<AlertFailureSummary> {
+  return (await api.get("/alerts/failures")).data
+}
+
 export async function getShifts() {
   return (await api.get("/reports/shifts")).data as { key: string; label: string }[]
 }

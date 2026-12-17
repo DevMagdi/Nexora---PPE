@@ -1,0 +1,61 @@
+import { useQuery } from "@tanstack/react-query"
+import { TriangleAlert } from "lucide-react"
+import { getAlertFailures } from "@/lib/api"
+
+/**
+ * Alerts that did not go out.
+ *
+ * Every send writes a row, including the failures with the handler's own reason, and nothing
+ * read that table: a supervisor whose phone received nothing saw a calm screen and had no way
+ * to learn the channel was broken. This panel is that read, on the page they already open.
+ */
+export default function AlertFailuresPanel() {
+  const failures = useQuery({
+    queryKey: ["alert-failures"],
+    queryFn: getAlertFailures,
+    refetchInterval: 60_000,
+  })
+
+  if (failures.isError || !failures.data) return null
+  const { last_7_days: lastWeek, previous_7_days: previousWeek, recent } = failures.data
+  if (lastWeek === 0 && recent.length === 0) return null
+
+  const worse = previousWeek === 0 ? lastWeek > 0 : lastWeek > previousWeek
+
+  return (
+    <section className="notice notice-error" role="status" aria-live="polite">
+      <div className="flex items-start gap-3">
+        <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-medium">
+            {lastWeek === 1
+              ? "تنبيه واحد لم يُرسل في آخر 7 أيام"
+              : `${lastWeek} تنبيهات لم تُرسل في آخر 7 أيام`}
+            {worse && previousWeek > 0 ? ` — كان ${previousWeek} في الأسبوع السابق` : ""}
+          </p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            القناة التي لا تُرسل لا تُنبّه أحدًا، فالصمت هنا ليس سلامة. راجع السبب أدناه وأصلح
+            القناة.
+          </p>
+          <ul className="mt-2 space-y-1 text-[11px]">
+            {recent.slice(0, 5).map((row) => (
+              <li key={row.id}>
+                <div className="flex flex-wrap items-center gap-x-2">
+                  <span className="latin font-medium" dir="ltr">
+                    {row.handler_type}
+                  </span>
+                  {row.camera && <span className="text-muted-foreground">{row.camera}</span>}
+                </div>
+                {/* The reason comes from the channel itself, in whatever language it speaks,
+                    so it is rendered with its own direction instead of being forced into RTL. */}
+                <p className="text-muted-foreground" dir="auto">
+                  {row.reason}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </section>
+  )
+}

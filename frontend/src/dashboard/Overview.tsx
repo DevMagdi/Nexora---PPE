@@ -24,6 +24,7 @@ import {
 } from "recharts"
 import { Button } from "@/components/ui/button"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
+import AlertFailuresPanel from "@/alerts/AlertFailuresPanel"
 import EventTable from "@/violations/EventTable"
 import { CHART_COLORS, LOCALE, classLabel, formatDate, formatTime, num } from "@/lib/formatters"
 import { useViolations } from "@/hooks/useNexora"
@@ -85,6 +86,7 @@ export default function Overview({
   ]
   return (
     <div className="space-y-6">
+      <AlertFailuresPanel />
       <section className="industrial-hero">
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-7">
           <div className="max-w-xl">
