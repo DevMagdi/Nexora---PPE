@@ -38,7 +38,7 @@ test("a failed alert is visible on the page a supervisor opens", async ({ page }
   await page.goto("/")
   await expect(page.getByText("3 تنبيهات لم تُرسل في آخر 7 أيام")).toBeVisible()
   // The reason in Arabic, not the channel's English and not a raw key.
-  await expect(page.getByText(/لا توجد قالب رسالة معتمد بهذه اللغة/)).toBeVisible()
+  await expect(page.getByText(/لا توجد رسالة معتمدة بهذه اللغة/)).toBeVisible()
   await expect(page.getByText(/24 hours passed/)).toHaveCount(0)
   // The list is shorter than the count, and says so.
   await expect(page.getByText("يُعرض 2 من 3")).toBeVisible()
