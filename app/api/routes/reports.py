@@ -1,0 +1,152 @@
+"""Shift report endpoints.
+
+One endpoint, because a report is one thing: the violations of a shift, the cameras that were
+supposed to be watching, and what the system recorded about the ones that were not.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.auth import get_current_user
+from app.db.models import Camera, CameraHealthEvent, Site, User, Violation
+from app.db.session import get_db
+from app.reports.shift import (
+    SHIFTS,
+    HealthRow,
+    ViolationRow,
+    build_shift_report,
+    render_shift_report_text,
+    shift_window,
+)
+from app.schemas.report import CountRow, CoverageRow, ReportLine, ShiftReportResponse
+
+router = APIRouter(prefix="/reports", tags=["reports"])
+
+
+@router.get("/shifts", response_model=list[dict])
+async def list_shifts(user: User = Depends(get_current_user)):
+    """The shift definitions, so a screen never invents its own idea of a shift."""
+    return [{"key": shift.key, "label": shift.label} for shift in SHIFTS.values()]
+
+
+@router.get("/shift", response_model=ShiftReportResponse)
+async def shift_report(
+    site_id: int = Query(..., ge=1),
+    day: date = Query(...),
+    shift: str = Query("morning"),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if shift not in SHIFTS:
+        raise HTTPException(
+            status_code=422, detail=f"Unknown shift; expected one of {sorted(SHIFTS)}"
+        )
+    site = await db.get(Site, site_id)
+    # An account confined to one site gets the same answer as a missing site, so the report
+    # cannot be used to discover that another plant exists.
+    if site is None or (user.site_id is not None and user.site_id != site.id):
+        raise HTTPException(status_code=404, detail="Site not found")
+
+    start, end = shift_window(shift, day)
+    start_utc = start.astimezone(UTC).replace(tzinfo=None)
+    end_utc = end.astimezone(UTC).replace(tzinfo=None)
+
+    cameras = (
+        await db.execute(select(Camera.id, Camera.name).where(Camera.site_id == site.id))
+    ).all()
+    camera_names = {row[0]: row[1] for row in cameras}
+
+    rows = (
+        (
+            await db.execute(
+                select(Violation)
+                .join(Camera, Camera.id == Violation.camera_id)
+                .where(
+                    Camera.site_id == site.id,
+                    Violation.timestamp >= start_utc,
+                    Violation.timestamp < end_utc,
+                )
+                .order_by(Violation.timestamp)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    health_rows = (
+        await db.execute(
+            select(CameraHealthEvent, Camera.name)
+            .join(Camera, Camera.id == CameraHealthEvent.camera_id)
+            .where(
+                Camera.site_id == site.id,
+                CameraHealthEvent.created_at >= start_utc,
+                CameraHealthEvent.created_at < end_utc,
+            )
+            .order_by(CameraHealthEvent.created_at)
+        )
+    ).all()
+
+    report = build_shift_report(
+        site_name=site.name,
+        day=day,
+        shift_key=shift,
+        violations=[
+            ViolationRow(
+                id=row.id,
+                occurred_at=row.timestamp,
+                camera_name=camera_names.get(row.camera_id, f"كاميرا {row.camera_id}"),
+                zone=row.zone,
+                rule=row.violation_type,
+                confidence=row.confidence,
+                has_evidence=bool(row.frame_path),
+            )
+            for row in rows
+        ],
+        camera_names=[name for name in camera_names.values()],
+        health_events=[
+            HealthRow(
+                camera_name=name,
+                kind=event.kind,
+                message=event.message,
+                occurred_at=event.created_at,
+            )
+            for event, name in health_rows
+        ],
+        generated_at=datetime.now(UTC),
+    )
+
+    return ShiftReportResponse(
+        site=report.site,
+        site_id=site.id,
+        shift=report.shift,
+        shift_key=shift,
+        day=report.day.isoformat(),
+        day_label=report.day_label,
+        window=report.window,
+        generated_at=report.generated_at,
+        total=report.total,
+        lines=[
+            ReportLine(
+                time=line.time,
+                camera=line.camera,
+                zone=line.zone,
+                rule=line.rule,
+                confidence=line.confidence,
+                evidence=line.evidence,
+            )
+            for line in report.lines
+        ],
+        by_rule=[CountRow(label=label, count=count) for label, count in report.by_rule],
+        by_zone=[CountRow(label=label, count=count) for label, count in report.by_zone],
+        coverage=[
+            CoverageRow(camera=row.camera, violations=row.violations, notes=list(row.notes))
+            for row in report.coverage
+        ],
+        notes=list(report.notes),
+        text=render_shift_report_text(report),
+    )

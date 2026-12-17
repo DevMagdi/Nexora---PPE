@@ -1,7 +1,15 @@
 export type UserRole = "admin" | "supervisor" | "viewer"
 export type RangeKey = "24h" | "7d"
 export type TabKey =
-  "overview" | "live" | "cameras" | "uploads" | "violations" | "sites" | "users" | "alerts"
+  | "overview"
+  | "live"
+  | "cameras"
+  | "uploads"
+  | "violations"
+  | "reports"
+  | "sites"
+  | "users"
+  | "alerts"
 export type SiteKind = "factory" | "construction" | "workshop" | "warehouse" | "industrial"
 export type CameraSourceType =
   | "dvr"
@@ -259,4 +267,47 @@ export interface AlertSoundPayload {
   alert_type: string
   sound: string
   enabled: boolean
+}
+
+export interface ShiftDefinition {
+  key: string
+  label: string
+}
+
+export interface ShiftReportLine {
+  time: string
+  camera: string
+  zone: string
+  rule: string
+  confidence: string
+  evidence: string
+}
+
+export interface ShiftReportCount {
+  label: string
+  count: number
+}
+
+export interface ShiftReportCoverage {
+  camera: string
+  violations: number
+  notes: string[]
+}
+
+export interface ShiftReport {
+  site: string
+  site_id: number
+  shift: string
+  shift_key: string
+  day: string
+  day_label: string
+  window: string
+  generated_at: string
+  total: number
+  lines: ShiftReportLine[]
+  by_rule: ShiftReportCount[]
+  by_zone: ShiftReportCount[]
+  coverage: ShiftReportCoverage[]
+  notes: string[]
+  text: string
 }

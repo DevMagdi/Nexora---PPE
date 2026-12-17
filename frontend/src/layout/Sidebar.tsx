@@ -1,6 +1,7 @@
 import {
   Cctv,
   Factory,
+  ClipboardList,
   FileClock,
   LayoutDashboard,
   Radio,
@@ -22,6 +23,7 @@ const OPERATIONS = [
 ] as const
 const MANAGEMENT = [
   { key: "violations", icon: FileClock },
+  { key: "reports", icon: ClipboardList },
   { key: "sites", icon: Factory },
   { key: "users", icon: UsersRound },
   { key: "alerts", icon: Volume2 },

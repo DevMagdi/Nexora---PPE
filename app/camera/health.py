@@ -306,11 +306,7 @@ class HealthTracker:
             return DEGRADED
         if self.is_blind(now):
             return BLIND
-        if (
-            self.blind_to_persons
-            or self.view_changed
-            or self._low_resolution_reported is not None
-        ):
+        if self.blind_to_persons or self.view_changed or self._low_resolution_reported is not None:
             return DEGRADED
         if self.drift is not None and abs(self.drift) >= self.drift_warn_seconds:
             return DEGRADED

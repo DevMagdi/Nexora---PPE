@@ -81,6 +81,11 @@ def format_site_time(value: datetime | None) -> str:
     )
 
 
+def format_site_day(value) -> str:
+    """`17 ديسمبر 2026` for a report header: no time, because no time was observed."""
+    return f"{value.day} {_ARABIC_MONTHS[value.month - 1]} {value.year}"
+
+
 def violation_label(violation_type: str) -> str:
     return VIOLATION_LABELS.get(violation_type, violation_type)
 

@@ -95,6 +95,17 @@ export async function createCameraZone(
 export async function deleteCameraZone(id: number, zoneId: number): Promise<void> {
   await api.delete(`/cameras/${id}/zones/${zoneId}`)
 }
+export async function getShifts() {
+  return (await api.get("/reports/shifts")).data as { key: string; label: string }[]
+}
+
+/** One shift's report: violations, camera coverage, and the notes an inspector reads. */
+export async function getShiftReport(siteId: number, day: string, shift: string) {
+  return (
+    await api.get("/reports/shift", { params: { site_id: siteId, day, shift } })
+  ).data
+}
+
 export type ZoneGateMode = "anchored" | "unanchored" | "off"
 
 /** What this camera does with a PPE box that has no person box to anchor it to. */

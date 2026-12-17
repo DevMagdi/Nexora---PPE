@@ -10,6 +10,7 @@ import SitesPage from "@/dashboard/SitesPage"
 import UsersPage from "@/dashboard/UsersPage"
 import CamerasPage from "@/cameras/CamerasPage"
 import ViolationsPage from "@/violations/ViolationsPage"
+import ReportsPage from "@/reports/ReportsPage"
 import AlertSoundPage from "@/alerts/AlertSoundPage"
 import AlertSoundWatcher from "@/alerts/AlertSoundWatcher"
 import Modal from "@/components/Modal"
@@ -34,6 +35,7 @@ const DESCRIPTIONS: Record<TabKey, string> = {
   cameras: "إعداد مصادر المراقبة وربطها بالمصانع والمواقع وقواعد السلامة.",
   uploads: "استدلال صناعي على صور ومقاطع من موقع العمل، باستخدام الكاشف نفسه.",
   violations: "راجع الأدلة المرئية، تابع الأحداث المفتوحة، ووثّق المعالجة.",
+  reports: "تقرير وردية عربي قابل للطباعة، يعرض المخالفات وتغطية الكاميرات معًا.",
   sites: "نظّم مصادر المراقبة حسب المصانع ومواقع الإنشاء والورش والمستودعات.",
   users: "وصول واضح للمدير والمشرف والمشاهد، مع إدارة محلية للحسابات.",
   alerts: "لكل نوع إنذار صوته: افتراضي، ولكل موقع وكاميرا تخصيصه.",
@@ -178,6 +180,7 @@ export default function App({ user }: { user: MeResponse }) {
         refresh={refresh}
       />
     )
+  else if (tab === "reports") content = <ReportsPage sites={siteList} />
   else if (tab === "users") content = <UsersPage refresh={refresh} />
   else if (tab === "alerts")
     content = (
