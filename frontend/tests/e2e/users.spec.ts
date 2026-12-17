@@ -154,6 +154,8 @@ test("a refused change says why in Arabic and leaves the role untouched", async 
 
   const dialog = page.getByRole("dialog")
   await expect(dialog.getByRole("alert")).toContainText("مدير نشط")
+  // The row is not left showing a role the server refused.
+  await expect(role).toHaveValue("supervisor")
   await page.screenshot({ path: "test-results/screenshots/users-failure.png", fullPage: true })
   await dialog.getByRole("button", { name: "إلغاء" }).click()
   await expect(role).toHaveValue("supervisor")
@@ -195,4 +197,223 @@ test("the screen has no serious accessibility violations and fits a laptop", asy
   expect(serious.map((violation) => `${violation.id}: ${violation.help}`)).toEqual([])
   if (info.project.name === "desktop")
     await page.screenshot({ path: "test-results/screenshots/users-a11y.png", fullPage: true })
+})
+
+test("no cell in the table clips its own content", async ({ page }, info) => {
+  if (info.project.name !== "desktop") test.skip()
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await openUsers(page)
+  const measure = () =>
+    page.evaluate(() => {
+      const table = document.querySelector(".event-table") as HTMLTableElement
+      const panel = table.parentElement as HTMLElement
+      const bounds = panel.getBoundingClientRect()
+      const outside: string[] = []
+      // Measure the painted text, not the cell: a nowrap sentence spills past its cell and is
+      // then cut by the panel's own edge, which is exactly how the self-row line was lost.
+      for (const cell of table.querySelectorAll("td, th")) {
+        const range = document.createRange()
+        range.selectNodeContents(cell)
+        for (const rect of range.getClientRects()) {
+          if (rect.width === 0) continue
+          if (rect.left < bounds.left - 1 || rect.right > bounds.right + 1)
+            outside.push(`${cell.tagName}: ${(cell.textContent ?? "").trim().slice(0, 40)}`)
+        }
+      }
+      return {
+        outside: [...new Set(outside)],
+        tableWidth: table.scrollWidth,
+        panelWidth: panel.clientWidth,
+      }
+    })
+  const overflow = await measure()
+  expect(overflow.outside).toEqual([])
+  expect(overflow.tableWidth).toBeLessThanOrEqual(overflow.panelWidth)
+
+  // The sentence that explains the self row is the one that used to be cut, so it must be
+  // allowed to wrap rather than run past the column.
+  const noteWraps = await page.evaluate(() => {
+    const note = [...document.querySelectorAll(".event-table td p")].find((element) =>
+      (element.textContent ?? "").includes("لا يمكن تعديل"),
+    )
+    if (!note) return null
+    const style = getComputedStyle(note)
+    return { whiteSpace: style.whiteSpace, width: note.getBoundingClientRect().width }
+  })
+  expect(noteWraps?.whiteSpace).toBe("normal")
+  expect(noteWraps?.width ?? 0).toBeGreaterThan(0)
+})
+
+test("a role the catalogue does not list is still shown as that role", async ({ page }) => {
+  await openUsers(page, {
+    catalogue: null,
+    users: [
+      {
+        id: 1,
+        username: "site.admin",
+        role: "admin",
+        site_id: null,
+        is_active: true,
+        must_change_password: false,
+        created_at: stamp,
+      },
+      {
+        id: 2,
+        username: "records.auditor",
+        role: "auditor",
+        site_id: null,
+        is_active: true,
+        must_change_password: false,
+        created_at: stamp,
+      },
+    ],
+  })
+  const role = page.getByLabel("دور records.auditor")
+  await expect(role).toHaveValue("auditor")
+  await expect(role).toContainText("auditor")
+})
+
+test("a change in flight cannot be dismissed by the backdrop or Escape", async ({ page }) => {
+  await openUsers(page)
+  await page.route("**/api/v1/auth/users/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback()
+    await new Promise((resolve) => setTimeout(resolve, 2500))
+    return route.fulfill({ json: { ...USERS[1], role: "viewer" } })
+  })
+  await page.getByLabel("دور shift.supervisor").selectOption("viewer")
+  const dialog = page.getByRole("dialog")
+  await dialog.getByRole("button", { name: "تأكيد تغيير الدور" }).click()
+  await expect(dialog.getByRole("button", { name: "تأكيد تغيير الدور" })).toBeDisabled()
+
+  await page.keyboard.press("Escape")
+  await page.mouse.click(8, 8)
+  await expect(dialog).toBeVisible()
+
+  await expect(page.getByRole("status")).toContainText("تم تغيير دور «shift.supervisor»")
+  await expect(dialog).toBeHidden()
+})
+
+test("resizing across the table/card breakpoint keeps an open form and what was typed", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await openUsers(page)
+  await page.getByRole("button", { name: "إضافة مستخدم" }).click()
+  await page.getByLabel("اسم المستخدم", { exact: true }).fill("shift.viewer")
+  await page.setViewportSize({ width: 600, height: 900 })
+  await expect(page.getByRole("dialog")).toBeVisible()
+  await expect(page.getByLabel("اسم المستخدم", { exact: true })).toHaveValue("shift.viewer")
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await expect(page.getByLabel("اسم المستخدم", { exact: true })).toHaveValue("shift.viewer")
+})
+
+test("one confirmation sends exactly one request even if it is clicked twice", async ({ page }) => {
+  await openUsers(page)
+  let patches = 0
+  page.on("request", (request) => {
+    if (request.method() === "PATCH") patches += 1
+  })
+  await page.route("**/api/v1/auth/users/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback()
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    const patch = route.request().postDataJSON() as Record<string, unknown>
+    return route.fulfill({ json: { ...USERS[1], ...patch } })
+  })
+  await page.getByLabel("دور shift.supervisor").selectOption("viewer")
+  const confirm = page.getByRole("dialog").getByRole("button", { name: "تأكيد تغيير الدور" })
+  await confirm.click()
+  await expect(confirm).toBeDisabled()
+  await confirm.click({ force: true }).catch(() => undefined)
+  await expect(page.getByRole("status")).toContainText("تم تغيير دور")
+  expect(patches).toBe(1)
+})
+
+test("the username limits hold on both sides without reaching the server", async ({ page }) => {
+  await openUsers(page)
+  let posts = 0
+  page.on("request", (request) => {
+    if (request.method() === "POST") posts += 1
+  })
+  await page.getByRole("button", { name: "إضافة مستخدم" }).click()
+  const field = page.getByLabel("اسم المستخدم", { exact: true })
+  const submit = page.getByRole("button", { name: "إصدار الحساب" })
+
+  await field.fill("ab")
+  await submit.click()
+  await expect(page.getByRole("dialog")).toBeVisible()
+  expect(posts).toBe(0)
+
+  await field.fill("bad name")
+  await submit.click()
+  expect(posts).toBe(0)
+
+  await field.fill("a".repeat(101))
+  await expect(field).toHaveValue("a".repeat(100))
+  await submit.click()
+  await expect(page.getByRole("heading", { name: "بيانات الدخول المؤقتة" })).toBeVisible()
+  expect(posts).toBe(1)
+})
+
+test("a role revoked mid-flow is reported in Arabic and changes nothing", async ({ page }) => {
+  await openUsers(page)
+  await page.route("**/api/v1/auth/users/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback()
+    return route.fulfill({ status: 403, json: { detail: "Forbidden" } })
+  })
+  const role = page.getByLabel("دور shift.supervisor")
+  await role.selectOption("viewer")
+  await page.getByRole("dialog").getByRole("button", { name: "تأكيد تغيير الدور" }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("alert")).toContainText("مدير نظام")
+  await expect(dialog).toBeVisible()
+  await expect(role).toHaveValue("supervisor")
+  await expect(page.getByRole("status")).toHaveCount(0)
+})
+
+test("an expired session mid-action never looks like a successful change", async ({ page }) => {
+  await openUsers(page)
+  await page.route("**/api/v1/auth/users/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback()
+    return route.fulfill({ status: 401, json: { detail: "Not authenticated" } })
+  })
+  await page.getByLabel("دور shift.supervisor").selectOption("viewer")
+  await page.getByRole("dialog").getByRole("button", { name: "تأكيد تغيير الدور" }).click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("alert")).toContainText("انتهت الجلسة")
+  await expect(page.getByRole("status")).toHaveCount(0)
+  await expect(dialog).toBeVisible()
+})
+
+test("a refused request can be retried and succeeds the second time", async ({ page }) => {
+  await openUsers(page)
+  let attempts = 0
+  await page.route("**/api/v1/auth/users/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback()
+    attempts += 1
+    if (attempts === 1) return route.fulfill({ status: 500, json: { detail: "boom" } })
+    const patch = route.request().postDataJSON() as Record<string, unknown>
+    return route.fulfill({ json: { ...USERS[1], ...patch } })
+  })
+  const role = page.getByLabel("دور shift.supervisor")
+  await role.selectOption("viewer")
+  const dialog = page.getByRole("dialog")
+  await dialog.getByRole("button", { name: "تأكيد تغيير الدور" }).click()
+  await expect(dialog.getByRole("alert")).toContainText("تعذّر الاتصال بالخادم")
+  await dialog.getByRole("button", { name: "تأكيد تغيير الدور" }).click()
+  await expect(page.getByRole("status")).toContainText("تم تغيير دور")
+  await expect(dialog).toBeHidden()
+  expect(attempts).toBe(2)
+})
+
+test("a body that is not a list is reported as a broken answer, not as no accounts", async ({
+  page,
+}) => {
+  await openUsers(page)
+  await page.route("**/api/v1/auth/users", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback()
+    return route.fulfill({ json: { detail: "truncated" } })
+  })
+  await page.getByRole("button", { name: "تحديث البيانات" }).click()
+  await expect(page.getByRole("alert")).toContainText("الرد ليس قائمة حسابات")
+  await expect(page.getByRole("heading", { name: "لا توجد حسابات بعد" })).toHaveCount(0)
 })

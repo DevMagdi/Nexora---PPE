@@ -209,10 +209,29 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
     }
   }
 
+  /**
+   * A role the catalogue does not list is still the role the account has: the control must
+   * show it, or the screen would quietly claim the account holds some other role.
+   */
+  function roleOptionsFor(current: string) {
+    return (
+      <>
+        {!assignable.some((option) => option.key === current) && (
+          <option value={current}>{roleLabel(catalogue, current)}</option>
+        )}
+        {assignable.map((option) => (
+          <option key={option.key} value={option.key}>
+            {option.label_ar}
+          </option>
+        ))}
+      </>
+    )
+  }
+
   function rowActions(user: UserAccount, isSelf: boolean) {
     if (isSelf)
       return (
-        <p className="text-[10px] leading-relaxed text-muted-foreground">
+        <p className="max-w-44 whitespace-normal text-[10px] leading-relaxed text-muted-foreground">
           لا يمكن تعديل حسابك من هنا.
         </p>
       )
@@ -246,6 +265,14 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   function body() {
     if (query.isPending) return <Loading label="جارٍ تحميل الحسابات…" />
     if (query.isError) return <ErrorPanel error={query.error} retry={() => void query.refetch()} />
+    // A body that is not a list is a broken answer, not an installation without accounts.
+    if (!Array.isArray(query.data))
+      return (
+        <ErrorPanel
+          error="تعذّر قراءة قائمة الحسابات من الخادم: الرد ليس قائمة حسابات. أعد المحاولة، وإن تكرر راجع سجل الخادم."
+          retry={() => void query.refetch()}
+        />
+      )
     if (!query.data.length)
       return (
         <Empty
@@ -301,11 +328,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                         setPending({ kind: "role", user, next })
                       }}
                     >
-                      {assignable.map((option) => (
-                        <option key={option.key} value={option.key}>
-                          {option.label_ar}
-                        </option>
-                      ))}
+                      {roleOptionsFor(user.role)}
                     </Choice>
                   )}
                 </div>
@@ -373,13 +396,13 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
               const isSelf = me.data?.id === user.id
               return (
                 <tr key={user.id}>
-                  <td>
+                  <td className="whitespace-normal">
                     <div className="flex items-center gap-3">
                       <span className="metric-icon !size-8">
                         <ShieldCheck />
                       </span>
-                      <span className="flex flex-col">
-                        <span dir="ltr" className="latin text-xs text-foreground">
+                      <span className="flex max-w-44 flex-col">
+                        <span dir="ltr" className="latin break-all text-xs text-foreground">
                           {user.username}
                         </span>
                         {isSelf && <span className="text-[10px] text-muted-foreground">حسابك</span>}
@@ -390,7 +413,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                     {user.role === "admin" || isSelf ? (
                       <div className="flex flex-col gap-1">
                         <span className="badge w-fit">{roleLabel(catalogue, user.role)}</span>
-                        <span className="text-[10px] text-muted-foreground">
+                        <span className="max-w-44 whitespace-normal text-[10px] leading-relaxed text-muted-foreground">
                           {isSelf
                             ? "دور حسابك لا يُغيَّر من هنا"
                             : "دور المدير يُدار من أداة الخادم"}
@@ -408,17 +431,13 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                           setPending({ kind: "role", user, next })
                         }}
                       >
-                        {assignable.map((option) => (
-                          <option key={option.key} value={option.key}>
-                            {option.label_ar}
-                          </option>
-                        ))}
+                        {roleOptionsFor(user.role)}
                       </Choice>
                     )}
                   </td>
                   <td>
                     {isSelf ? (
-                      <span className="text-xs text-muted-foreground">
+                      <span className="inline-block max-w-44 whitespace-normal text-xs leading-relaxed text-muted-foreground">
                         {scopeLabel(user.site_id, siteList)}
                       </span>
                     ) : (
@@ -461,7 +480,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                     )}
                   </td>
                   <td className="text-muted-foreground">{formatDate(user.created_at)}</td>
-                  <td>{rowActions(user, isSelf)}</td>
+                  <td className="whitespace-normal">{rowActions(user, isSelf)}</td>
                 </tr>
               )
             })}
