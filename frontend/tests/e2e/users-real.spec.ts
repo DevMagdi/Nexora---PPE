@@ -33,14 +33,19 @@ test("the real server has no role catalogue, and the screen keeps working on its
   page,
 }) => {
   const roles = await page.request.get("/api/v1/auth/roles")
-  // Observed truth: this backend has no catalogue route. The screen must fall back to the
-  // three roles it knows, quietly, and still be able to change a role.
-  expect(roles.status()).toBe(404)
+  // Both deployments are legitimate: one serves the catalogue, one does not. The screen must
+  // be right either way, so the assertion follows the server rather than fixing one answer.
+  expect([200, 404]).toContain(roles.status())
+  const served = roles.status() === 200 ? ((await roles.json()) as { roles?: unknown }).roles : null
 
   await openUsers(page)
   const legend = page.getByRole("region", { name: "الأدوار وما يسمح به كل دور" })
-  for (const label of ["مدير النظام", "مشرف السلامة", "مشاهد"]) {
-    await expect(legend.getByText(label, { exact: true })).toBeVisible()
+  if (Array.isArray(served)) {
+    for (const role of served as { label_ar: string }[])
+      await expect(legend.getByText(role.label_ar, { exact: true })).toBeVisible()
+  } else {
+    for (const label of ["مدير النظام", "مشرف السلامة", "مشاهد"])
+      await expect(legend.getByText(label, { exact: true })).toBeVisible()
   }
   await expect(page.getByText("تعذّر تحميل قائمة الأدوار")).toHaveCount(0)
   const rows = (await (await page.request.get("/api/v1/auth/users")).json()) as {

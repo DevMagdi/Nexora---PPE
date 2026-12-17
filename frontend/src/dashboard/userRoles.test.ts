@@ -5,6 +5,7 @@ import {
   assignableRoles,
   canEditAccount,
   catalogueFallbackReason,
+  catalogueIsBroken,
   createRoleOptions,
   deactivationSentence,
   normaliseRoles,
@@ -95,6 +96,27 @@ describe("role catalogue", () => {
     ])
   })
 
+  it("reads the wrapped payload the real route answers with", () => {
+    const roles = normaliseRoles({
+      roles: [
+        { key: "admin", label_ar: "مدير النظام", assignable: false },
+        { key: "supervisor", label_ar: "مشرف الموقع", assignable: true },
+        { key: "hse", label_ar: "مسؤول السلامة (HSE)", assignable: true },
+      ],
+    })
+    expect(roles.map((role) => role.key)).toEqual(["admin", "supervisor", "hse"])
+    // The server's flag decides what may be handed out, not the console's own opinion.
+    expect(assignableRoles(roles).map((role) => role.key)).toEqual(["supervisor", "hse"])
+  })
+
+  it("falls back to excluding the administrator when the catalogue is silent", () => {
+    const roles = normaliseRoles([
+      { key: "admin", label_ar: "مدير النظام" },
+      { key: "supervisor", label_ar: "مشرف الموقع" },
+    ])
+    expect(assignableRoles(roles).map((role) => role.key)).toEqual(["supervisor"])
+  })
+
   it("takes a catalogue that carries only the key and the Arabic name", () => {
     // The shape the roles table actually holds: no English name, no description.
     const roles = normaliseRoles([
@@ -107,6 +129,14 @@ describe("role catalogue", () => {
     // No invented English name: an empty one is what hides the field in the legend.
     expect(roles.find((role) => role.key === "hse")?.label_en).toBe("")
     expect(roleDescription(roles, "hse")).toBe("")
+  })
+
+  it("judges the wrapped payload by the list inside it", () => {
+    expect(catalogueIsBroken(undefined)).toBe(false)
+    expect(catalogueIsBroken([])).toBe(false)
+    expect(catalogueIsBroken({ roles: [] })).toBe(false)
+    expect(catalogueIsBroken("<html>oops</html>")).toBe(true)
+    expect(catalogueIsBroken({ nope: 1 })).toBe(true)
   })
 
   it("falls back instead of throwing when the catalogue is not a list at all", () => {

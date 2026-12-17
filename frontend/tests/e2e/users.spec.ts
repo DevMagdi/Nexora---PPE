@@ -460,7 +460,7 @@ test("a created account is a row the table reads back, with the role and scope s
 test("a catalogue that answers with something other than a list is reported, not rendered", async ({
   page,
 }) => {
-  await openUsers(page, { catalogue: { roles: [] } })
+  await openUsers(page, { catalogue: "<html>oops</html>" })
   // The page still works on the three roles it knows, and says the answer was unreadable.
   const legend = page.getByRole("region", { name: "الأدوار وما يسمح به كل دور" })
   await expect(legend.getByText("مدير النظام", { exact: true })).toBeVisible()

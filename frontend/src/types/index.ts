@@ -9,6 +9,8 @@ export interface RoleOption {
   label_ar: string
   label_en?: string
   description_ar?: string | null
+  /** The server's own answer to "may an administrator hand this role out". */
+  assignable?: boolean
 }
 export type RangeKey = "24h" | "7d"
 export type TabKey =

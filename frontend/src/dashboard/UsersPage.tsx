@@ -20,6 +20,7 @@ import {
   activationSentence,
   assignableRoles,
   canEditAccount,
+  catalogueIsBroken,
   catalogueFallbackReason,
   createRoleOptions,
   deactivationSentence,
@@ -143,7 +144,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   const chosenRole = role || createOptions[0]?.key || "viewer"
   const catalogueIssue = catalogueFallbackReason(roles.error)
   // A 200 whose body is not a list of roles is a broken answer, not a missing route.
-  const catalogueBroken = roles.data !== undefined && !Array.isArray(roles.data)
+  const catalogueBroken = catalogueIsBroken(roles.data)
 
   const create = useMutation({
     mutationFn: () => createUser(username.trim(), chosenRole, siteId),

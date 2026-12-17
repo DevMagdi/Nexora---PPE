@@ -15,7 +15,6 @@ import type {
   Site,
   SitePayload,
   SystemMeta,
-  RoleOption,
   UserAccount,
   Violation,
   ZoneKind,
@@ -158,7 +157,9 @@ export async function getUsers(): Promise<UserAccount[]> {
  * with `label_en` and `description_ar` optional. A deployment without the route answers 404
  * and the screen falls back to the three roles it ships with.
  */
-export async function getRoles(): Promise<RoleOption[]> {
+export async function getRoles(): Promise<unknown> {
+  // The route answers {roles: [...]}; a bare list is still accepted so a stub or an older
+  // deployment cannot break the screen. normaliseRoles decides what the payload really is.
   return (await api.get("/auth/roles")).data
 }
 export async function createUser(

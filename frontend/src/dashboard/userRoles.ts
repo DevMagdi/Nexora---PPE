@@ -28,14 +28,28 @@ export const FALLBACK_ROLES: RoleOption[] = [
   },
 ]
 
+/**
+ * Whether the catalogue answered with something that is not a list of roles at all. The route
+ * wraps its list in {roles: [...]}, so the wrapper has to be unwrapped before judging it.
+ */
+export function catalogueIsBroken(raw: unknown): boolean {
+  if (raw === undefined) return false
+  const payload =
+    Array.isArray(raw) || !raw || typeof raw !== "object" ? raw : (raw as { roles?: unknown }).roles
+  return !Array.isArray(payload)
+}
+
 /** A catalogue the API sends is used as sent: no invented roles, no duplicates. */
 export function normaliseRoles(raw: unknown): RoleOption[] {
   // Anything that is not a list of roles is not a catalogue: a 200 with an object body, an
   // HTML page, or a null must fall back rather than throw inside a render.
-  if (!Array.isArray(raw)) return FALLBACK_ROLES
+  // The route answers {roles: [...]}; a bare list is accepted for stubs and older builds.
+  const payload =
+    Array.isArray(raw) || !raw || typeof raw !== "object" ? raw : (raw as { roles?: unknown }).roles
+  if (!Array.isArray(payload)) return FALLBACK_ROLES
   const seen = new Set<string>()
   const list: RoleOption[] = []
-  for (const entry of raw as RoleOption[]) {
+  for (const entry of payload as RoleOption[]) {
     const key = typeof entry?.key === "string" ? entry.key.trim() : ""
     if (!key || seen.has(key)) continue
     seen.add(key)
@@ -45,6 +59,7 @@ export function normaliseRoles(raw: unknown): RoleOption[] {
       // Never invent an English name for a role that has none: an empty one hides the field.
       label_en: (entry.label_en ?? "").trim(),
       description_ar: (entry.description_ar ?? "").trim(),
+      assignable: typeof entry.assignable === "boolean" ? entry.assignable : undefined,
     })
   }
   if (!list.length) return FALLBACK_ROLES
@@ -55,7 +70,9 @@ export function normaliseRoles(raw: unknown): RoleOption[] {
 
 /** Provisioning an administrator is reserved for the local CLI, so it is never offered here. */
 export function assignableRoles(roles: RoleOption[]): RoleOption[] {
-  return roles.filter((role) => role.key !== "admin")
+  // The server decides; the admin exclusion is only the fallback for a catalogue that is
+  // silent about it, because provisioning an administrator belongs to the CLI.
+  return roles.filter((role) => role.assignable ?? role.key !== "admin")
 }
 
 /**
