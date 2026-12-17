@@ -10,7 +10,11 @@ from pydantic import BaseModel
 class AlertFailure(BaseModel):
     id: int
     handler_type: str
-    reason: str
+    # The code the screen translates. Never the handler's English, never a raw key shown to a
+    # person: an unknown code renders an honest Arabic sentence instead.
+    code: str
+    # The handler's own sentence, for the tooltip and for whoever is debugging the channel.
+    detail: str | None
     sent_at: datetime
     violation_id: int | None
     camera: str | None

@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.alerts.reasons import HANDLER_FAILED
 from app.core.auth import require_roles
 from app.core.roles import HSE, SITE_MANAGER, SUPERVISOR
 from app.db.models import AlertLog, Camera, User, Violation
@@ -73,7 +74,8 @@ async def alert_failures(
             AlertFailure(
                 id=log.id,
                 handler_type=log.handler_type,
-                reason=log.error_msg or "لم يُسجَّل سبب للفشل.",
+                code=log.error_msg or HANDLER_FAILED,
+                detail=log.error_detail,
                 sent_at=log.sent_at,
                 violation_id=log.violation_id,
                 camera=name,

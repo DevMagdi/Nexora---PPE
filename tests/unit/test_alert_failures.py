@@ -53,7 +53,9 @@ async def test_the_log_row_carries_the_handlers_own_reason(captured):
     )
 
     assert captured[0]["success"] is False
-    assert captured[0]["error_msg"] == "24 hours passed and no approved template"
+    # A code the screen can translate, and the handler's own sentence kept beside it.
+    assert captured[0]["error_msg"] == "no_template_for_language"
+    assert captured[0]["error_detail"] == "24 hours passed and no approved template"
 
 
 async def test_a_handler_with_no_reason_still_writes_something_a_person_can_read(captured):
@@ -62,7 +64,8 @@ async def test_a_handler_with_no_reason_still_writes_something_a_person_can_read
 
     event = ViolationEvent(camera_id=1, violation_type="NO-Hardhat", confidence=0.9)
     await AlertDispatcher([FailingHandler(None)]).dispatch(event)
-    assert "see handler logs" in captured[0]["error_msg"]
+    assert captured[0]["error_msg"] == "handler_failed"
+    assert captured[0]["error_detail"] is None
 
 
 async def test_a_raised_exception_keeps_both_the_class_and_the_reason(captured):
@@ -71,8 +74,9 @@ async def test_a_raised_exception_keeps_both_the_class_and_the_reason(captured):
 
     event = ViolationEvent(camera_id=1, violation_type="NO-Hardhat", confidence=0.9)
     await AlertDispatcher([RaisingHandler()]).dispatch(event)
-    assert captured[0]["error_msg"].startswith("Handler raised RuntimeError")
-    assert "chat not found" in captured[0]["error_msg"]
+    assert captured[0]["error_msg"] == "handler_raised"
+    assert "RuntimeError" in captured[0]["error_detail"]
+    assert "chat not found" in captured[0]["error_detail"]
 
 
 async def _fixture_rows(
@@ -118,14 +122,16 @@ async def test_the_api_lists_failures_with_their_reason_and_counts_them(
                 violation_id=violation.id,
                 handler_type="whatsapp",
                 success=False,
-                error_msg="24 hours passed and no approved template",
+                error_msg="no_template_for_language",
+                error_detail="24 hours passed and no approved template",
                 sent_at=now - timedelta(hours=1),
             ),
             AlertLog(
                 violation_id=violation.id,
                 handler_type="telegram",
                 success=False,
-                error_msg="chat not found",
+                error_msg="chat_not_found",
+                error_detail="chat not found",
                 sent_at=now - timedelta(days=3),
             ),
             # A successful send is not a failure and must not appear.
@@ -145,10 +151,11 @@ async def test_the_api_lists_failures_with_their_reason_and_counts_them(
     body = response.json()
     assert body["last_7_days"] == 2
     assert body["previous_7_days"] == 0
-    assert [row["reason"] for row in body["recent"]] == [
-        "24 hours passed and no approved template",
-        "chat not found",
+    assert [row["code"] for row in body["recent"]] == [
+        "no_template_for_language",
+        "chat_not_found",
     ]
+    assert body["recent"][0]["detail"] == "24 hours passed and no approved template"
     assert body["recent"][0]["camera"] == "CAM-001"
     assert body["by_handler"] == {"whatsapp": 1, "telegram": 1}
 
@@ -166,14 +173,16 @@ async def test_a_confined_account_sees_only_its_own_sites_failures(test_client, 
                 violation_id=violation.id,
                 handler_type="telegram",
                 success=False,
-                error_msg="mine",
+                error_msg="handler_failed",
+                error_detail="mine",
                 sent_at=now,
             ),
             AlertLog(
                 violation_id=other_violation.id,
                 handler_type="telegram",
                 success=False,
-                error_msg="theirs",
+                error_msg="handler_failed",
+                error_detail="theirs",
                 sent_at=now,
             ),
         ]
@@ -198,5 +207,5 @@ async def test_a_confined_account_sees_only_its_own_sites_failures(test_client, 
 
     response = await test_client.get("/api/v1/alerts/failures", headers=headers)
     assert response.status_code == 200, response.text
-    reasons = [row["reason"] for row in response.json()["recent"]]
-    assert reasons == ["mine"]
+    codes = [row["code"] for row in response.json()["recent"]]
+    assert codes == ["handler_failed"]

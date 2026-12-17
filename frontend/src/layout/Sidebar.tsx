@@ -13,7 +13,7 @@ import {
 import Brand from "@/components/Brand"
 import Modal from "@/components/Modal"
 import { TAB_TITLES } from "@/lib/formatters"
-import type { SystemMeta, TabKey, UserRole } from "@/types"
+import type { MeResponse, SystemMeta, TabKey } from "@/types"
 
 const OPERATIONS = [
   { key: "overview", icon: LayoutDashboard },
@@ -31,13 +31,14 @@ const MANAGEMENT = [
 interface Props {
   tab: TabKey
   onNavigate: (tab: TabKey) => void
-  role: UserRole
+  can: (user: Pick<MeResponse, "role"> & { capabilities?: string[] }, capability: string) => boolean
+  user: Pick<MeResponse, "role"> & { capabilities?: string[] }
   model?: SystemMeta
   open: boolean
   onClose: () => void
 }
 
-function Navigation({ tab, onNavigate, role, model }: Omit<Props, "open" | "onClose">) {
+function Navigation({ tab, onNavigate, can, user, model }: Omit<Props, "open" | "onClose">) {
   return (
     <>
       <div className="sidebar-brand">
@@ -45,7 +46,9 @@ function Navigation({ tab, onNavigate, role, model }: Omit<Props, "open" | "onCl
       </div>
       <nav aria-label="التنقل الرئيسي">
         <div className="nav-caption">غرفة العمليات</div>
-        {OPERATIONS.filter((item) => item.key !== "uploads" || role !== "viewer").map((item) => (
+        {OPERATIONS.filter(
+          (item) => item.key !== "uploads" || can(user, "manage_cameras"),
+        ).map((item) => (
           <button
             key={item.key}
             className="nav-item"
@@ -59,8 +62,9 @@ function Navigation({ tab, onNavigate, role, model }: Omit<Props, "open" | "onCl
         <div className="nav-caption mt-7">المتابعة والإدارة</div>
         {MANAGEMENT.filter(
           (item) =>
-            (item.key !== "users" || role === "admin") &&
-            (item.key !== "alerts" || role !== "viewer"),
+            (item.key !== "users" || can(user, "manage_users")) &&
+            (item.key !== "alerts" || can(user, "manage_alert_sounds")) &&
+            (item.key !== "reports" || can(user, "view_reports")),
         ).map((item) => (
           <button
             key={item.key}

@@ -20,7 +20,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.password_policy import generate_password, validate_password
 from app.core.rate_limit import get_client_ip
-from app.core.roles import requires_site
+from app.core.roles import capabilities, requires_site
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import AuditLog, Site, User, utc_now
 from app.db.session import get_db
@@ -251,6 +251,8 @@ async def me(user: User = Depends(get_authenticated_user)):
         username=user.username,
         role=user.role,
         must_change_password=user.must_change_password,
+        capabilities=capabilities(user.role),
+        site_id=user.site_id,
     )
 
 

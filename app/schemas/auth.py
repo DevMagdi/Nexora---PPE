@@ -20,6 +20,10 @@ class MeResponse(BaseModel):
     username: str
     role: UserRole
     must_change_password: bool
+    # What this account may do, from the one capability table. The screens read this instead
+    # of comparing role names, so adding a role never means editing every screen.
+    capabilities: list[str] = []
+    site_id: int | None = None
 
 
 class PasswordChangeRequest(BaseModel):

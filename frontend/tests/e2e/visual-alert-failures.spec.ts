@@ -10,7 +10,8 @@ const FAILURES = {
     {
       id: 91,
       handler_type: "whatsapp",
-      reason: "24 hours passed and no approved template in this language",
+      code: "no_template_for_language",
+      detail: "24 hours passed and no approved template in this language",
       sent_at: "2026-12-17T06:12:00",
       violation_id: 1043,
       camera: "ساحة التحميل",
@@ -18,7 +19,8 @@ const FAILURES = {
     {
       id: 90,
       handler_type: "telegram",
-      reason: "chat not found",
+      code: "chat_not_found",
+      detail: "chat not found",
       sent_at: "2026-12-17T05:40:00",
       violation_id: 1042,
       camera: "بوابة خط التعبئة",
@@ -35,10 +37,11 @@ test("a failed alert is visible on the page a supervisor opens", async ({ page }
   })
   await page.goto("/")
   await expect(page.getByText("3 تنبيهات لم تُرسل في آخر 7 أيام")).toBeVisible()
-  // The reason the handler gave, not "see the logs".
-  await expect(
-    page.getByText("24 hours passed and no approved template in this language"),
-  ).toBeVisible()
+  // The reason in Arabic, not the channel's English and not a raw key.
+  await expect(page.getByText(/لا توجد قالب رسالة معتمد بهذه اللغة/)).toBeVisible()
+  await expect(page.getByText(/24 hours passed/)).toHaveCount(0)
+  // The list is shorter than the count, and says so.
+  await expect(page.getByText("يُعرض 2 من 3")).toBeVisible()
   await expect(page.getByText("ساحة التحميل")).toBeVisible()
   await page.waitForTimeout(400)
   await page.screenshot({ path: "/tmp/vis/alert-failures.png", fullPage: false })

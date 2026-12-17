@@ -46,7 +46,7 @@ def test_migration_upgrades_unversioned_installation_and_removes_obsolete_scope(
     with sqlite3.connect(path) as db:
         assert (
             db.execute("SELECT version_num FROM alembic_version").fetchone()[0]
-            == "20261221siteroles"
+            == "20261222reasoncodes"
         )
         assert db.execute(
             "SELECT username,role,is_active,must_change_password,token_version FROM users ORDER BY id"

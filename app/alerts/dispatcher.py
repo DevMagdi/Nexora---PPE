@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 
 from app.alerts.base import AlertHandler
+from app.alerts.reasons import HANDLER_RAISED, code_for
 from app.core.logging import get_logger
 from app.core.violation_checker import ViolationEvent
 from app.db.repository import record_alert_log
@@ -35,21 +36,22 @@ class AlertDispatcher:
 
     async def _run(self, handler: AlertHandler, violation: ViolationEvent) -> bool:
         error_msg: str | None = None
+        error_detail: str | None = None
         try:
             success = await handler.send(violation)
             if not success:
                 # The handler's own reason, when it has one. "See the logs" is not an answer
                 # a supervisor can act on, and it is the only thing this row used to say.
-                error_msg = getattr(handler, "last_error", None) or (
-                    "Handler reported failure (see handler logs for details)"
-                )
+                error_detail = getattr(handler, "last_error", None)
+                error_msg = code_for(error_detail)
                 logger.warning("Handler %s reported failure: %s", handler.handler_type, error_msg)
         except Exception as exc:
             success = False
-            error_msg = f"Handler raised {type(exc).__name__}"
+            error_msg = HANDLER_RAISED
+            error_detail = f"{type(exc).__name__}: {exc}"
             reason = getattr(handler, "last_error", None)
             if reason:
-                error_msg = f"{error_msg}: {reason}"
+                error_detail = f"{error_detail} ({reason})"
             logger.error("Handler %s raised (%s)", handler.handler_type, type(exc).__name__)
 
         await record_alert_log(
@@ -57,5 +59,6 @@ class AlertDispatcher:
             handler_type=handler.handler_type,
             success=success,
             error_msg=error_msg,
+            error_detail=error_detail,
         )
         return success

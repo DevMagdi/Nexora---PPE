@@ -26,7 +26,15 @@ import { Button } from "@/components/ui/button"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import AlertFailuresPanel from "@/alerts/AlertFailuresPanel"
 import EventTable from "@/violations/EventTable"
-import { CHART_COLORS, LOCALE, classLabel, formatDate, formatTime, num } from "@/lib/formatters"
+import {
+  CHART_COLORS,
+  LOCALE,
+  classLabel,
+  eventCount,
+  formatDate,
+  formatTime,
+  num,
+} from "@/lib/formatters"
 import { useViolations } from "@/hooks/useNexora"
 import type { Camera, DashboardData, RangeKey, TabKey, Violation } from "@/types"
 
@@ -78,7 +86,9 @@ export default function Overview({
     {
       label: "تنبيهات تحتاج متابعة",
       value: data.open_events,
-      note: `${num(data.resolved_events)} حدث تمت معالجته`,
+      // The window is named, because this card sits beside a seven-day count and two numbers
+      // for the same idea with different windows is how a supervisor stops trusting both.
+      note: `خلال ${range === "24h" ? "24 ساعة" : "7 أيام"} · ${eventCount(data.resolved_events)} تمت معالجتها`,
       icon: TriangleAlert,
       alert: true,
     },

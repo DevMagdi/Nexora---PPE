@@ -1,9 +1,35 @@
 import type { LiveCounts, RuleKey, SiteKind, TabKey, UserRole } from "@/types"
 
 export const LOCALE = "ar-EG-u-nu-latn"
+/**
+ * Arabic counted nouns: 1 takes the singular, 2 the dual, 3-10 the plural, 11+ the singular
+ * accusative. "2 حدث" is not Arabic, and a report read by an inspector cannot afford it.
+ */
+export function countLabel(
+  count: number,
+  forms: { one: string; two: string; few: string; many: string },
+): string {
+  if (count === 1) return forms.one
+  if (count === 2) return forms.two
+  if (count >= 3 && count <= 10) return `${count} ${forms.few}`
+  return `${count} ${forms.many}`
+}
+
+export function eventCount(count: number): string {
+  return countLabel(count, {
+    one: "حدث واحد",
+    two: "حدثان",
+    few: "أحداث",
+    many: "حدثًا",
+  })
+}
+
 export const ROLE_LABEL: Record<UserRole, string> = {
   admin: "مدير النظام",
   supervisor: "مشرف السلامة",
+  hse: "مسؤول السلامة (HSE)",
+  site_manager: "مدير المصنع",
+  contractor: "مقاول",
   viewer: "مشاهد",
 }
 export const SITE_LABEL: Record<SiteKind, string> = {

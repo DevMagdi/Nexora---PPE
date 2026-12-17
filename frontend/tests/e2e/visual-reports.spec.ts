@@ -5,7 +5,7 @@ test.use({ deviceScaleFactor: 2 })
 import { mockApi } from "./fixtures"
 
 const REPORT = {
-  site: "مصنع العاشر من رمضان",
+  site: "مصنع المنطقة الصناعية",
   site_id: 1,
   shift: "الوردية الصباحية",
   shift_key: "morning",
@@ -61,7 +61,7 @@ const REPORT = {
     "1 من المخالفات بلا منطقة مسجّلة؛ راجع صورها قبل اعتمادها في التقرير.",
     "كاميرات سجّلت أحداثًا صحية في هذه الوردية (انقطاع بث أو تغيّر زاوية أو فرق ساعة): ساحة التحميل. الفترات التي لم تكن ترى فيها لا تُعدّ فترات سليمة.",
   ],
-  text: "تقرير وردية — مصنع العاشر من رمضان",
+  text: "تقرير وردية — مصنع المنطقة الصناعية",
 }
 
 test("the shift report renders for an inspector", async ({ page }) => {
@@ -83,7 +83,10 @@ test("the shift report renders for an inspector", async ({ page }) => {
   await page.getByText("تقارير الورديات").first().click()
   await page.waitForTimeout(400)
   await page.getByRole("button", { name: /عرض التقرير/ }).click()
-  await expect(page.getByText("تقرير وردية — مصنع العاشر من رمضان")).toBeVisible()
+  // The header names the site the picker is on, so the printed sheet cannot be about
+  // a different plant from the one the person selected.
+  await expect(page.getByText("تقرير وردية — مصنع المنطقة الصناعية")).toBeVisible()
+  await expect(page.getByText(/مصنع العاشر من رمضان/)).toHaveCount(0)
   await expect(page.getByText("#1041")).toBeVisible()
   // The window is a sentence with both ends, because the evening shift ends on the next day.
   await expect(page.getByText(/من .* إلى .*/)).toBeVisible()

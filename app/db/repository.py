@@ -103,6 +103,7 @@ async def record_alert_log(
     handler_type: str,
     success: bool,
     error_msg: str | None = None,
+    error_detail: str | None = None,
 ) -> None:
     try:
         from app.db.models import AlertLog
@@ -114,6 +115,7 @@ async def record_alert_log(
                 handler_type=handler_type,
                 success=success,
                 error_msg=(error_msg[:1000] if error_msg else None),
+                error_detail=(error_detail[:1000] if error_detail else None),
             )
             session.add(log)
             await session.commit()

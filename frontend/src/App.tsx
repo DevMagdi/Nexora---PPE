@@ -26,6 +26,7 @@ import {
 } from "@/hooks/useNexora"
 import { logout, resolveFrameUrl, resolveViolation } from "@/lib/api"
 import { TAB_TITLES, formatDate, formatTime } from "@/lib/formatters"
+import { canDo } from "@/lib/capabilities"
 import { getErrorMessage } from "@/lib/utils"
 import type { MeResponse, RangeKey, TabKey, Violation } from "@/types"
 
@@ -43,9 +44,10 @@ const DESCRIPTIONS: Record<TabKey, string> = {
 function validTab(value: string, user: MeResponse): TabKey {
   if (
     !(value in TAB_TITLES) ||
-    (value === "users" && user.role !== "admin") ||
-    (value === "alerts" && user.role === "viewer") ||
-    (value === "uploads" && user.role === "viewer")
+    (value === "users" && !canDo(user, "manage_users")) ||
+    (value === "alerts" && !canDo(user, "manage_alert_sounds")) ||
+    (value === "uploads" && !canDo(user, "manage_cameras")) ||
+    (value === "reports" && !canDo(user, "view_reports"))
   )
     return "overview"
   return value as TabKey
@@ -67,7 +69,8 @@ export default function App({ user }: { user: MeResponse }) {
   const stats = useDashboard(range, site ? Number(site) : undefined)
   const refresh = useRefresh()
   const client = useQueryClient()
-  const canOperate = user.role !== "viewer"
+  // The screens ask what the account may do; the role name alone no longer decides.
+  const canOperate = canDo(user, "resolve_violations")
   const notify = (message: string, error = false) => setToast({ message, error })
   const resolve = useMutation({
     mutationFn: resolveViolation,
@@ -176,7 +179,7 @@ export default function App({ user }: { user: MeResponse }) {
       <SitesPage
         sites={siteList}
         cameras={cameraList}
-        isAdmin={user.role === "admin"}
+        isAdmin={canDo(user, "manage_users")}
         refresh={refresh}
       />
     )
@@ -218,7 +221,8 @@ export default function App({ user }: { user: MeResponse }) {
       <Sidebar
         tab={tab}
         onNavigate={navigate}
-        role={user.role}
+        can={canDo}
+        user={user}
         model={system.data}
         open={mobile}
         onClose={() => setMobile(false)}

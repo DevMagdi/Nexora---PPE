@@ -199,7 +199,10 @@ class AlertLog(Base):
     handler_type: Mapped[str] = mapped_column(String(50), nullable=False)
     sent_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     success: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # A reason code the screen translates (app/alerts/reasons.py), never the handler's English.
     error_msg: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # The handler's own sentence, kept for the tooltip and the log, never shown as the reason.
+    error_detail: Mapped[str | None] = mapped_column(String(1000), nullable=True)
 
     violation: Mapped[Violation | None] = relationship("Violation", back_populates="alert_logs")
 

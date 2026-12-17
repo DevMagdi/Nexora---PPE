@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { TriangleAlert } from "lucide-react"
 import { getAlertFailures } from "@/lib/api"
+import { reasonLabel } from "@/alerts/reasons"
 
 /**
  * Alerts that did not go out.
@@ -37,6 +38,11 @@ export default function AlertFailuresPanel() {
             القناة التي لا تُرسل لا تُنبّه أحدًا، فالصمت هنا ليس سلامة. راجع السبب أدناه وأصلح
             القناة.
           </p>
+          {recent.length < lastWeek && (
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              يُعرض {recent.length} من {lastWeek} في هذه القائمة؛ الأحدث أولًا.
+            </p>
+          )}
           <ul className="mt-2 space-y-1 text-[11px]">
             {recent.slice(0, 5).map((row) => (
               <li key={row.id}>
@@ -46,10 +52,10 @@ export default function AlertFailuresPanel() {
                   </span>
                   {row.camera && <span className="text-muted-foreground">{row.camera}</span>}
                 </div>
-                {/* The reason comes from the channel itself, in whatever language it speaks,
-                    so it is rendered with its own direction instead of being forced into RTL. */}
-                <p className="text-muted-foreground" dir="auto">
-                  {row.reason}
+                {/* Arabic for the code; the channel's own sentence is the tooltip, because it
+                    is written for whoever is fixing the channel, not for the supervisor. */}
+                <p className="text-muted-foreground" title={row.detail ?? undefined}>
+                  {reasonLabel(row.code)}
                 </p>
               </li>
             ))}

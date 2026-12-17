@@ -1,4 +1,10 @@
-export type UserRole = "admin" | "supervisor" | "viewer"
+export type UserRole =
+  | "admin"
+  | "supervisor"
+  | "hse"
+  | "site_manager"
+  | "contractor"
+  | "viewer"
 export type RangeKey = "24h" | "7d"
 export type TabKey =
   | "overview"
@@ -28,6 +34,9 @@ export interface MeResponse {
   username: string
   role: UserRole
   must_change_password: boolean
+  // What this account may do, from the server's capability table.
+  capabilities?: string[]
+  site_id?: number | null
 }
 export interface LoginResponse {
   authenticated: boolean
@@ -315,7 +324,9 @@ export interface ShiftReport {
 export interface AlertFailure {
   id: number
   handler_type: string
-  reason: string
+  // The code the screen translates, and the handler's own sentence for the tooltip.
+  code: string
+  detail: string | null
   sent_at: string
   violation_id: number | null
   camera: string | null
