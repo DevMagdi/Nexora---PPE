@@ -68,6 +68,7 @@ export interface Camera {
   auth_mode: "basic" | "digest"
   onvif_device_uri: string | null
   zone_mode: "silent" | "whole_frame"
+  zone_gate_mode: "anchored" | "unanchored" | "off"
   dvr_vendor: string | null
   dvr_channel: number | null
   dvr_stream: "main" | "sub" | null

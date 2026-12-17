@@ -95,6 +95,13 @@ export async function createCameraZone(
 export async function deleteCameraZone(id: number, zoneId: number): Promise<void> {
   await api.delete(`/cameras/${id}/zones/${zoneId}`)
 }
+export type ZoneGateMode = "anchored" | "unanchored" | "off"
+
+/** What this camera does with a PPE box that has no person box to anchor it to. */
+export async function setCameraZoneGateMode(id: number, zone_gate_mode: ZoneGateMode) {
+  return (await api.patch(`/cameras/${id}/zone-gate`, { zone_gate_mode })).data
+}
+
 export async function setCameraZoneMode(
   id: number,
   zone_mode: "silent" | "whole_frame",

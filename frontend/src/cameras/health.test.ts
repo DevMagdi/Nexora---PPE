@@ -20,6 +20,7 @@ function camera(health: CameraHealthState | null, connection: Camera["connection
     auth_mode: "basic",
     onvif_device_uri: null,
     zone_mode: "silent",
+    zone_gate_mode: "anchored",
     dvr_vendor: null,
     dvr_channel: null,
     dvr_stream: null,

@@ -8,6 +8,7 @@ import {
   deleteCameraZone,
   getCameraZones,
   getMjpegStreamUrl,
+  setCameraZoneGateMode,
   setCameraZoneMode,
 } from "@/lib/api"
 import { getErrorMessage } from "@/lib/utils"
@@ -39,6 +40,9 @@ export default function ZoneEditor({
   // Local copy: the camera object handed in is a snapshot, so after a successful save the
   // radio would keep showing the old policy until the whole list refetched.
   const [mode, setLocalMode] = useState<"silent" | "whole_frame">(camera.zone_mode)
+  const [gate, setLocalGate] = useState<"anchored" | "unanchored" | "off">(
+    camera.zone_gate_mode ?? "anchored",
+  )
 
   const zones = useQuery({
     queryKey: ["camera-zones", camera.id],
@@ -63,6 +67,17 @@ export default function ZoneEditor({
     onSuccess: (_data, saved) => {
       setError(null)
       setLocalMode(saved)
+      queryClient.invalidateQueries({ queryKey: ["cameras"] })
+    },
+    onError: (err) => setError(getErrorMessage(err)),
+  })
+
+  const setGate = useMutation({
+    mutationFn: (next: "anchored" | "unanchored" | "off") =>
+      setCameraZoneGateMode(camera.id, next),
+    onSuccess: (_data, saved) => {
+      setError(null)
+      setLocalGate(saved)
       queryClient.invalidateQueries({ queryKey: ["cameras"] })
     },
     onError: (err) => setError(getErrorMessage(err)),
@@ -210,6 +225,29 @@ export default function ZoneEditor({
               <option value="work">منطقة عمل — يُحتسب داخلها الإنذار</option>
               <option value="ignore">منطقة تجاهل — لا يُحتسب داخلها شيء</option>
             </select>
+            {/* A second, separate choice: what to do with a PPE box whose person cannot be
+                found. It does not change what counts as a violation for any camera that
+                keeps the default. */}
+            <label className="field-label" htmlFor="zone-gate">
+              صندوق الوقاية بلا شخص
+            </label>
+            <select
+              id="zone-gate"
+              className="field"
+              value={gate}
+              disabled={setGate.isPending}
+              onChange={(event) =>
+                setGate.mutate(event.target.value as "anchored" | "unanchored" | "off")
+              }
+            >
+              <option value="anchored">مرتبط بالشخص — الافتراضي (لا يُحتسب إلا داخل المنطقة)</option>
+              <option value="unanchored">يُحتسب بلا شخص — يُنبَّه ويُذكر أن الشخص لم يُحدَّد</option>
+              <option value="off">إيقاف المناطق لهذه الكاميرا — يُحتسب في الإطار كله</option>
+            </select>
+            <p className="text-[11px] text-muted-foreground">
+              هذا لا يغيّر ما يُعدّ مخالفة في أي كاميرا تبقى على الافتراضي. الكاميرا التي ترى
+              الواقيات ولا ترى الأشخاص تُخفَّض حالتها وتقول ذلك في بطاقتها.
+            </p>
           </div>
           {error && <p className="text-xs text-red-400">{error}</p>}
           <Button

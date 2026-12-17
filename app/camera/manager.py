@@ -36,7 +36,7 @@ from app.core.logging import get_logger
 from app.core.postprocess import resolve_ppe_conflicts
 from app.core.ppe import canonical_class_name, display_classes, sanitize_enabled_classes
 from app.core.violation_checker import ViolationChecker, apply_persist_floor
-from app.core.zones import Zone, apply_zones, normalize_polygon
+from app.core.zones import Zone, apply_zones, normalize_polygon, owning_person
 from app.db.repository import record_alert_log, record_health_event, save_violation
 
 logger = get_logger(__name__)
@@ -68,6 +68,9 @@ class _CameraEntry:
     # Default preserves the behaviour that existed before zones: a camera with no zone
     # alerts on the whole frame. Only a camera whose stored mode says "silent" is quiet.
     zone_mode: str = "whole_frame"
+    # "anchored" keeps the historical gate; "unanchored" keeps a PPE box with no person and
+    # flags it; "off" does not apply zones at all.
+    zone_gate_mode: str = "anchored"
     alert_sent_until: float = 0.0
     last_det_log: float = 0.0
     last_inference_ms: float = 0.0
@@ -200,6 +203,7 @@ class CameraManager:
                     **({"auth_mode": cam.auth_mode} if cam.auth_mode != "basic" else {}),
                     zones=zones_by_camera.get(cam.id, []),
                     zone_mode=getattr(cam, "zone_mode", "whole_frame"),
+                    zone_gate_mode=getattr(cam, "zone_gate_mode", "anchored"),
                     view_ref_bytes=getattr(cam, "view_ref_jpeg", None),
                     zones_stale=getattr(cam, "zones_stale_at", None) is not None,
                     probe_uri=cam.source_uri,
@@ -348,6 +352,7 @@ class CameraManager:
         auth_mode: str = "basic",
         zones: list | None = None,
         zone_mode: str = "whole_frame",
+        zone_gate_mode: str = "anchored",
         view_ref_bytes: bytes | None = None,
         zones_stale: bool = False,
         probe_uri: str | None = None,
@@ -428,6 +433,7 @@ class CameraManager:
                 enabled_classes=sanitize_enabled_classes(enabled_classes),
                 zones=list(zones or []),
                 zone_mode=zone_mode,
+                zone_gate_mode=zone_gate_mode,
                 probe_uri=probe_uri or source_uri,
                 health=HealthTracker(
                     camera_id,
@@ -651,6 +657,24 @@ class CameraManager:
     # Camera health: blind, moved, or lying about the time
     # ------------------------------------------------------------------
 
+    async def _note_visibility(self, entry: _CameraEntry, detections: list) -> None:
+        """Feed the honesty layer, before the gate drops the evidence.
+
+        Measured on the raw detections because the gate is exactly what discards a PPE box
+        with no person: the point is that those boxes keep arriving while persons do not.
+        """
+        if entry.health is None:
+            return
+        persons = [d for d in detections if d.class_name == "Person"]
+        unanchored = sum(
+            1
+            for d in detections
+            if d.class_name.upper().startswith("NO-") and owning_person(d, persons) is None
+        )
+        events = entry.health.note_visibility(unanchored, len(persons))
+        if events:
+            await self._announce_health(entry, events)
+
     async def _check_view(self, entry: _CameraEntry, frame, detections, now: float) -> None:
         """Compare the live view with the stored reference, at most every few seconds."""
         if not settings.VIEW_GUARD_ENABLED or entry.health is None:
@@ -758,6 +782,14 @@ class CameraManager:
         await self._save_view_reference(camera_id, payload)
         await self._announce_health(entry, events)
         logger.info("Camera %d view confirmed; zones are valid again", camera_id)
+        return True
+
+    def set_zone_gate_mode(self, camera_id: int, mode: str) -> bool:
+        """Apply a gate mode to the running worker, so the choice takes effect now."""
+        entry = self._entries.get(camera_id)
+        if entry is None:
+            return False
+        entry.zone_gate_mode = mode
         return True
 
     def camera_health(self, camera_id: int) -> dict | None:
@@ -1081,13 +1113,16 @@ class CameraManager:
                 # Zone gate: a negative class only counts when its person stands inside a
                 # work zone and outside every ignore zone. A camera with no zone follows
                 # its own mode, so a grandfathered camera keeps alerting everywhere.
+                raw_detections = detections
                 detections = apply_zones(
                     detections,
                     entry.zones,
                     frame.shape[1],
                     frame.shape[0],
                     entry.zone_mode,
+                    entry.zone_gate_mode,
                 )
+                await self._note_visibility(entry, raw_detections)
                 entry.last_inference_ms = (time.perf_counter() - inference_started) * 1000
                 display_detections = self._filter_detections_for_display(
                     entry.enabled_classes, detections

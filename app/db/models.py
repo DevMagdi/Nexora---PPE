@@ -117,6 +117,13 @@ class Camera(Base):
     zone_mode: Mapped[str] = mapped_column(
         String(16), default="silent", server_default="silent", nullable=False
     )
+    # What this camera does with a PPE box that has no person box to anchor it to a zone:
+    # "anchored" keeps the historical behaviour and is the default, so no site changes
+    # behaviour without somebody choosing it; "unanchored" keeps the detection and flags it;
+    # "off" does not apply the zones at all.
+    zone_gate_mode: Mapped[str] = mapped_column(
+        String(16), default="anchored", server_default="anchored", nullable=False
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
