@@ -9,7 +9,12 @@ build; these tests do.
 from __future__ import annotations
 
 import json
+import os
 import re
+import sqlite3
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any, get_args
 
 from app.core.roles import ADMIN, ROLES
@@ -53,7 +58,12 @@ def _model_role_literals() -> set[str]:
     assert constraint is not None, "the users role CHECK constraint was renamed or removed"
     text = str(constraint.sqltext)
     inside = text[text.index("(") + 1 : text.rindex(")")]
-    return set(re.findall(r"'([^']+)'", inside))
+    literals = set(re.findall(r"'([^']+)'", inside))
+    assert literals, (
+        "no role literals found in the users role CHECK text: the parser could not read it, so this "
+        f"test proves nothing about the constraint it was handed ({text!r})"
+    )
+    return literals
 
 
 def test_the_model_constraint_allows_exactly_the_catalogue():
@@ -68,4 +78,39 @@ def test_the_model_constraint_allows_exactly_the_catalogue():
     assert allowed == set(ROLES), (
         f"the users role CHECK allows {sorted(allowed)} but the catalogue holds {sorted(ROLES)}: "
         f"missing {sorted(set(ROLES) - allowed)}, stale {sorted(allowed - set(ROLES))}"
+    )
+
+
+def test_the_migration_chain_lands_the_same_roles(tmp_path):
+    """Run the chain and read the constraint back out, rather than comparing two files.
+
+    The model constraint and the migrations' own copies of the same text can both be wrong in the same
+    way, so comparing them proves nothing. This upgrades a throwaway SQLite database from nothing to
+    head and reads what the chain actually built: a role added to the model without a migration, or a
+    migration whose text is wrong, fails here - and it is the only check that sees what an installation
+    created by the chain will reject.
+    """
+    database = tmp_path / "migrations.db"
+    root = Path(__file__).resolve().parents[2]
+    completed = subprocess.run(
+        [sys.executable, "-m", "alembic", "upgrade", "head"],
+        cwd=root,
+        env={**os.environ, "DATABASE_URL": f"sqlite:///{database}"},
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert completed.returncode == 0, completed.stderr[-2000:]
+
+    with sqlite3.connect(database) as connection:
+        row = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+        ).fetchone()
+    assert row is not None, "the chain did not create the users table"
+    match = re.search(r"CHECK\s*\(\s*role IN \(([^)]*)\)", row[0])
+    assert match is not None, f"the migrated users table carries no role CHECK: {row[0]}"
+    landed = set(re.findall(r"'([^']+)'", match.group(1)))
+    assert landed == set(ROLES), (
+        f"the migration chain allows {sorted(landed)} but the catalogue holds {sorted(ROLES)}: "
+        f"missing {sorted(set(ROLES) - landed)}, stale {sorted(landed - set(ROLES))}"
     )
