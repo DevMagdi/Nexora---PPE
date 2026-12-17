@@ -308,13 +308,12 @@ async def change_password(
     return LoginResponse(must_change_password=False)
 
 
-@router.get("/roles", response_model=RolesResponse)
-async def list_roles(user: User = Depends(require_roles(*ROLES))):
-    """The roles this installation has, named once, by the server.
+def role_catalogue() -> RolesResponse:
+    """The catalogue payload, built in one place.
 
-    The users screen carried its own list of two roles and its own Arabic for them, so it
-    disagreed with the server about what exists and what a supervisor is called. A catalogue is
-    the single source: the screen stops keeping a second opinion.
+    The route serves it, and the export the frontend suite is checked against is generated from
+    it, so the console's copy of the roles is compared with the server's own answer rather than
+    with a second list someone typed.
     """
     return RolesResponse(
         roles=[
@@ -326,6 +325,17 @@ async def list_roles(user: User = Depends(require_roles(*ROLES))):
             for role in ROLES
         ]
     )
+
+
+@router.get("/roles", response_model=RolesResponse)
+async def list_roles(user: User = Depends(require_roles(*ROLES))):
+    """The roles this installation has, named once, by the server.
+
+    The users screen carried its own list of two roles and its own Arabic for them, so it
+    disagreed with the server about what exists and what a supervisor is called. A catalogue is
+    the single source: the screen stops keeping a second opinion.
+    """
+    return role_catalogue()
 
 
 @router.get("/users", response_model=list[UserResponse])
