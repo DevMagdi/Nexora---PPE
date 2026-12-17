@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import apply_site_scope
-from app.core.auth import get_current_user, require_roles
+from app.core.auth import get_current_user, require_capability
 from app.core.config import settings
 from app.core.ppe import PPE_CLASSES
 from app.core.rate_limit import get_client_ip
@@ -202,7 +202,7 @@ async def resolve_violation(
     violation_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("resolve_violations")),
 ):
     violation = await _get_scoped_violation(violation_id, db, user)
     if violation.resolved_at is None:

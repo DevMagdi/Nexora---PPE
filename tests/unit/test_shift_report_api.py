@@ -132,7 +132,7 @@ async def test_an_account_confined_to_one_site_cannot_read_another(test_client, 
     confined = User(
         username="hse",
         password_hash="x",
-        role="viewer",
+        role="hse",
         is_active=True,
         must_change_password=False,
         site_id=mine.id,

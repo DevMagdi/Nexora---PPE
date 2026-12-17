@@ -23,7 +23,7 @@ from app.camera.source_security import (
     validate_onvif_device_uri,
 )
 from app.camera.types import NETWORK_TYPES, RTSP_TYPES
-from app.core.auth import get_current_user, require_roles
+from app.core.auth import get_current_user, require_capability
 from app.core.ppe import sanitize_enabled_classes
 from app.core.rate_limit import get_client_ip
 from app.core.zones import Zone, normalize_polygon
@@ -292,7 +292,7 @@ async def create_camera(
     body: CameraCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     await _validate_site(db, body.site_id)
     try:
@@ -337,7 +337,7 @@ async def update_camera(
     body: CameraUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     cam = await db.get(Camera, camera_id)
     if cam is None:
@@ -385,7 +385,7 @@ async def delete_camera(
     camera_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     cam = await db.get(Camera, camera_id)
     if cam is None:
@@ -404,7 +404,7 @@ async def start_camera(
     camera_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     cam = await db.get(Camera, camera_id)
     if cam is None:
@@ -469,7 +469,7 @@ async def stop_camera(
     camera_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     cam = await db.get(Camera, camera_id)
     if cam is None:
@@ -523,7 +523,7 @@ async def create_zone(
     payload: ZoneCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     await _zone_camera(db, camera_id, user)
     polygon = normalize_polygon(payload.polygon)
@@ -555,7 +555,7 @@ async def delete_zone(
     zone_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     await _zone_camera(db, camera_id, user)
     zone = await db.get(CameraZone, zone_id)
@@ -581,7 +581,7 @@ async def set_zone_mode(
     payload: ZoneModeUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     cam = await _zone_camera(db, camera_id, user)
     cam.zone_mode = payload.zone_mode
@@ -606,7 +606,7 @@ async def set_zone_gate_mode(
     payload: ZoneGateUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     """Choose what this camera does with a PPE box that has no person to anchor it to.
 

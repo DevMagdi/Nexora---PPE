@@ -13,6 +13,10 @@ describe("a failed alert is explained in Arabic", () => {
       "media_too_large",
       "network_error",
       "not_configured",
+      "template_mismatch",
+      "template_paused",
+      "recipient_unreachable",
+      "account_restricted",
       "handler_raised",
       "handler_failed",
     ]) {

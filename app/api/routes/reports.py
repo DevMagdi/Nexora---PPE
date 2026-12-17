@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import get_current_user
+from app.core.auth import get_current_user, require_capability
 from app.db.models import Camera, CameraHealthEvent, Site, User, Violation
 from app.db.session import get_db
 from app.reports.shift import (
@@ -40,7 +40,7 @@ async def shift_report(
     day: date = Query(...),
     shift: str = Query("morning"),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_capability("view_reports")),
 ):
     if shift not in SHIFTS:
         raise HTTPException(

@@ -255,6 +255,25 @@ async def get_current_user_media(
     return user
 
 
+def require_capability(capability: str):
+    """Ask what the account may do, not what it is called.
+
+    The routes checked role names, so the capability table and the API could disagree: the
+    matrix said an HSE officer resolves violations and the route answered 403 because it only
+    knew "admin" and "supervisor". One table, one answer.
+    """
+    from app.core.roles import can
+
+    async def dependency(user: User = Depends(get_current_user)) -> User:
+        if not can(user.role, capability):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
+            )
+        return user
+
+    return dependency
+
+
 def require_roles(*roles: str):
     allowed = set(roles)
 

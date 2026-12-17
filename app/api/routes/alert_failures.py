@@ -14,8 +14,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.alerts.reasons import HANDLER_FAILED
-from app.core.auth import require_roles
-from app.core.roles import HSE, SITE_MANAGER, SUPERVISOR
+from app.core.auth import require_capability
 from app.db.models import AlertLog, Camera, User, Violation
 from app.db.session import get_db
 from app.schemas.alert_failure import AlertFailure, AlertFailureSummary
@@ -27,7 +26,7 @@ router = APIRouter(prefix="/alerts", tags=["alerts"])
 async def alert_failures(
     limit: int = Query(20, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", SUPERVISOR, HSE, SITE_MANAGER)),
+    user: User = Depends(require_capability("view_alert_failures")),
 ):
     now = datetime.now(UTC).replace(tzinfo=None)
     week_ago = now - timedelta(days=7)

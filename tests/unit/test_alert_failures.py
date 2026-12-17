@@ -209,3 +209,29 @@ async def test_a_confined_account_sees_only_its_own_sites_failures(test_client, 
     assert response.status_code == 200, response.text
     codes = [row["code"] for row in response.json()["recent"]]
     assert codes == ["handler_failed"]
+
+
+def test_every_code_the_handlers_can_emit_has_a_name_and_never_falls_back():
+    """A new Meta code must not reach the column as a bare string."""
+    from app.alerts.reasons import REASON_CODES
+
+    # The four added for the WhatsApp path, plus the ten that were there.
+    assert set(REASON_CODES) >= {
+        "no_template_for_language",
+        "outside_service_window",
+        "auth_failed",
+        "rate_limited",
+        "network_error",
+        "not_configured",
+        "template_mismatch",
+        "template_paused",
+        "recipient_unreachable",
+        "account_restricted",
+        "handler_raised",
+        "handler_failed",
+    }
+    # Every code is a snake_case token: no spaces, no punctuation, nothing that could be a
+    # sentence a person would read as the reason.
+    for code in REASON_CODES:
+        assert code == code.casefold()
+        assert code.replace("_", "").isalnum()

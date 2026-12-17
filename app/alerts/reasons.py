@@ -18,6 +18,14 @@ RATE_LIMITED = "rate_limited"
 MEDIA_TOO_LARGE = "media_too_large"
 NETWORK_ERROR = "network_error"
 NOT_CONFIGURED = "not_configured"
+# Four that a supervisor acts on differently from each other: a paused template is a content
+# rewrite, a payload mismatch is a variable fix, an unreachable recipient is a wrong number, and a
+# restricted account is a payment or an appeal. Collapsing them into handler_failed would send
+# somebody to the wrong place.
+TEMPLATE_MISMATCH = "template_mismatch"
+TEMPLATE_PAUSED = "template_paused"
+RECIPIENT_UNREACHABLE = "recipient_unreachable"
+ACCOUNT_RESTRICTED = "account_restricted"
 HANDLER_RAISED = "handler_raised"
 HANDLER_FAILED = "handler_failed"
 
@@ -31,6 +39,10 @@ REASON_CODES: tuple[str, ...] = (
     MEDIA_TOO_LARGE,
     NETWORK_ERROR,
     NOT_CONFIGURED,
+    TEMPLATE_MISMATCH,
+    TEMPLATE_PAUSED,
+    RECIPIENT_UNREACHABLE,
+    ACCOUNT_RESTRICTED,
     HANDLER_RAISED,
     HANDLER_FAILED,
 )
@@ -71,6 +83,7 @@ def code_for(detail: str | None) -> str:
 
 
 __all__ = [
+    "ACCOUNT_RESTRICTED",
     "AUTH_FAILED",
     "CHAT_NOT_FOUND",
     "HANDLER_FAILED",
@@ -82,6 +95,9 @@ __all__ = [
     "OUTSIDE_SERVICE_WINDOW",
     "RATE_LIMITED",
     "REASON_CODES",
+    "RECIPIENT_UNREACHABLE",
+    "TEMPLATE_MISMATCH",
+    "TEMPLATE_PAUSED",
     "TEMPLATE_NOT_APPROVED",
     "code_for",
 ]
