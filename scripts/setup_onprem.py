@@ -16,6 +16,27 @@ ENV_EXAMPLE = ROOT / ".env.example"
 ENV_FILE = ROOT / ".env"
 HOST_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
+# The installer writes APP_ENV=prod, and the app refuses to start in production when no alert can
+# reach a person. So the documented install path must produce a channel, or say out loud that it
+# did not: an installer that hands over a stack which will not boot is not a shortcut, it is a
+# call-out at a plant.
+ALERT_CHANNEL_ENV = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+NO_CHANNEL_REFUSAL = (
+    "no alert channel: a production install that cannot alert anybody is refused, because a plant "
+    "that hears nothing assumes the site is safe. Export TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID "
+    "before running this script (WhatsApp needs its own template approval first), or pass "
+    "--allow-no-alert-channel to write the file anyway"
+)
+NO_CHANNEL_WARNING = (
+    "\n"
+    "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+    "  NO ALERT CHANNEL WAS CONFIGURED.\n"
+    "  APP_ENV=prod, so the stack will REFUSE TO START until one is set. No alert can\n"
+    "  reach a supervisor, and a plant that hears nothing assumes the site is safe.\n"
+    "  Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env, then start the stack.\n"
+    "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n"
+)
+
 
 def _password(length: int = 32) -> str:
     groups = (string.ascii_lowercase, string.ascii_uppercase, string.digits, "!@#$%^&*()-_=+")
@@ -128,6 +149,9 @@ def setup(
     edge_subnet: str = "172.30.100.0/24",
     data_subnet: str = "172.30.101.0/24",
     http_prefixes: list[str] | None = None,
+    telegram_bot_token: str | None = None,
+    telegram_chat_id: str | None = None,
+    allow_no_channel: bool = False,
 ) -> str:
     host = _valid_host(host)
     prefixes = _valid_prefixes(prefixes) if prefixes else []
@@ -142,6 +166,18 @@ def setup(
         )
     if not ENV_EXAMPLE.is_file():
         raise FileNotFoundError(".env.example is missing")
+
+    # A channel, or a refusal. Half a pair is not a channel either: the startup check tests both
+    # halves after stripping, and a token with no chat id alerts nobody.
+    token = (telegram_bot_token or "").strip()
+    chat_id = (telegram_chat_id or "").strip()
+    if bool(token) != bool(chat_id):
+        raise ValueError(
+            "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set together; half a channel is not a "
+            "channel and the startup check refuses it"
+        )
+    if not token and not allow_no_channel:
+        raise ValueError(NO_CHANNEL_REFUSAL)
 
     values = {
         "APP_ENV": "prod",
@@ -177,6 +213,9 @@ def setup(
         "NEXORA_HOST": host,
         "HTTPS_BIND_ADDRESS": https_bind_address,
     }
+    if token:
+        values["TELEGRAM_BOT_TOKEN"] = token
+        values["TELEGRAM_CHAT_ID"] = chat_id
 
     contents = ENV_EXAMPLE.read_text(encoding="utf-8")
     for key, value in values.items():
@@ -228,7 +267,18 @@ def main() -> int:
         default="172.30.101.0/24",
         help="Private Docker subnet for the API and PostgreSQL; choose a non-overlapping range",
     )
+    parser.add_argument(
+        "--allow-no-alert-channel",
+        action="store_true",
+        help=(
+            "Write the file without an alert channel. The stack will refuse to start until one is "
+            "set; only use this to stage an installation whose channels are added before first boot"
+        ),
+    )
     args = parser.parse_args()
+    # The token belongs in the environment, not in argv: an argument lands in shell history and
+    # in the process list of a shared install host.
+    channel_env = {name: os.environ.get(name) for name in ALERT_CHANNEL_ENV}
     try:
         initial_password = setup(
             args.host,
@@ -237,12 +287,17 @@ def main() -> int:
             args.edge_subnet,
             args.data_subnet,
             http_prefixes=args.http_prefix,
+            telegram_bot_token=channel_env["TELEGRAM_BOT_TOKEN"],
+            telegram_chat_id=channel_env["TELEGRAM_CHAT_ID"],
+            allow_no_channel=args.allow_no_alert_channel,
         )
     except (FileExistsError, FileNotFoundError, ValueError) as exc:
         print(f"Setup failed: {exc}", file=sys.stderr)
         return 2
 
     print(f"Created {ENV_FILE} with mode 0600")
+    if not (channel_env["TELEGRAM_BOT_TOKEN"] or "").strip():
+        print(NO_CHANNEL_WARNING, file=sys.stderr)
     print("Initial administrator username: admin")
     print(f"Initial temporary password (shown once): {initial_password}")
     print("The admin must change this password on first sign-in. Deliver credentials privately.")

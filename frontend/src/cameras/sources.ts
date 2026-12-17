@@ -83,7 +83,8 @@ export function buildDvrUri(
   if (!address) return ""
   const suffix = port.trim() ? `:${port.trim()}` : ":554"
   const base = `rtsp://${address}${suffix}`
-  if (vendor === "hikvision") return `${base}/Streaming/Channels/${channel}${stream === "main" ? "01" : "02"}`
+  if (vendor === "hikvision")
+    return `${base}/Streaming/Channels/${channel}${stream === "main" ? "01" : "02"}`
   if (vendor === "dahua")
     return `${base}/cam/realmonitor?channel=${channel}&subtype=${stream === "main" ? 0 : 1}`
   if (vendor === "uniview")

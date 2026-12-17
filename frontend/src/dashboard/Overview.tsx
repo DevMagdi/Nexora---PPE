@@ -24,8 +24,17 @@ import {
 } from "recharts"
 import { Button } from "@/components/ui/button"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
+import AlertFailuresPanel from "@/alerts/AlertFailuresPanel"
 import EventTable from "@/violations/EventTable"
-import { CHART_COLORS, LOCALE, classLabel, formatDate, formatTime, num } from "@/lib/formatters"
+import {
+  CHART_COLORS,
+  LOCALE,
+  classLabel,
+  processedEvents,
+  formatDate,
+  formatTime,
+  num,
+} from "@/lib/formatters"
 import { useViolations } from "@/hooks/useNexora"
 import type { Camera, DashboardData, RangeKey, TabKey, Violation } from "@/types"
 
@@ -38,6 +47,7 @@ export default function Overview({
   siteId,
   cameras,
   canOperate,
+  canViewAlertFailures,
   pendingId,
   onNavigate,
   onResolve,
@@ -51,6 +61,7 @@ export default function Overview({
   siteId?: number
   cameras: Camera[]
   canOperate: boolean
+  canViewAlertFailures: boolean
   pendingId?: number
   onNavigate: (tab: TabKey) => void
   onResolve: (id: number) => void
@@ -64,7 +75,9 @@ export default function Overview({
     {
       label: "الكاميرات قيد التشغيل",
       value: data.running_cameras,
-      suffix: `/ ${num(data.total_cameras)}`,
+      // Not a slash: two Latin numerals joined by "/" inside an RTL run reverse, so "0 of 1"
+      // renders as "1 / 0" - an impossible fraction on the card that reports a dead camera.
+      suffix: `من ${num(data.total_cameras)}`,
       note: "مصادر ذات إطارات حديثة",
       icon: Cctv,
     },
@@ -77,7 +90,9 @@ export default function Overview({
     {
       label: "تنبيهات تحتاج متابعة",
       value: data.open_events,
-      note: `${num(data.resolved_events)} حدث تمت معالجته`,
+      // The window is named, because this card sits beside a seven-day count and two numbers
+      // for the same idea with different windows is how a supervisor stops trusting both.
+      note: `خلال ${range === "24h" ? "24 ساعة" : "7 أيام"} · ${processedEvents(data.resolved_events)}`,
       icon: TriangleAlert,
       alert: true,
     },
@@ -85,6 +100,7 @@ export default function Overview({
   ]
   return (
     <div className="space-y-6">
+      <AlertFailuresPanel canView={canViewAlertFailures} />
       <section className="industrial-hero">
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-7">
           <div className="max-w-xl">

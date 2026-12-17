@@ -81,6 +81,11 @@ def format_site_time(value: datetime | None) -> str:
     )
 
 
+def format_site_day(value) -> str:
+    """`17 ديسمبر 2026` for a report header: no time, because no time was observed."""
+    return f"{value.day} {_ARABIC_MONTHS[value.month - 1]} {value.year}"
+
+
 def violation_label(violation_type: str) -> str:
     return VIOLATION_LABELS.get(violation_type, violation_type)
 
@@ -101,8 +106,13 @@ def render_violation_message(
     confidence: float | None = None,
     violation_id: int | None = None,
     stream_note: str | None = None,
+    anchored: bool = True,
 ) -> str:
-    """The alert that lands on the supervisor's phone."""
+    """The alert that lands on the supervisor's phone.
+
+    A supervisor reading on a phone must not be told a more confident story than the screen
+    tells: when the camera could not tie the box to a person, the message says so.
+    """
     lines = [
         f"⚠️ مخالفة سلامة: {violation_label(violation_type)}",
         _line("المصنع", site_name),
@@ -112,6 +122,15 @@ def render_violation_message(
         _line("الثقة", f"{round(confidence * 100)}%" if confidence is not None else None),
         _line("رقم المخالفة", str(violation_id) if violation_id else None),
         _line("ملاحظة", stream_note),
+        _line(
+            "تنبيه",
+            None
+            if anchored
+            else (
+                "لم يُربط هذا المربع بأي شخص في الإطار، فقد يكون خارج منطقة العمل. "
+                "راجع الصورة قبل النزول إلى الموقع."
+            ),
+        ),
     ]
     return "\n".join(line for line in lines if line)
 
@@ -144,6 +163,10 @@ _UNITS: dict[str, tuple[str, str, str, str]] = {
     "second": ("ثانية واحدة", "ثانيتان", "ثوانٍ", "ثانية"),
     "minute": ("دقيقة واحدة", "دقيقتان", "دقائق", "دقيقة"),
     "hour": ("ساعة واحدة", "ساعتان", "ساعات", "ساعة"),
+    # Counted nouns the reports need. The forms are the whole phrase, because a counted noun
+    # without its own number form is how "1 من المخالفات" reaches a document an inspector reads.
+    "violation": ("مخالفة واحدة", "مخالفتان", "مخالفات", "مخالفة"),
+    "camera": ("كاميرا واحدة", "كاميرتان", "كاميرات", "كاميرا"),
 }
 
 

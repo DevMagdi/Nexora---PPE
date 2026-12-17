@@ -13,9 +13,17 @@ import {
 import { resolveFrameUrl } from "@/lib/api"
 
 describe("industrial vocabulary", () => {
-  it("exposes only the five equipment rules and three permitted roles", () => {
+  it("exposes only the five equipment rules and the six site roles", () => {
     expect(Object.keys(RULE_LABEL)).toEqual(["helmet", "vest", "gloves", "boots", "goggles"])
-    expect(Object.keys(ROLE_LABEL)).toEqual(["admin", "supervisor", "viewer"])
+    // Named after the jobs a site actually has, and every one carries a label a person reads.
+    expect(Object.keys(ROLE_LABEL)).toEqual([
+      "admin",
+      "supervisor",
+      "hse",
+      "site_manager",
+      "contractor",
+      "viewer",
+    ])
     expect(Object.keys(SITE_LABEL)).toEqual([
       "factory",
       "construction",

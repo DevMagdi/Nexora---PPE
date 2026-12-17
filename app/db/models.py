@@ -30,7 +30,10 @@ class Base(DeclarativeBase):
 class User(Base):
     __tablename__ = "users"
     __table_args__ = (
-        CheckConstraint("role IN ('admin', 'supervisor', 'viewer')", name="ck_users_role_allowed"),
+        CheckConstraint(
+            "role IN ('admin', 'supervisor', 'hse', 'site_manager', 'contractor', 'viewer')",
+            name="ck_users_role_allowed",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -117,6 +120,13 @@ class Camera(Base):
     zone_mode: Mapped[str] = mapped_column(
         String(16), default="silent", server_default="silent", nullable=False
     )
+    # What this camera does with a PPE box that has no person box to anchor it to a zone:
+    # "anchored" keeps the historical behaviour and is the default, so no site changes
+    # behaviour without somebody choosing it; "unanchored" keeps the detection and flags it;
+    # "off" does not apply the zones at all.
+    zone_gate_mode: Mapped[str] = mapped_column(
+        String(16), default="anchored", server_default="anchored", nullable=False
+    )
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
@@ -189,7 +199,10 @@ class AlertLog(Base):
     handler_type: Mapped[str] = mapped_column(String(50), nullable=False)
     sent_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
     success: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    # A reason code the screen translates (app/alerts/reasons.py), never the handler's English.
     error_msg: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    # The handler's own sentence, kept for the tooltip and the log, never shown as the reason.
+    error_detail: Mapped[str | None] = mapped_column(String(1000), nullable=True)
 
     violation: Mapped[Violation | None] = relationship("Violation", back_populates="alert_logs")
 

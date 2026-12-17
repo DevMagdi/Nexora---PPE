@@ -1,5 +1,6 @@
 import axios from "axios"
 import type {
+  AlertFailureSummary,
   AlertSoundEntry,
   AlertSoundPayload,
   AlertSoundSettings,
@@ -94,6 +95,39 @@ export async function createCameraZone(
 export async function deleteCameraZone(id: number, zoneId: number): Promise<void> {
   await api.delete(`/cameras/${id}/zones/${zoneId}`)
 }
+/** Failed alerts with the reason the handler gave, and the last seven days counted. */
+/**
+ * The role catalogue, exactly as the server sent it.
+ *
+ * Deliberately untyped beyond `unknown`: the route answers {roles: [...]}, and the screen's
+ * `catalogueIsBroken` / `normaliseRoles` are what judge the payload and say so on screen when it
+ * is not a list at all. Unwrapping here would hide that judgement - one branch did, and a 200
+ * carrying an object body silently became the fallback instead of a reported fault.
+ */
+export async function getRoles(): Promise<unknown> {
+  return (await api.get("/auth/roles")).data
+}
+
+export async function getAlertFailures(): Promise<AlertFailureSummary> {
+  return (await api.get("/alerts/failures")).data
+}
+
+export async function getShifts() {
+  return (await api.get("/reports/shifts")).data as { key: string; label: string }[]
+}
+
+/** One shift's report: violations, camera coverage, and the notes an inspector reads. */
+export async function getShiftReport(siteId: number, day: string, shift: string) {
+  return (await api.get("/reports/shift", { params: { site_id: siteId, day, shift } })).data
+}
+
+export type ZoneGateMode = "anchored" | "unanchored" | "off"
+
+/** What this camera does with a PPE box that has no person box to anchor it to. */
+export async function setCameraZoneGateMode(id: number, zone_gate_mode: ZoneGateMode) {
+  return (await api.patch(`/cameras/${id}/zone-gate`, { zone_gate_mode })).data
+}
+
 export async function setCameraZoneMode(
   id: number,
   zone_mode: "silent" | "whole_frame",
@@ -157,11 +191,6 @@ export async function getUsers(): Promise<UserAccount[]> {
  * with `label_en` and `description_ar` optional. A deployment without the route answers 404
  * and the screen falls back to the three roles it ships with.
  */
-export async function getRoles(): Promise<unknown> {
-  // The route answers {roles: [...]}; a bare list is still accepted so a stub or an older
-  // deployment cannot break the screen. normaliseRoles decides what the payload really is.
-  return (await api.get("/auth/roles")).data
-}
 export async function createUser(
   username: string,
   role: string,

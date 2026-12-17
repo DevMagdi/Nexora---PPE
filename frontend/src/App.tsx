@@ -10,6 +10,7 @@ import SitesPage from "@/dashboard/SitesPage"
 import UsersPage from "@/dashboard/UsersPage"
 import CamerasPage from "@/cameras/CamerasPage"
 import ViolationsPage from "@/violations/ViolationsPage"
+import ReportsPage from "@/reports/ReportsPage"
 import AlertSoundPage from "@/alerts/AlertSoundPage"
 import AlertSoundWatcher from "@/alerts/AlertSoundWatcher"
 import Modal from "@/components/Modal"
@@ -24,7 +25,8 @@ import {
   useSystem,
 } from "@/hooks/useNexora"
 import { logout, resolveFrameUrl, resolveViolation } from "@/lib/api"
-import { TAB_TITLES, formatDate, formatTime } from "@/lib/formatters"
+import { TAB_TITLES, formatDate, formatTime, tabLabel } from "@/lib/formatters"
+import { canDo } from "@/lib/capabilities"
 import { getErrorMessage } from "@/lib/utils"
 import type { MeResponse, RangeKey, TabKey, Violation } from "@/types"
 
@@ -34,6 +36,7 @@ const DESCRIPTIONS: Record<TabKey, string> = {
   cameras: "إعداد مصادر المراقبة وربطها بالمصانع والمواقع وقواعد السلامة.",
   uploads: "استدلال صناعي على صور ومقاطع من موقع العمل، باستخدام الكاشف نفسه.",
   violations: "راجع الأدلة المرئية، تابع الأحداث المفتوحة، ووثّق المعالجة.",
+  reports: "تقرير وردية عربي قابل للطباعة، يعرض المخالفات وتغطية الكاميرات معًا.",
   sites: "نظّم مصادر المراقبة حسب المصانع ومواقع الإنشاء والورش والمستودعات.",
   users: "وصول واضح للمدير والمشرف والمشاهد، مع إدارة محلية للحسابات.",
   alerts: "لكل نوع إنذار صوته: افتراضي، ولكل موقع وكاميرا تخصيصه.",
@@ -41,9 +44,10 @@ const DESCRIPTIONS: Record<TabKey, string> = {
 function validTab(value: string, user: MeResponse): TabKey {
   if (
     !(value in TAB_TITLES) ||
-    (value === "users" && user.role !== "admin") ||
-    (value === "alerts" && user.role === "viewer") ||
-    (value === "uploads" && user.role === "viewer")
+    (value === "users" && !canDo(user, "manage_users")) ||
+    (value === "alerts" && !canDo(user, "manage_alert_sounds")) ||
+    (value === "uploads" && !canDo(user, "manage_cameras")) ||
+    (value === "reports" && !canDo(user, "view_reports"))
   )
     return "overview"
   return value as TabKey
@@ -65,7 +69,12 @@ export default function App({ user }: { user: MeResponse }) {
   const stats = useDashboard(range, site ? Number(site) : undefined)
   const refresh = useRefresh()
   const client = useQueryClient()
-  const canOperate = user.role !== "viewer"
+  // The screens ask what the account may do; the role name alone no longer decides.
+  // Each screen asks for the capability it actually needs, instead of one flag standing in for
+  // every kind of permission.
+  const canResolve = canDo(user, "resolve_violations")
+  const canManageCameras = canDo(user, "manage_cameras")
+  const canManageSounds = canDo(user, "manage_alert_sounds")
   const notify = (message: string, error = false) => setToast({ message, error })
   const resolve = useMutation({
     mutationFn: resolveViolation,
@@ -114,10 +123,13 @@ export default function App({ user }: { user: MeResponse }) {
   }
   const cameraList = cameras.data ?? []
   const siteList = sites.data ?? []
+  // The site this account is confined to, when it is confined to one.
+  const confinedSite =
+    user.site_id != null ? siteList.find((item) => item.id === user.site_id) : undefined
   const pendingId = resolve.isPending ? resolve.variables : undefined
   const commonEvents = {
     cameras: cameraList,
-    canOperate,
+    canOperate: canResolve,
     pendingId,
     onResolve: (id: number) => resolve.mutate(id),
     onEvidence: setEvidence,
@@ -141,6 +153,7 @@ export default function App({ user }: { user: MeResponse }) {
         retry={() => void stats.refetch()}
         range={range}
         siteId={site ? Number(site) : undefined}
+        canViewAlertFailures={canDo(user, "view_alert_failures")}
         onNavigate={navigate}
       />
     )
@@ -151,7 +164,7 @@ export default function App({ user }: { user: MeResponse }) {
         sites={siteList}
         selectedId={selected}
         onSelect={setSelected}
-        canOperate={canOperate}
+        canOperate={canResolve}
         refresh={refresh}
       />
     )
@@ -161,7 +174,7 @@ export default function App({ user }: { user: MeResponse }) {
         cameras={cameraList}
         sites={siteList}
         meta={system.data}
-        canOperate={canOperate}
+        canOperate={canManageCameras}
         onLive={live}
         refresh={refresh}
         notify={notify}
@@ -174,17 +187,18 @@ export default function App({ user }: { user: MeResponse }) {
       <SitesPage
         sites={siteList}
         cameras={cameraList}
-        isAdmin={user.role === "admin"}
+        isAdmin={canDo(user, "manage_users")}
         refresh={refresh}
       />
     )
+  else if (tab === "reports") content = <ReportsPage sites={siteList} />
   else if (tab === "users") content = <UsersPage refresh={refresh} />
   else if (tab === "alerts")
     content = (
       <AlertSoundPage
         sites={siteList}
         cameras={cameraList}
-        canOperate={canOperate}
+        canOperate={canManageSounds}
         notify={notify}
       />
     )
@@ -215,7 +229,8 @@ export default function App({ user }: { user: MeResponse }) {
       <Sidebar
         tab={tab}
         onNavigate={navigate}
-        role={user.role}
+        can={canDo}
+        user={user}
         model={system.data}
         open={mobile}
         onClose={() => setMobile(false)}
@@ -240,24 +255,37 @@ export default function App({ user }: { user: MeResponse }) {
               <div className="eyebrow" dir="ltr">
                 MANTIK / INDUSTRIAL OPERATIONS
               </div>
-              <h1>{TAB_TITLES[tab]}</h1>
-              <p>{DESCRIPTIONS[tab]}</p>
+              <h1>{tabLabel(tab, canManageCameras)}</h1>
+              <p>
+                {tab === "cameras" && !canManageCameras
+                  ? "مصادر المراقبة في موقعك وحالتها. العرض فقط: الإضافة والتعديل والتشغيل لدى المشرف."
+                  : DESCRIPTIONS[tab]}
+              </p>
             </div>
             {(tab === "overview" || tab === "violations") && (
               <div className="flex flex-wrap items-center gap-3">
-                <select
-                  className="field !h-10 !w-auto max-w-[220px]"
-                  aria-label="تصفية حسب الموقع"
-                  value={site}
-                  onChange={(event) => setSite(event.target.value)}
-                >
-                  <option value="">جميع المواقع</option>
-                  {siteList.map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.name}
-                    </option>
-                  ))}
-                </select>
+                {/* An account confined to one site is not offered "all sites": it cannot see them,
+                    and a filter that promises them is the same lie as a nav item labelled
+                    management on an account that cannot manage. */}
+                {confinedSite ? (
+                  <span className="field !h-10 !w-auto max-w-[220px]" aria-label="الموقع">
+                    موقعك: {confinedSite.name}
+                  </span>
+                ) : (
+                  <select
+                    className="field !h-10 !w-auto max-w-[220px]"
+                    aria-label="تصفية حسب الموقع"
+                    value={site}
+                    onChange={(event) => setSite(event.target.value)}
+                  >
+                    <option value="">جميع المواقع</option>
+                    {siteList.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <div className="segmented">
                   <button aria-pressed={range === "24h"} onClick={() => setRange("24h")}>
                     24 ساعة

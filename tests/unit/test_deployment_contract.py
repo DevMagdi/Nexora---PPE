@@ -52,7 +52,13 @@ def test_real_environment_template_generates_a_valid_industrial_configuration(
     monkeypatch.setattr(installer, "ROOT", tmp_path)
     monkeypatch.setattr(installer, "ENV_EXAMPLE", ROOT / ".env.example")
     monkeypatch.setattr(installer, "ENV_FILE", tmp_path / ".env")
-    installer.setup("nexora.site.lan", ["rtsp://192.168.10."], "0.0.0.0")
+    installer.setup(
+        "nexora.site.lan",
+        ["rtsp://192.168.10."],
+        "0.0.0.0",
+        telegram_bot_token="123456:AAH-test-token",
+        telegram_chat_id="-1001234567890",
+    )
     config = Settings(_env_file=tmp_path / ".env")
     assert config.APP_ENV == "prod"
     assert config.PPE_MODEL_PATH == f"Model/{MODEL_FILENAME}"
@@ -79,7 +85,12 @@ def test_http_only_production_install_has_no_dummy_rtsp_or_usb_capability(tmp_pa
     monkeypatch.setattr(installer, "ENV_EXAMPLE", ROOT / ".env.example")
     monkeypatch.setattr(installer, "ENV_FILE", tmp_path / ".env")
     installer.setup(
-        "nexora.site.lan", [], "0.0.0.0", http_prefixes=["http://192.168.10.30:8888/factory"]
+        "nexora.site.lan",
+        [],
+        "0.0.0.0",
+        http_prefixes=["http://192.168.10.30:8888/factory"],
+        telegram_bot_token="123456:AAH-test-token",
+        telegram_chat_id="-1001234567890",
     )
     config = Settings(_env_file=tmp_path / ".env")
     assert not config.rtsp_prefixes

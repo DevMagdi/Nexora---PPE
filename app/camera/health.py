@@ -19,6 +19,7 @@ from being the only place the rules live.
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -28,6 +29,13 @@ OK = "ok"
 DEGRADED = "degraded"
 BLIND = "blind"
 OFF = "off"
+
+# The visibility window. A camera that keeps producing PPE boxes while person boxes
+# collapse has stopped being able to see at distance, and its quiet must not read as a safe
+# site. Measured over a window so one odd frame cannot degrade a working camera.
+VISIBILITY_WINDOW_FRAMES = 60
+VISIBILITY_MIN_UNANCHORED_FRAMES = 30
+VISIBILITY_PERSON_AVG = 0.2
 
 SEVERITY_CRITICAL = "critical"
 SEVERITY_WARNING = "warning"
@@ -65,12 +73,14 @@ class HealthTracker:
         min_width: int,
         min_height: int,
         drift_warn_seconds: float,
+        clock_probe_enabled: bool = True,
     ) -> None:
         self.camera_id = camera_id
         self.stale_seconds = stale_seconds
         self.min_width = min_width
         self.min_height = min_height
         self.drift_warn_seconds = drift_warn_seconds
+        self.clock_probe_enabled = clock_probe_enabled
 
         self.frame_at: float | None = None
         self.frame_wall_at: float | None = None
@@ -78,6 +88,13 @@ class HealthTracker:
         self.height: int | None = None
         self.view_changed = False
         self.drift: float | None = None
+        # When the device was last asked about its clock, and whether it answered. A
+        # device that states no clock is not the same as one whose clock agrees.
+        self.clock_checked_at: float | None = None
+        self.clock_stated = False
+        # PPE boxes without a person, frame by frame, and whether that has become a pattern.
+        self._visibility: deque[tuple[int, int]] = deque(maxlen=VISIBILITY_WINDOW_FRAMES)
+        self.blind_to_persons = False
         self.stopped = False
 
         self._lost = False
@@ -158,8 +175,8 @@ class HealthTracker:
                 severity=SEVERITY_WARNING,
                 message=(
                     "تغيّرت زاوية تصوير الكاميرا بشكل واضح، والمناطق المرسومة عليها لم تعد "
-                    "تصف المكان. أُوقفت احتساب المخالفات على هذه الكاميرا حتى يؤكد أحد "
-                    "الزوايا من جديد."
+                    "تصف المكان. أُوقف احتساب المخالفات على هذه الكاميرا حتى تُؤكَّد "
+                    "الزاوية من جديد."
                 ),
                 details={"changed_fraction": round(fraction, 3) if fraction is not None else None},
             )
@@ -180,6 +197,14 @@ class HealthTracker:
         ]
 
     def note_clock(self, drift: float | None) -> list[HealthEvent]:
+        """Record what the device said about its clock; None means it said nothing.
+
+        The attempt is recorded either way, because "we never asked", "we asked and the
+        device stayed silent" and "the clock agrees" are three different facts and a
+        supervisor reading a clean card is entitled to know which one they have.
+        """
+        self.clock_checked_at = datetime.now(UTC).timestamp()
+        self.clock_stated = drift is not None
         self.drift = drift
         if drift is None:
             return []
@@ -199,6 +224,64 @@ class HealthTracker:
                 )
             ]
         self._drift_reported = False
+        return []
+
+    def clock_note(self) -> str | None:
+        """What to say when the clock is not a measured fact.
+
+        Null drift used to render as nothing at all, so "no drift" and "never measured"
+        looked identical on screen. The screen now carries the difference.
+        """
+        if self.drift is not None:
+            return None
+        if not self.clock_probe_enabled:
+            return "قياس ساعة الـDVR معطّل في الإعدادات، فلا يمكن الحكم على فرق التوقيت."
+        if self.clock_checked_at is None:
+            return "لم تُقرأ ساعة الـDVR بعد، فلا يمكن الحكم على فرق التوقيت بينها وبين الخادم."
+        return (
+            "الجهاز لا يذكر ساعته، فتعذّر قياس فرق التوقيت؛ "
+            "توقيت المخالفات في التقرير يأتي من الخادم."
+        )
+
+    def note_visibility(self, ppe_without_person: int, persons: int) -> list[HealthEvent]:
+        """A camera that keeps seeing PPE but no longer sees people cannot be trusted.
+
+        The PPE boxes prove the model is still running and still finding things at the
+        distance it can resolve; the missing person boxes prove it has lost the ability to
+        find a person at the distance the site needs. That combination is the silent failure
+        this product must not have, so it degrades the camera and says why.
+        """
+        self._visibility.append((max(0, int(ppe_without_person)), max(0, int(persons))))
+        frames = len(self._visibility)
+        if frames < VISIBILITY_WINDOW_FRAMES:
+            return []
+        ppe_frames = sum(1 for ppe, _ in self._visibility if ppe > 0)
+        person_average = sum(person for _, person in self._visibility) / frames
+        collapsed = (
+            ppe_frames >= VISIBILITY_MIN_UNANCHORED_FRAMES
+            and person_average < VISIBILITY_PERSON_AVG
+        )
+        if collapsed and not self.blind_to_persons:
+            self.blind_to_persons = True
+            return [
+                HealthEvent(
+                    kind="persons_not_detected",
+                    severity=SEVERITY_WARNING,
+                    message=(
+                        "تُرصد واقيات ومعدات في هذه الكاميرا دون رصد أي شخص، أي أن الكاميرا "
+                        "لم تعد تميّز الأشخاص على المسافة المطلوبة. صمت التنبيهات هنا لا "
+                        "يعني أن الموقع سليم: استخدم البث الرئيسي أو قرّب الكاميرا أو "
+                        "نظّف العدسة."
+                    ),
+                    details={
+                        "window_frames": frames,
+                        "frames_with_unanchored_ppe": ppe_frames,
+                        "persons_per_frame": round(person_average, 2),
+                    },
+                )
+            ]
+        if not collapsed:
+            self.blind_to_persons = False
         return []
 
     def mark_stopped(self) -> None:
@@ -223,7 +306,7 @@ class HealthTracker:
             return DEGRADED
         if self.is_blind(now):
             return BLIND
-        if self.view_changed or self._low_resolution_reported is not None:
+        if self.blind_to_persons or self.view_changed or self._low_resolution_reported is not None:
             return DEGRADED
         if self.drift is not None and abs(self.drift) >= self.drift_warn_seconds:
             return DEGRADED
@@ -240,6 +323,11 @@ class HealthTracker:
         age = now - self.frame_at
         if self.is_blind(now):
             found.append(f"لا يصل فيديو من الكاميرا منذ {format_duration(age)}.")
+        if self.blind_to_persons:
+            found.append(
+                "لا يُرصد أشخاص في هذه الكاميرا في حين تُرصد واقيات ومعدات؛ "
+                "صمت التنبيهات هنا لا يعني سلامة الموقع."
+            )
         if self.view_changed:
             found.append("تغيّرت زاوية التصوير: المناطق المرسومة تحتاج تأكيدًا قبل احتساب المخالفات.")
         if self._low_resolution_reported is not None:
@@ -262,6 +350,9 @@ class HealthTracker:
             ),
             "view_changed": self.view_changed,
             "clock_drift_seconds": None if self.drift is None else round(self.drift, 1),
+            "clock_measured": self.drift is not None,
+            "clock_note": self.clock_note(),
+            "persons_not_detected": self.blind_to_persons,
         }
 
 

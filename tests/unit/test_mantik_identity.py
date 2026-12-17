@@ -49,6 +49,9 @@ async def test_email_and_slack_deliver_mantik_identity_without_real_external_ser
         "SENDER_EMAIL": "alerts@example.invalid",
         "RECEIVER_EMAIL": "supervisor@example.invalid",
         "EMAIL_PASSWORD": "test-only-not-a-real-password",
+        # A relay needs a host: the handler now tests every field the startup check tests, so a
+        # missing host is "not configured" here instead of a send that fails later.
+        "SMTP_HOST": "smtp.example.invalid",
     }.items():
         monkeypatch.setattr(settings, key, value)
     send = AsyncMock()

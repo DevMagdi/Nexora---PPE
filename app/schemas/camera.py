@@ -123,6 +123,9 @@ class CameraResponse(BaseModel):
     # "silent" means the camera alerts nowhere until a work zone is drawn; "whole_frame"
     # is the grandfathered behaviour and the UI must mark those cameras as unzoned.
     zone_mode: Literal["silent", "whole_frame"] = "whole_frame"
+    # What this camera does with a PPE box that has no person box to anchor it to a zone.
+    # "anchored" is the historical behaviour and the default, so nothing changes silently.
+    zone_gate_mode: Literal["anchored", "unanchored", "off"] = "anchored"
     # The camera's own health, stated rather than implied by a calm screen: blind,
     # moved, wrong clock or too small a picture.
     health: dict | None = None
@@ -172,3 +175,7 @@ class ZoneResponse(BaseModel):
 
 class ZoneModeUpdate(BaseModel):
     zone_mode: Literal["silent", "whole_frame"]
+
+
+class ZoneGateUpdate(BaseModel):
+    zone_gate_mode: Literal["anchored", "unanchored", "off"]

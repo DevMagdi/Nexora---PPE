@@ -22,6 +22,14 @@ from dataclasses import dataclass
 WORK_ZONE = "work"
 IGNORE_ZONE = "ignore"
 
+# What a camera does with a PPE box that has no person box to anchor it to a zone. This is
+# a separate axis from zone_mode: zone_mode says what happens when nobody drew a zone, the
+# gate says what happens to a PPE detection whose person could not be found.
+ANCHORED = "anchored"
+UNANCHORED = "unanchored"
+GATE_OFF = "off"
+GATE_MODES = (ANCHORED, UNANCHORED, GATE_OFF)
+
 WHOLE_FRAME = "whole_frame"
 SILENT = "silent"
 ZONED = "zoned"
@@ -149,6 +157,7 @@ def apply_zones(
     frame_width: int,
     frame_height: int,
     configured_mode: str = SILENT,
+    gate_mode: str = ANCHORED,
 ):
     """Drop negative-class detections that do not belong to a person inside a work zone.
 
@@ -156,8 +165,12 @@ def apply_zones(
     display and for conflict resolution, not alerts. A negative detection with no owning
     person is dropped, because there is nothing to anchor it to a zone.
     """
+    if gate_mode not in GATE_MODES:
+        raise ValueError(f"Unknown zone gate mode {gate_mode!r}")
     mode = camera_mode(zones, configured_mode)
-    if mode == WHOLE_FRAME:
+    if mode == WHOLE_FRAME or gate_mode == GATE_OFF:
+        # Gate off: the zones are not applied at all. A camera whose geometry nobody trusts
+        # still alerts, and its alerts name no zone, because naming one would be a claim.
         return list(detections)
 
     work = [zone for zone in zones if zone.kind == WORK_ZONE]
@@ -177,6 +190,11 @@ def apply_zones(
         # person there is nothing to place inside a zone.
         person = owning_person(detection, persons)
         if person is None:
+            if gate_mode == UNANCHORED:
+                # Kept and flagged rather than dropped: the camera sees the PPE and cannot
+                # resolve the person it belongs to, and the alert says which of the two it is.
+                detection.anchored = False
+                kept.append(detection)
             continue
         point = ground_point(person.x1, person.y1, person.x2, person.y2, frame_width, frame_height)
         if any(point_in_polygon(point, zone.polygon) for zone in ignore):

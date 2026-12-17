@@ -204,6 +204,15 @@ class Settings(BaseSettings):
     EMAIL_PASSWORD: str = ""
     SMTP_HOST: str = ""
     SMTP_PORT: int = 587
+    # How the alert email starts TLS with the relay. This used to be a hardcoded
+    # start_tls=True, which made email alerts impossible against a plain internal relay -
+    # the normal thing inside a plant network - and reported the failure as a generic send
+    # error. Three explicit modes:
+    #   starttls - connect in clear text, then upgrade (the public-relay norm, port 587)
+    #   ssl      - implicit TLS from the first byte (usually port 465)
+    #   plain    - no TLS at all; only for a relay on a trusted network, and every send
+    #              says so in the log
+    SMTP_TLS_MODE: Literal["starttls", "ssl", "plain"] = "starttls"
     ALERT_SMTP_TIMEOUT_SECONDS: float = 10.0
 
     # Optional webhook alerts
@@ -239,8 +248,16 @@ class Settings(BaseSettings):
     # Camera health. A camera that goes blind must say so instead of leaving a calm
     # dashboard behind, so the manager checks every camera on this cadence.
     CAMERA_HEALTH_INTERVAL_SECONDS: float = Field(default=15.0, gt=0, le=300)
-    # No frame for this long is reported as "not broadcasting", not as a healthy camera.
-    CAMERA_HEALTH_STALE_SECONDS: float = Field(default=20.0, gt=0, le=3600)
+    # There is deliberately one staleness threshold, not two. Health used to keep its own
+    # fixed one (CAMERA_HEALTH_STALE_SECONDS=20s) while the running check followed each
+    # camera's own cadence, so the two disagreed in both directions: a 5-20 second window
+    # where the API called a camera retrying and its badge still said ok, and a slow
+    # camera declared blind at 20s while it was still delivering a frame every 20s.
+    # Health now reads the same per-camera number the running check uses:
+    # max(CAMERA_FRAME_STALE_SECONDS, 3 x the camera's frame interval), capped by
+    # CAMERA_FRAME_STALE_CAP_SECONDS. A deployment that set the old variable sets
+    # CAMERA_FRAME_STALE_SECONDS instead; the old name is gone rather than left behind as
+    # a variable that does nothing.
     # A work zone is only meaningful if the camera still points where it did. The guard
     # compares the live view with a stored reference; a material change flags the zones
     # for confirmation instead of scoring against stale geometry.

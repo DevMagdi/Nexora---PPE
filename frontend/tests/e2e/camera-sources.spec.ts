@@ -15,12 +15,14 @@ test("type picker comes first, has truthful ONVIF guidance and guards USB by def
   await mockApi(page)
   await openForm(page)
   const picker = page.getByLabel("نوع المصدر", { exact: true })
-  await expect(picker).toHaveValue("rtsp")
+  // DVR comes first: a site's recorder is the source most installations already own, and a
+  // channel on it is a first-class source rather than a URL an operator has to build by hand.
+  await expect(picker).toHaveValue("dvr")
   expect(
     await picker
       .locator("option")
       .evaluateAll((items) => items.map((item) => (item as HTMLOptionElement).value)),
-  ).toEqual(["rtsp", "rtsps", "http_mjpeg", "hls", "file", "usb"])
+  ).toEqual(["dvr", "rtsp", "rtsps", "http_mjpeg", "hls", "file", "usb"])
   await expect(page.getByRole("dialog").locator("form select").first()).toHaveAttribute(
     "id",
     "camera-source-type",

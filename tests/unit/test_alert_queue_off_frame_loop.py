@@ -161,7 +161,9 @@ async def test_the_queue_is_bounded_and_drops_are_recorded(manager, monkeypatch)
     dropped = [r for r in RECORDED if r["handler_type"] == "queue"]
     assert len(dropped) == 3
     assert all(r["success"] is False for r in dropped)
-    assert all("queue full" in r["error_msg"] for r in dropped)
+    # A code, not a sentence: the screen translates it and the sentence would be English on an
+    # Arabic panel.
+    assert all(r["error_msg"] == "alert_queue_full" for r in dropped)
     await m.stop()
 
 

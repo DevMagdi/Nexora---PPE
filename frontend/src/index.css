@@ -916,3 +916,35 @@
   font-size: 11px;
   color: var(--text-muted);
 }
+
+/* A shift report is printed or saved as PDF and handed to an inspector, so the print view
+   carries the report and nothing else: no navigation, no controls, no dark dashboard
+   chrome behind a table that has to stay readable on paper. */
+@media print {
+  .sidebar,
+  .topbar,
+  .print\:hidden {
+    display: none !important;
+  }
+  .app-shell,
+  .app-main,
+  .workspace {
+    display: block !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: var(--print-paper) !important;
+  }
+  .report-sheet {
+    border: 0 !important;
+    box-shadow: none !important;
+    background: var(--print-paper) !important;
+    color: var(--print-ink) !important;
+    padding: 0 !important;
+  }
+  .report-sheet * {
+    color: var(--print-ink) !important;
+  }
+  .report-sheet tr {
+    page-break-inside: avoid;
+  }
+}

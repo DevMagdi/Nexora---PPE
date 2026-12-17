@@ -51,6 +51,10 @@ class Detection:
     # Name of the work zone this negative detection was counted in, when zones are
     # in use. Carried through to the alert so it can name the area.
     zone: str | None = None
+    # False when the camera gate is set to unanchored and no person box was found for this
+    # detection, so the alert says the person could not be located instead of implying they
+    # were inside a zone.
+    anchored: bool = True
 
 
 def require_model_file(model_path: str | None = None) -> Path:

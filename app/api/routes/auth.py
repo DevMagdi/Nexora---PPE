@@ -20,6 +20,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.password_policy import generate_password, validate_password
 from app.core.rate_limit import get_client_ip
+from app.core.roles import ADMIN, ROLE_LABELS, ROLES, capabilities, requires_site
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import AuditLog, Site, User, utc_now
 from app.db.session import get_db
@@ -28,6 +29,8 @@ from app.schemas.auth import (
     LoginResponse,
     MeResponse,
     PasswordChangeRequest,
+    RoleOption,
+    RolesResponse,
     UserCreateRequest,
     UserIssuedResponse,
     UserResponse,
@@ -58,6 +61,15 @@ def _user_response(user: User) -> UserResponse:
         must_change_password=user.must_change_password,
         created_at=user.created_at,
     )
+
+
+def _require_site_for_role(role: str | None, site_id: int | None) -> None:
+    """A site role without a site would see every plant, which is the opposite of the point."""
+    if role and requires_site(role) and site_id is None:
+        raise HTTPException(
+            status_code=422,
+            detail="A contractor account must be confined to one site",
+        )
 
 
 def _generate_user_password(username: str) -> str:
@@ -241,6 +253,8 @@ async def me(user: User = Depends(get_authenticated_user)):
         username=user.username,
         role=user.role,
         must_change_password=user.must_change_password,
+        capabilities=capabilities(user.role),
+        site_id=user.site_id,
     )
 
 
@@ -294,6 +308,26 @@ async def change_password(
     return LoginResponse(must_change_password=False)
 
 
+@router.get("/roles", response_model=RolesResponse)
+async def list_roles(user: User = Depends(require_roles(*ROLES))):
+    """The roles this installation has, named once, by the server.
+
+    The users screen carried its own list of two roles and its own Arabic for them, so it
+    disagreed with the server about what exists and what a supervisor is called. A catalogue is
+    the single source: the screen stops keeping a second opinion.
+    """
+    return RolesResponse(
+        roles=[
+            RoleOption(
+                key=role,
+                label_ar=ROLE_LABELS[role],
+                assignable=role != ADMIN,
+            )
+            for role in ROLES
+        ]
+    )
+
+
 @router.get("/users", response_model=list[UserResponse])
 async def list_users(
     db: AsyncSession = Depends(get_db),
@@ -317,6 +351,7 @@ async def create_user(
         raise HTTPException(status_code=409, detail="Username already exists")
 
     await _validate_site(db, body.site_id)
+    _require_site_for_role(body.role, body.site_id)
     password = _generate_user_password(username)
     user = User(
         username=username,
@@ -371,6 +406,9 @@ async def update_user(
         await _validate_site(db, body.site_id)
         user.site_id = body.site_id
         changes.append("site_id")
+    # The rule applies to the account's final shape, not to one field of one request: an
+    # account promoted to contractor while it still spans every site is not a contractor.
+    _require_site_for_role(user.role, user.site_id)
 
     if was_admin and (user.role != "admin" or not user.is_active):
         admins = await db.execute(

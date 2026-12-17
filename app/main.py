@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app.alerts.channels import assert_delivery_configured, delivery_state
 from app.core.auth import ensure_jwt_secret_strength, get_current_user_media
 from app.core.config import settings
 from app.core.logging import configure_root_logger, get_logger
@@ -88,6 +89,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Fail fast with a clear message instead of PyJWT's InsecureKeyLengthWarning
     # surfacing later at the first login/media request.
     ensure_jwt_secret_strength()
+
+    # A production installation that cannot alert anybody refuses to start: a plant that installs
+    # this and hears nothing assumes the site is safe. In development it is a loud warning.
+    delivery = delivery_state()
+    if not delivery["can_deliver"]:
+        logger.error(delivery["message"])
+    assert_delivery_configured()
 
     if settings.APP_ENV == "dev" and "JWT_SECRET" not in settings.model_fields_set:
         logger.warning(
@@ -258,12 +266,14 @@ def create_app() -> FastAPI:
 
     for router in (dashboard_router, inference_router, sites_router):
         app.include_router(router, prefix="/api/v1")
+    from app.api.routes.alert_failures import router as alert_failures_router
     from app.api.routes.alert_sounds import router as alert_sounds_router
     from app.api.routes.auth import router as auth_router
     from app.api.routes.camera_health import router as camera_health_router
     from app.api.routes.cameras import router as cameras_router
     from app.api.routes.health import router as health_router
     from app.api.routes.meta import router as meta_router
+    from app.api.routes.reports import router as reports_router
     from app.api.routes.stream import router as stream_router
     from app.api.routes.violations import router as violations_router
 
@@ -272,8 +282,10 @@ def create_app() -> FastAPI:
     app.include_router(health_router, prefix="/api/v1")
     app.include_router(cameras_router, prefix="/api/v1")
     app.include_router(alert_sounds_router, prefix="/api/v1")
+    app.include_router(alert_failures_router, prefix="/api/v1")
     app.include_router(camera_health_router, prefix="/api/v1")
     app.include_router(violations_router, prefix="/api/v1")
+    app.include_router(reports_router, prefix="/api/v1")
     app.include_router(stream_router, prefix="/api/v1")
 
     os.makedirs(settings.FRAMES_DIR, exist_ok=True)

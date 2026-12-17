@@ -1,7 +1,8 @@
 import { Bell, LogOut, Menu, RefreshCw, Volume2, VolumeX } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { setAudioEnabled, useAudioEnabled } from "@/alerts/useAlertAudio"
-import { ROLE_LABEL, TAB_TITLES, num } from "@/lib/formatters"
+import { canDo } from "@/lib/capabilities"
+import { ROLE_LABEL, num, openAlerts, tabLabel } from "@/lib/formatters"
 import type { MeResponse, TabKey } from "@/types"
 
 export default function Topbar({
@@ -43,7 +44,7 @@ export default function Topbar({
             المنصة الصناعية <span className="mx-2 text-muted-foreground">/</span>غرفة العمليات
           </div>
           <div className="text-[15px] font-semibold leading-tight text-foreground">
-            {TAB_TITLES[tab]}
+            {tabLabel(tab, canDo(user, "manage_cameras"))}
           </div>
         </div>
       </div>
@@ -77,7 +78,7 @@ export default function Topbar({
           variant="outline"
           size="icon"
           className="relative"
-          aria-label={`عرض التنبيهات، ${openEvents} تنبيهات مفتوحة`}
+          aria-label={`عرض التنبيهات، ${openAlerts(openEvents)}`}
           onClick={onEvents}
         >
           <Bell />
@@ -89,15 +90,9 @@ export default function Topbar({
         </Button>
         <div className="hidden border-s border-border ps-4 text-start sm:block">
           <p className="latin text-xs text-foreground">{user.username}</p>
-          {/*
-            The API owns the role names and this map only labels the three the console ships
-            with, so the fallback is deliberate: an unknown role shows its own key rather than
-            a blank. Wiring the catalogue in here was considered and rejected, because the top
-            bar renders on every page and would add a request per page to serve one label.
-          */}
-          <p className="mt-1 text-[10px] text-muted-foreground">
-            {ROLE_LABEL[user.role] ?? user.role}
-          </p>
+          {/* Every role the API has is in this map, and a test keeps the two in step: a raw
+              key here would be a second opinion about what a role is called. */}
+          <p className="mt-1 text-[10px] text-muted-foreground">{ROLE_LABEL[user.role]}</p>
         </div>
         <Button variant="ghost" size="icon" onClick={onLogout} aria-label="تسجيل الخروج">
           <LogOut />

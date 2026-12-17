@@ -1,8 +1,7 @@
-export type UserRole = "admin" | "supervisor" | "viewer"
+export type UserRole = "admin" | "supervisor" | "hse" | "site_manager" | "contractor" | "viewer"
 /**
- * One entry of the role catalogue the API owns; new roles arrive here without a code change.
- * Only what the backend actually has is required: the role key and its Arabic name. An
- * English name and a description are optional, because the roles table does not carry them.
+ * One entry of the role catalogue the API owns; a role the console has never met still arrives
+ * with its own Arabic name, so nothing here needs a release to learn it.
  */
 export interface RoleOption {
   key: string
@@ -14,7 +13,15 @@ export interface RoleOption {
 }
 export type RangeKey = "24h" | "7d"
 export type TabKey =
-  "overview" | "live" | "cameras" | "uploads" | "violations" | "sites" | "users" | "alerts"
+  | "overview"
+  | "live"
+  | "cameras"
+  | "uploads"
+  | "violations"
+  | "reports"
+  | "sites"
+  | "users"
+  | "alerts"
 export type SiteKind = "factory" | "construction" | "workshop" | "warehouse" | "industrial"
 export type CameraSourceType = "dvr" | "rtsp" | "rtsps" | "http_mjpeg" | "hls" | "file" | "usb"
 export type ConnectionStatus =
@@ -26,6 +33,9 @@ export interface MeResponse {
   username: string
   role: UserRole
   must_change_password: boolean
+  // What this account may do, from the server's capability table.
+  capabilities?: string[]
+  site_id?: number | null
 }
 export interface LoginResponse {
   authenticated: boolean
@@ -52,6 +62,10 @@ export interface CameraHealth {
   resolution: { width: number; height: number } | null
   view_changed: boolean
   clock_drift_seconds: number | null
+  // Whether the clock is a measured fact, and the sentence to show when it is not: a
+  // clean card must not read the same for "no drift" and "never measured".
+  clock_measured: boolean
+  clock_note: string | null
 }
 export interface Camera {
   id: number
@@ -70,6 +84,7 @@ export interface Camera {
   auth_mode: "basic" | "digest"
   onvif_device_uri: string | null
   zone_mode: "silent" | "whole_frame"
+  zone_gate_mode: "anchored" | "unanchored" | "off"
   dvr_vendor: string | null
   dvr_channel: number | null
   dvr_stream: "main" | "sub" | null
@@ -262,4 +277,75 @@ export interface AlertSoundPayload {
   alert_type: string
   sound: string
   enabled: boolean
+}
+
+export interface ShiftDefinition {
+  key: string
+  label: string
+}
+
+export interface ShiftReportLine {
+  time: string
+  camera: string
+  zone: string
+  rule: string
+  confidence: string
+  evidence: string
+}
+
+export interface ShiftReportCount {
+  label: string
+  count: number
+}
+
+export interface ShiftReportCoverage {
+  camera: string
+  violations: number
+  notes: string[]
+}
+
+export interface ShiftReport {
+  site: string
+  site_id: number
+  shift: string
+  shift_key: string
+  day: string
+  day_label: string
+  window: string
+  generated_at: string
+  total: number
+  lines: ShiftReportLine[]
+  by_rule: ShiftReportCount[]
+  by_zone: ShiftReportCount[]
+  coverage: ShiftReportCoverage[]
+  notes: string[]
+  text: string
+}
+
+export interface AlertFailure {
+  id: number
+  handler_type: string
+  /** The Arabic name of that handler, sent by the backend that emits the type. */
+  channel: string
+  // The code the screen translates, and the handler's own sentence for the tooltip.
+  code: string
+  detail: string | null
+  sent_at: string
+  violation_id: number | null
+  camera: string | null
+}
+
+export interface AlertFailureSummary {
+  // Whether an alert can reach a person at all, and what is missing when it cannot.
+  can_deliver: boolean
+  configured_channels: string[]
+  delivery_message: string | null
+  /** Where alerts do go, counted in Arabic: "قناة واحدة", "قناتان", "3 قنوات". */
+  delivery_summary: string | null
+  /** Failures recorded before a violation existed; they name no site, so every account sees them. */
+  unattributed_count: number
+  last_7_days: number
+  previous_7_days: number
+  recent: AlertFailure[]
+  by_handler: Record<string, number>
 }

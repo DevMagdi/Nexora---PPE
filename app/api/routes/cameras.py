@@ -23,7 +23,7 @@ from app.camera.source_security import (
     validate_onvif_device_uri,
 )
 from app.camera.types import NETWORK_TYPES, RTSP_TYPES
-from app.core.auth import get_current_user, require_roles
+from app.core.auth import get_current_user, require_capability
 from app.core.ppe import sanitize_enabled_classes
 from app.core.rate_limit import get_client_ip
 from app.core.zones import Zone, normalize_polygon
@@ -36,6 +36,7 @@ from app.schemas.camera import (
     CameraResponse,
     CameraUpdate,
     ZoneCreate,
+    ZoneGateUpdate,
     ZoneModeUpdate,
     ZoneResponse,
 )
@@ -291,7 +292,7 @@ async def create_camera(
     body: CameraCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     await _validate_site(db, body.site_id)
     try:
@@ -336,7 +337,7 @@ async def update_camera(
     body: CameraUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     cam = await db.get(Camera, camera_id)
     if cam is None:
@@ -384,7 +385,7 @@ async def delete_camera(
     camera_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     cam = await db.get(Camera, camera_id)
     if cam is None:
@@ -403,7 +404,7 @@ async def start_camera(
     camera_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     cam = await db.get(Camera, camera_id)
     if cam is None:
@@ -468,7 +469,7 @@ async def stop_camera(
     camera_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     cam = await db.get(Camera, camera_id)
     if cam is None:
@@ -522,7 +523,7 @@ async def create_zone(
     payload: ZoneCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     await _zone_camera(db, camera_id, user)
     polygon = normalize_polygon(payload.polygon)
@@ -554,7 +555,7 @@ async def delete_zone(
     zone_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     await _zone_camera(db, camera_id, user)
     zone = await db.get(CameraZone, zone_id)
@@ -580,7 +581,7 @@ async def set_zone_mode(
     payload: ZoneModeUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     cam = await _zone_camera(db, camera_id, user)
     cam.zone_mode = payload.zone_mode
@@ -596,4 +597,38 @@ async def set_zone_mode(
     await db.commit()
     await db.refresh(cam)
     manager: CameraManager = get_camera_manager(request)
+    return _to_response(cam, manager)
+
+
+@router.patch("/{camera_id}/zone-gate", response_model=CameraResponse)
+async def set_zone_gate_mode(
+    camera_id: int,
+    payload: ZoneGateUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_capability("manage_cameras")),
+):
+    """Choose what this camera does with a PPE box that has no person to anchor it to.
+
+    Separate from zone-mode on purpose: zone-mode answers "what does a camera with no zone
+    do", this answers "what does a camera do when it can see the vest but not the person".
+    The default is the behaviour every existing camera already has.
+    """
+    cam = await _zone_camera(db, camera_id, user)
+    cam.zone_gate_mode = payload.zone_gate_mode
+    add_audit_event(
+        db,
+        "camera_zone_gate_mode",
+        actor_user_id=user.id,
+        target_type="camera",
+        target_id=camera_id,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={"zone_gate_mode": payload.zone_gate_mode},
+    )
+    await db.commit()
+    await db.refresh(cam)
+    manager: CameraManager = get_camera_manager(request)
+    # Applied to the running worker so the choice takes effect on the next frame instead of
+    # on the next restart.
+    manager.set_zone_gate_mode(camera_id, payload.zone_gate_mode)
     return _to_response(cam, manager)

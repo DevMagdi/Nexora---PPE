@@ -141,6 +141,7 @@ class TelegramHandler(AlertHandler):
             occurred_at=violation.occurred_at or datetime.now(UTC),
             confidence=violation.confidence,
             violation_id=violation.violation_id,
+            anchored=getattr(violation, "anchored", True),
         )
         return await self._deliver(text, self._resolve_frame(violation.frame_path))
 
@@ -166,7 +167,10 @@ class TelegramHandler(AlertHandler):
 
 
 def telegram_configured() -> bool:
-    return bool(settings.TELEGRAM_BOT_TOKEN and configured_chat_ids())
+    # Stripped, not merely truthy: a token of one space is a token the Bot API rejects, and a
+    # predicate that counts it makes the startup check pass on an installation that cannot alert
+    # anybody. Both halves are required, and neither may be blank.
+    return bool(settings.TELEGRAM_BOT_TOKEN.strip() and configured_chat_ids())
 
 
 __all__ = [

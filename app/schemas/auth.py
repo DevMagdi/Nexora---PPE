@@ -7,7 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.password_policy import validate_password
 
-UserRole = Literal["admin", "supervisor", "viewer"]
+UserRole = Literal["admin", "supervisor", "hse", "site_manager", "contractor", "viewer"]
 
 
 class LoginResponse(BaseModel):
@@ -20,6 +20,21 @@ class MeResponse(BaseModel):
     username: str
     role: UserRole
     must_change_password: bool
+    # What this account may do, from the one capability table. The screens read this instead
+    # of comparing role names, so adding a role never means editing every screen.
+    capabilities: list[str] = []
+    site_id: int | None = None
+
+
+class RoleOption(BaseModel):
+    key: str
+    label_ar: str
+    # Provisioning an administrator is the CLI's job, so no screen offers it.
+    assignable: bool
+
+
+class RolesResponse(BaseModel):
+    roles: list[RoleOption]
 
 
 class PasswordChangeRequest(BaseModel):
@@ -37,14 +52,14 @@ class UserCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     username: str = Field(min_length=3, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
     # Provisioning additional administrators is reserved for the local CLI.
-    role: Literal["supervisor", "viewer"] = "viewer"
+    role: Literal["supervisor", "hse", "site_manager", "contractor", "viewer"] = "viewer"
     # NULL means every site; a value confines the account to that site.
     site_id: int | None = Field(default=None, gt=0)
 
 
 class UserUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    role: Literal["supervisor", "viewer"] | None = None
+    role: Literal["supervisor", "hse", "site_manager", "contractor", "viewer"] | None = None
     is_active: bool | None = None
     site_id: int | None = Field(default=None, gt=0)
 

@@ -1,6 +1,7 @@
 import {
   Cctv,
   Factory,
+  ClipboardList,
   FileClock,
   LayoutDashboard,
   Radio,
@@ -11,8 +12,8 @@ import {
 } from "lucide-react"
 import Brand from "@/components/Brand"
 import Modal from "@/components/Modal"
-import { TAB_TITLES } from "@/lib/formatters"
-import type { SystemMeta, TabKey, UserRole } from "@/types"
+import { tabLabel } from "@/lib/formatters"
+import type { MeResponse, SystemMeta, TabKey } from "@/types"
 
 const OPERATIONS = [
   { key: "overview", icon: LayoutDashboard },
@@ -22,6 +23,7 @@ const OPERATIONS = [
 ] as const
 const MANAGEMENT = [
   { key: "violations", icon: FileClock },
+  { key: "reports", icon: ClipboardList },
   { key: "sites", icon: Factory },
   { key: "users", icon: UsersRound },
   { key: "alerts", icon: Volume2 },
@@ -29,13 +31,14 @@ const MANAGEMENT = [
 interface Props {
   tab: TabKey
   onNavigate: (tab: TabKey) => void
-  role: UserRole
+  can: (user: Pick<MeResponse, "role"> & { capabilities?: string[] }, capability: string) => boolean
+  user: Pick<MeResponse, "role"> & { capabilities?: string[] }
   model?: SystemMeta
   open: boolean
   onClose: () => void
 }
 
-function Navigation({ tab, onNavigate, role, model }: Omit<Props, "open" | "onClose">) {
+function Navigation({ tab, onNavigate, can, user, model }: Omit<Props, "open" | "onClose">) {
   return (
     <>
       <div className="sidebar-brand">
@@ -43,22 +46,28 @@ function Navigation({ tab, onNavigate, role, model }: Omit<Props, "open" | "onCl
       </div>
       <nav aria-label="التنقل الرئيسي">
         <div className="nav-caption">غرفة العمليات</div>
-        {OPERATIONS.filter((item) => item.key !== "uploads" || role !== "viewer").map((item) => (
-          <button
-            key={item.key}
-            className="nav-item"
-            aria-current={tab === item.key ? "page" : undefined}
-            onClick={() => onNavigate(item.key)}
-          >
-            <item.icon />
-            <span>{TAB_TITLES[item.key]}</span>
-          </button>
-        ))}
+        {OPERATIONS.filter((item) => item.key !== "uploads" || can(user, "manage_cameras")).map(
+          (item) => (
+            <button
+              key={item.key}
+              className="nav-item"
+              aria-current={tab === item.key ? "page" : undefined}
+              onClick={() => onNavigate(item.key)}
+            >
+              <item.icon />
+              <span>{tabLabel(item.key, can(user, "manage_cameras"))}</span>
+            </button>
+          ),
+        )}
         <div className="nav-caption mt-7">المتابعة والإدارة</div>
         {MANAGEMENT.filter(
           (item) =>
-            (item.key !== "users" || role === "admin") &&
-            (item.key !== "alerts" || role !== "viewer"),
+            (item.key !== "users" || can(user, "manage_users")) &&
+            (item.key !== "alerts" || can(user, "manage_alert_sounds")) &&
+            (item.key !== "reports" || can(user, "view_reports")) &&
+            // Sites is a management page: an account that cannot manage users is not offered the
+            // door, however well locked the handles inside are.
+            (item.key !== "sites" || can(user, "manage_users")),
         ).map((item) => (
           <button
             key={item.key}
@@ -67,7 +76,7 @@ function Navigation({ tab, onNavigate, role, model }: Omit<Props, "open" | "onCl
             onClick={() => onNavigate(item.key)}
           >
             <item.icon />
-            <span>{TAB_TITLES[item.key]}</span>
+            <span>{tabLabel(item.key, can(user, "manage_cameras"))}</span>
           </button>
         ))}
       </nav>

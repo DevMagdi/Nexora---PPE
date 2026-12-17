@@ -37,16 +37,43 @@ class EmailHandler(AlertHandler):
 
         return os.path.join(settings.FRAMES_DIR, frame_path)
 
-    async def send(self, violation: ViolationEvent) -> bool:
-        if not settings.SENDER_EMAIL or not settings.RECEIVER_EMAIL or not settings.EMAIL_PASSWORD:
+    @staticmethod
+    def _tls_settings() -> dict:
+        """How to start TLS with this relay, from one setting with three explicit modes.
+
+        start_tls was hardcoded to True, so a plain internal relay could never receive an
+        alert and the failure surfaced as a generic send error. The same policy is
+        hardcoded in the sibling product in the opposite direction, where TLS is never
+        started at all: both are one mistake, a transport decision made in code instead of
+        configured and named where an operator can see it.
+        """
+        mode = settings.SMTP_TLS_MODE
+        if mode == "ssl":
+            return {"use_tls": True}
+        if mode == "plain":
             logger.warning(
-                "Email not configured (sender/receiver/password missing), skipping alert"
+                "SMTP_TLS_MODE=plain: alert email to %s travels in clear text",
+                settings.SMTP_HOST,
+            )
+            return {"start_tls": False, "use_tls": False}
+        return {"start_tls": True}
+
+    async def send(self, violation: ViolationEvent) -> bool:
+        # The same predicate the startup check uses, in the same shape: every field stripped, all
+        # of them required. A field holding a single space is not configured here either.
+        sender = (settings.SENDER_EMAIL or "").strip()
+        receiver = (settings.RECEIVER_EMAIL or "").strip()
+        password = (settings.EMAIL_PASSWORD or "").strip()
+        host = (settings.SMTP_HOST or "").strip()
+        if not (sender and receiver and password and host):
+            logger.warning(
+                "Email not configured (sender/receiver/password/host missing), skipping alert"
             )
             return False
 
         message = MIMEMultipart()
-        message["From"] = settings.SENDER_EMAIL
-        message["To"] = settings.RECEIVER_EMAIL
+        message["From"] = sender
+        message["To"] = receiver
         message["Subject"] = (
             f"Mantik PPE Alert: {violation.violation_type} on Camera {violation.camera_id}"
         )
@@ -83,12 +110,12 @@ class EmailHandler(AlertHandler):
         try:
             await aiosmtplib.send(
                 message,
-                hostname=settings.SMTP_HOST,
+                hostname=host,
                 port=settings.SMTP_PORT,
-                username=settings.SENDER_EMAIL,
-                password=settings.EMAIL_PASSWORD,
-                start_tls=True,
+                username=sender,
+                password=password,
                 timeout=settings.ALERT_SMTP_TIMEOUT_SECONDS,
+                **self._tls_settings(),
             )
             logger.info(
                 "Email alert sent for camera %d (%s)",

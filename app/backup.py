@@ -12,6 +12,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from app.alerts.channels import warn_if_no_channel
 from app.core.config import settings
 
 MAGIC = b"NEXORA1"
@@ -118,6 +119,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    warn_if_no_channel("app/backup.py")
     args = _parser().parse_args()
     try:
         key = _key()

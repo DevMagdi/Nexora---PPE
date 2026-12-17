@@ -1,9 +1,106 @@
 import type { LiveCounts, RuleKey, SiteKind, TabKey, UserRole } from "@/types"
 
 export const LOCALE = "ar-EG-u-nu-latn"
+/**
+ * Arabic counted nouns: 1 takes the singular, 2 the dual, 3-10 the plural, 11+ the singular
+ * accusative. "2 حدث" is not Arabic, and a report read by an inspector cannot afford it.
+ */
+export function countLabel(
+  count: number,
+  forms: { one: string; two: string; few: string; many: string },
+): string {
+  if (count === 1) return forms.one
+  if (count === 2) return forms.two
+  if (count >= 3 && count <= 10) return `${count} ${forms.few}`
+  return `${count} ${forms.many}`
+}
+
+/**
+ * A counted noun cannot be translated without the verb that follows it: the dual takes a dual
+ * verb ("حدثان تمت معالجتهما"), the plural of non-humans takes a feminine singular verb, and the
+ * singular takes its own. So the whole clause is built here instead of being glued together at
+ * the call site with a fixed verb that is wrong for three of the four forms.
+ */
+export function processedEvents(count: number): string {
+  if (count === 1) return "حدث واحد تمت معالجته"
+  if (count === 2) return "حدثان تمت معالجتهما"
+  if (count >= 3 && count <= 10) return `${count} أحداث تمت معالجتها`
+  return `${count} حدثًا تمت معالجتها`
+}
+
+/** The same rule for violations, which are feminine and plural in the same way. */
+export function violationCount(count: number): string {
+  if (count === 1) return "مخالفة واحدة"
+  if (count === 2) return "مخالفتان"
+  if (count >= 3 && count <= 10) return `${count} مخالفات`
+  return `${count} مخالفة`
+}
+
+export function recordedViolations(count: number): string {
+  if (count === 1) return "مخالفة واحدة مسجّلة"
+  if (count === 2) return "مخالفتان مسجّلتان"
+  if (count >= 3 && count <= 10) return `${count} مخالفات مسجّلة`
+  return `${count} مخالفة مسجّلة`
+}
+
+/**
+ * Alerts that did not go out, as a whole clause.
+ *
+ * The panel used "1" singular and one plural for every other count, which is right only for
+ * three to ten: two takes the dual with its dual verb, and eleven and up take the singular
+ * accusative. countLabel holds the number rule; the forms below hold the verb that goes with it.
+ */
+export function missedAlerts(count: number): string {
+  return countLabel(count, {
+    one: "تنبيه واحد لم يُرسل في آخر 7 أيام",
+    two: "تنبيهان لم يُرسلا في آخر 7 أيام",
+    few: "تنبيهات لم تُرسل في آخر 7 أيام",
+    many: "تنبيهًا لم يُرسل في آخر 7 أيام",
+  })
+}
+
+/** The same week before, and the noun that was missing from it entirely. */
+export function missedLastWeek(count: number): string {
+  // The verb comes before the number here, so the number cannot be prefixed to the noun: the
+  // verb is chosen by the same count rule and the noun keeps its case. After كان the singular
+  // noun is accusative - «كان تنبيهًا واحدًا», not «كان تنبيه واحد».
+  const verb = count === 2 ? "كانا" : count >= 3 && count <= 10 ? "كانت" : "كان"
+  const noun = countLabel(count, {
+    one: "تنبيهًا واحدًا",
+    two: "تنبيهان",
+    few: "تنبيهات",
+    many: "تنبيهًا",
+  })
+  return `${verb} ${noun} في الأسبوع السابق`
+}
+
+/** "showing 2 of 12": the shown count is a counted noun too, so it is spelled, not typed. */
+export function shownOfTotal(shown: number, total: number): string {
+  const noun = countLabel(shown, {
+    one: "تنبيه واحد",
+    two: "تنبيهان",
+    few: "تنبيهات",
+    many: "تنبيهًا",
+  })
+  return `يُعرض ${noun} من ${total} في هذه القائمة؛ الأحدث أولًا.`
+}
+
+/** The bell's own label: open alerts, counted, because a screen reader reads it aloud. */
+export function openAlerts(count: number): string {
+  return countLabel(count, {
+    one: "تنبيه واحد مفتوح",
+    two: "تنبيهان مفتوحان",
+    few: "تنبيهات مفتوحة",
+    many: "تنبيهًا مفتوحًا",
+  })
+}
+
 export const ROLE_LABEL: Record<UserRole, string> = {
   admin: "مدير النظام",
   supervisor: "مشرف السلامة",
+  hse: "مسؤول السلامة (HSE)",
+  site_manager: "مدير المصنع",
+  contractor: "مقاول",
   viewer: "مشاهد",
 }
 export const SITE_LABEL: Record<SiteKind, string> = {
@@ -26,10 +123,20 @@ export const TAB_TITLES: Record<TabKey, string> = {
   cameras: "إدارة الكاميرات",
   uploads: "تحليل الصور والفيديو",
   violations: "التنبيهات وسجل الأحداث",
+  reports: "تقارير الورديات",
   sites: "المصانع والمواقع",
   users: "المستخدمون والأدوار",
   alerts: "أصوات التنبيهات",
 }
+/**
+ * A nav item is a promise. An account that cannot manage cameras is not shown "إدارة الكاميرات",
+ * and a page it cannot operate is titled for what it can actually do.
+ */
+export function tabLabel(tab: string, canManageCameras: boolean): string {
+  if (tab === "cameras" && !canManageCameras) return "الكاميرات"
+  return TAB_TITLES[tab as keyof typeof TAB_TITLES] ?? tab
+}
+
 export const NEGATIVE_LABELS: Record<string, string> = {
   "NO-Hardhat": "بدون خوذة أمان",
   "NO-Safety Vest": "بدون سترة عاكسة",
@@ -103,7 +210,6 @@ export function normalizeLiveCounts(raw: unknown): LiveCounts | null {
     ]),
   ) as unknown as LiveCounts
 }
-
 
 /** Arabic counts its nouns: one camera, two cameras, three to ten, eleven and up. */
 export function cameraCount(count: number): string {

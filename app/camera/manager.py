@@ -13,6 +13,7 @@ import cv2
 from app.alerts.base import AlertHandler
 from app.alerts.dispatcher import AlertDispatcher
 from app.alerts.email_handler import EmailHandler
+from app.alerts.reasons import PERSIST_FAILED, QUEUE_FULL
 from app.alerts.telegram_handler import TelegramHandler, telegram_configured
 from app.alerts.webhook_handler import SlackWebhookHandler, WebhookHandler
 from app.alerts.whatsapp_handler import WhatsAppCloudHandler, whatsapp_configured
@@ -36,7 +37,7 @@ from app.core.logging import get_logger
 from app.core.postprocess import resolve_ppe_conflicts
 from app.core.ppe import canonical_class_name, display_classes, sanitize_enabled_classes
 from app.core.violation_checker import ViolationChecker, apply_persist_floor
-from app.core.zones import Zone, apply_zones, normalize_polygon
+from app.core.zones import Zone, apply_zones, normalize_polygon, owning_person
 from app.db.repository import record_alert_log, record_health_event, save_violation
 
 logger = get_logger(__name__)
@@ -68,6 +69,9 @@ class _CameraEntry:
     # Default preserves the behaviour that existed before zones: a camera with no zone
     # alerts on the whole frame. Only a camera whose stored mode says "silent" is quiet.
     zone_mode: str = "whole_frame"
+    # "anchored" keeps the historical gate; "unanchored" keeps a PPE box with no person and
+    # flags it; "off" does not apply zones at all.
+    zone_gate_mode: str = "anchored"
     alert_sent_until: float = 0.0
     last_det_log: float = 0.0
     last_inference_ms: float = 0.0
@@ -138,16 +142,26 @@ class CameraManager:
             handlers.append(TelegramHandler())
         if whatsapp_configured():
             handlers.append(WhatsAppCloudHandler())
-        if settings.SENDER_EMAIL and settings.RECEIVER_EMAIL and settings.EMAIL_PASSWORD:
+        # Stripped, and every half required: a single space in any of these fields used to build a
+        # handler that fails on every send, which is the same lie as a channel that is not there.
+        if all(
+            value.strip()
+            for value in (
+                settings.SENDER_EMAIL,
+                settings.RECEIVER_EMAIL,
+                settings.EMAIL_PASSWORD,
+                settings.SMTP_HOST,
+            )
+        ):
             handlers.append(EmailHandler())
-        if settings.SLACK_WEBHOOK_URL:
+        if settings.SLACK_WEBHOOK_URL.strip():
             handlers.append(
                 SlackWebhookHandler(
                     settings.SLACK_WEBHOOK_URL,
                     timeout=settings.WEBHOOK_TIMEOUT_SECONDS,
                 )
             )
-        if settings.WEBHOOK_URL:
+        if settings.WEBHOOK_URL.strip():
             handlers.append(
                 WebhookHandler(
                     settings.WEBHOOK_URL,
@@ -200,6 +214,7 @@ class CameraManager:
                     **({"auth_mode": cam.auth_mode} if cam.auth_mode != "basic" else {}),
                     zones=zones_by_camera.get(cam.id, []),
                     zone_mode=getattr(cam, "zone_mode", "whole_frame"),
+                    zone_gate_mode=getattr(cam, "zone_gate_mode", "anchored"),
                     view_ref_bytes=getattr(cam, "view_ref_jpeg", None),
                     zones_stale=getattr(cam, "zones_stale_at", None) is not None,
                     probe_uri=cam.source_uri,
@@ -348,6 +363,7 @@ class CameraManager:
         auth_mode: str = "basic",
         zones: list | None = None,
         zone_mode: str = "whole_frame",
+        zone_gate_mode: str = "anchored",
         view_ref_bytes: bytes | None = None,
         zones_stale: bool = False,
         probe_uri: str | None = None,
@@ -428,13 +444,17 @@ class CameraManager:
                 enabled_classes=sanitize_enabled_classes(enabled_classes),
                 zones=list(zones or []),
                 zone_mode=zone_mode,
+                zone_gate_mode=zone_gate_mode,
                 probe_uri=probe_uri or source_uri,
                 health=HealthTracker(
                     camera_id,
-                    stale_seconds=settings.CAMERA_HEALTH_STALE_SECONDS,
+                    # The floor only: every read below syncs this to the same per-camera
+                    # number is_running uses, so the two cannot disagree.
+                    stale_seconds=settings.CAMERA_FRAME_STALE_SECONDS,
                     min_width=settings.STREAM_MIN_WIDTH,
                     min_height=settings.STREAM_MIN_HEIGHT,
                     drift_warn_seconds=settings.CLOCK_DRIFT_WARN_SECONDS,
+                    clock_probe_enabled=settings.CLOCK_PROBE_ENABLED,
                 ),
                 view_ref=decode_reference(view_ref_bytes),
             )
@@ -639,7 +659,8 @@ class CameraManager:
                 violation_id=violation_id,
                 handler_type="db",
                 success=violation_id is not None,
-                error_msg=None if violation_id is not None else "Failed to persist violation row",
+                # A code, like every other writer into this column: the screen translates it.
+                error_msg=None if violation_id is not None else PERSIST_FAILED,
             )
 
             await self._enqueue_alert(violation)
@@ -647,6 +668,24 @@ class CameraManager:
     # ------------------------------------------------------------------
     # Camera health: blind, moved, or lying about the time
     # ------------------------------------------------------------------
+
+    async def _note_visibility(self, entry: _CameraEntry, detections: list) -> None:
+        """Feed the honesty layer, before the gate drops the evidence.
+
+        Measured on the raw detections because the gate is exactly what discards a PPE box
+        with no person: the point is that those boxes keep arriving while persons do not.
+        """
+        if entry.health is None:
+            return
+        persons = [d for d in detections if d.class_name == "Person"]
+        unanchored = sum(
+            1
+            for d in detections
+            if d.class_name.upper().startswith("NO-") and owning_person(d, persons) is None
+        )
+        events = entry.health.note_visibility(unanchored, len(persons))
+        if events:
+            await self._announce_health(entry, events)
 
     async def _check_view(self, entry: _CameraEntry, frame, detections, now: float) -> None:
         """Compare the live view with the stored reference, at most every few seconds."""
@@ -687,9 +726,26 @@ class CameraManager:
         payload = encode_thumbnail(entry.view_thumb)
         entry.view_ref = entry.view_thumb
         entry.view_baseline_frames = 0
-        entry.view_check_at = time.monotonic()
+        # Check the very next frame instead of waiting a full interval. The reference was
+        # taken from a view that has already settled, so a camera that is pointed
+        # somewhere else is caught now rather than up to 30 seconds from now, which is
+        # what left a fresh camera unprotected for the first minute after it opened.
+        entry.view_check_at = 0.0
         await self._save_view_reference(entry.camera_id, payload)
         logger.info("Camera %d view reference stored", entry.camera_id)
+
+    @staticmethod
+    def _note_frames_resumed(entry: _CameraEntry) -> None:
+        """Frames are arriving again: check the view on this frame, not a tick later.
+
+        A camera that was knocked loose while its stream was down is exactly the case
+        this guard exists for, and waiting for the next interval left it unprotected for
+        up to a minute after every reconnect. The interval between checks is unchanged:
+        shortening it buys false flags from forklifts, lamp banks and sunrise, and every
+        false flag stops violations counting until a person confirms the view.
+        """
+        entry.view_check_at = 0.0
+        entry.view_change_streak = 0
 
     @staticmethod
     async def _save_view_reference(camera_id: int, payload: bytes) -> None:
@@ -731,17 +787,28 @@ class CameraManager:
         payload = encode_thumbnail(entry.view_thumb)
         entry.view_ref = entry.view_thumb
         entry.view_change_streak = 0
-        entry.view_check_at = time.monotonic()
+        # Same reasoning as the first baseline: the reference is the current view, so the
+        # next frame can be judged immediately.
+        entry.view_check_at = 0.0
         events = entry.health.confirm_view()
         await self._save_view_reference(camera_id, payload)
         await self._announce_health(entry, events)
         logger.info("Camera %d view confirmed; zones are valid again", camera_id)
         return True
 
+    def set_zone_gate_mode(self, camera_id: int, mode: str) -> bool:
+        """Apply a gate mode to the running worker, so the choice takes effect now."""
+        entry = self._entries.get(camera_id)
+        if entry is None:
+            return False
+        entry.zone_gate_mode = mode
+        return True
+
     def camera_health(self, camera_id: int) -> dict | None:
         entry = self._entries.get(camera_id)
         if entry is None or entry.health is None:
             return None
+        self._sync_health_threshold(entry)
         return entry.health.snapshot(time.monotonic())
 
     async def _announce_health(self, entry: _CameraEntry, events: list[HealthEvent]) -> None:
@@ -786,6 +853,7 @@ class CameraManager:
                 try:
                     if entry.health is None:
                         continue
+                    self._sync_health_threshold(entry)
                     events = entry.health.check(now)
                     if events:
                         await self._announce_health(entry, events)
@@ -814,8 +882,10 @@ class CameraManager:
             entry.probe_uri, timeout=settings.CLOCK_PROBE_TIMEOUT_SECONDS
         )
         if device_time is None:
-            # The device did not state its clock. Unknown is not the same as correct,
-            # and the API reports it as unknown rather than as zero drift.
+            # The device did not state its clock. Unknown is not the same as correct, so
+            # the attempt is recorded and the card says the clock was not read instead of
+            # rendering nothing, which used to look exactly like zero drift.
+            entry.health.note_clock(None)
             return
         events = entry.health.note_clock(drift_seconds(device_time))
         if events:
@@ -915,7 +985,7 @@ class CameraManager:
                 violation_id=getattr(violation, "violation_id", None),
                 handler_type="queue",
                 success=False,
-                error_msg="Alert queue full; dispatch dropped",
+                error_msg=QUEUE_FULL,
             )
 
     async def _alert_worker(self) -> None:
@@ -1008,6 +1078,7 @@ class CameraManager:
                     or entry.reconnect_attempts
                     or entry.recovery_attempts
                 ):
+                    self._note_frames_resumed(entry)
                     if entry.consecutive_read_failures:
                         logger.info(
                             "Camera %d recovered frame input after %d failed read(s)",
@@ -1054,13 +1125,16 @@ class CameraManager:
                 # Zone gate: a negative class only counts when its person stands inside a
                 # work zone and outside every ignore zone. A camera with no zone follows
                 # its own mode, so a grandfathered camera keeps alerting everywhere.
+                raw_detections = detections
                 detections = apply_zones(
                     detections,
                     entry.zones,
                     frame.shape[1],
                     frame.shape[0],
                     entry.zone_mode,
+                    entry.zone_gate_mode,
                 )
+                await self._note_visibility(entry, raw_detections)
                 entry.last_inference_ms = (time.perf_counter() - inference_started) * 1000
                 display_detections = self._filter_detections_for_display(
                     entry.enabled_classes, detections
@@ -1305,6 +1379,18 @@ class CameraManager:
         if interval <= 0:
             return base
         return min(settings.CAMERA_FRAME_STALE_CAP_SECONDS, max(base, 3 * interval))
+
+    @staticmethod
+    def _sync_health_threshold(entry: _CameraEntry) -> None:
+        """Health judges silence with the same number the running check uses.
+
+        Health kept its own fixed threshold while is_running followed the camera's own
+        cadence, so the two disagreed in both directions: a window where the API said
+        retrying and the badge said ok, and a slow camera called blind while it was still
+        delivering frames on time. One number, read from one place.
+        """
+        if entry.health is not None:
+            entry.health.stale_seconds = CameraManager._stale_after(entry)
 
     def active_count(self) -> int:
         return sum(1 for cid in self._entries if self.is_running(cid))

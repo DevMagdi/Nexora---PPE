@@ -163,9 +163,11 @@ def normalize_recipient(raw: str) -> str:
 
 
 def whatsapp_configured() -> bool:
+    # Every half stripped and required: a blank token with a valid recipient is not a channel, and
+    # a predicate that says otherwise is the lie the startup check exists to prevent.
     return bool(
-        settings.WHATSAPP_CLOUD_TOKEN
-        and settings.WHATSAPP_PHONE_NUMBER_ID
+        settings.WHATSAPP_CLOUD_TOKEN.strip()
+        and settings.WHATSAPP_PHONE_NUMBER_ID.strip()
         and configured_recipients()
     )
 
@@ -798,6 +800,7 @@ class WhatsAppCloudHandler(AlertHandler):
             occurred_at=occurred_at,
             confidence=violation.confidence,
             violation_id=violation.violation_id,
+            anchored=getattr(violation, "anchored", True),
         )
         values = {
             "alert_summary": f"مخالفة سلامة: {violation_label(violation.violation_type)}",
