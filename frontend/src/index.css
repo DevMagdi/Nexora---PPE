@@ -932,17 +932,17 @@
     display: block !important;
     margin: 0 !important;
     padding: 0 !important;
-    background: #fff !important;
+    background: var(--print-paper) !important;
   }
   .report-sheet {
     border: 0 !important;
     box-shadow: none !important;
-    background: #fff !important;
-    color: #000 !important;
+    background: var(--print-paper) !important;
+    color: var(--print-ink) !important;
     padding: 0 !important;
   }
   .report-sheet * {
-    color: #000 !important;
+    color: var(--print-ink) !important;
   }
   .report-sheet tr {
     page-break-inside: avoid;
