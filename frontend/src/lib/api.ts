@@ -15,8 +15,8 @@ import type {
   Site,
   SitePayload,
   SystemMeta,
+  RoleOption,
   UserAccount,
-  UserRole,
   Violation,
   ZoneKind,
   CameraZone,
@@ -152,15 +152,23 @@ export async function clearAlertSound(params: {
 export async function getUsers(): Promise<UserAccount[]> {
   return (await api.get("/auth/users")).data
 }
+/**
+ * The role catalogue belongs to the API so a role added there appears here without a
+ * frontend release. A deployment without the route answers 404 and the screen falls back.
+ */
+export async function getRoles(): Promise<RoleOption[]> {
+  return (await api.get("/auth/roles")).data
+}
 export async function createUser(
   username: string,
-  role: Exclude<UserRole, "admin">,
+  role: string,
+  siteId: number | null = null,
 ): Promise<IssuedAccount> {
-  return (await api.post("/auth/users", { username, role })).data
+  return (await api.post("/auth/users", { username, role, site_id: siteId })).data
 }
 export async function updateUser(
   id: number,
-  payload: { role?: Exclude<UserRole, "admin">; is_active?: boolean },
+  payload: { role?: string; is_active?: boolean; site_id?: number | null },
 ): Promise<UserAccount> {
   return (await api.patch(`/auth/users/${id}`, payload)).data
 }
