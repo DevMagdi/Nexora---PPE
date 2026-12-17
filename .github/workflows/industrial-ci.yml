@@ -98,8 +98,12 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - run: bash scripts/ci.sh docker
 
+  # The database and migration half of the deployed stack. The serving half - app, Caddy, the
+  # browser suite - is `scripts/ci.sh deployed-e2e` and is not in CI: it needs Model/ppe.pt
+  # provisioned, which is deliberately not in this repository. The stage emits a warning
+  # annotation saying so, so this job's green tick is not read as "the stack was verified".
   deployed:
-    name: Deployed stack
+    name: Deployed stack: database and migrations
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1

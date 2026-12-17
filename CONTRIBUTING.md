@@ -4,8 +4,10 @@ Keep changes within factories, construction sites, industrial workshops, warehou
 
 Report reproducible issues in [this repository](https://github.com/DevMagdi/Nexora---PPE/issues). Do not include real credentials, model artifacts, site databases or identifying evidence images in public reports.
 
-Before submitting a pull request, run the pipeline. It is defined once, in `scripts/ci.sh`, and
-CI calls the same stages instead of restating the commands:
+Before submitting a pull request, run the pipeline. Every check is defined once, in
+`scripts/ci.sh`, and CI calls the same stages without restating a check, a path list or a flag.
+The workflow still owns the toolchain (python and node versions, caches), the artifact paths it
+uploads, and the PostgreSQL service:
 
 ```bash
 scripts/ci.sh              # every stage, in the order CI runs them
