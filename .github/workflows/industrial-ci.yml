@@ -103,7 +103,7 @@ jobs:
   # provisioned, which is deliberately not in this repository. The stage emits a warning
   # annotation saying so, so this job's green tick is not read as "the stack was verified".
   deployed:
-    name: Deployed stack: database and migrations
+    name: "Deployed stack: database and migrations"
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
