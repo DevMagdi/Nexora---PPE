@@ -42,7 +42,8 @@ export function normaliseRoles(raw: unknown): RoleOption[] {
     list.push({
       key,
       label_ar: (entry.label_ar ?? "").trim() || key,
-      label_en: (entry.label_en ?? "").trim() || key,
+      // Never invent an English name for a role that has none: an empty one hides the field.
+      label_en: (entry.label_en ?? "").trim(),
       description_ar: (entry.description_ar ?? "").trim(),
     })
   }

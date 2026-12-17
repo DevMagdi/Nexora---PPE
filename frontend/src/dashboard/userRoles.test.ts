@@ -95,6 +95,20 @@ describe("role catalogue", () => {
     ])
   })
 
+  it("takes a catalogue that carries only the key and the Arabic name", () => {
+    // The shape the roles table actually holds: no English name, no description.
+    const roles = normaliseRoles([
+      { key: "admin", label_ar: "مدير النظام" },
+      { key: "hse", label_ar: "مسؤول السلامة (HSE)" },
+      { key: "site_manager", label_ar: "مدير المصنع" },
+    ])
+    expect(roles.map((role) => role.key)).toEqual(["admin", "hse", "site_manager"])
+    expect(roleLabel(roles, "hse")).toBe("مسؤول السلامة (HSE)")
+    // No invented English name: an empty one is what hides the field in the legend.
+    expect(roles.find((role) => role.key === "hse")?.label_en).toBe("")
+    expect(roleDescription(roles, "hse")).toBe("")
+  })
+
   it("falls back instead of throwing when the catalogue is not a list at all", () => {
     for (const broken of [{ roles: [] }, "<html></html>", null, undefined, 42])
       expect(normaliseRoles(broken)).toEqual(FALLBACK_ROLES)

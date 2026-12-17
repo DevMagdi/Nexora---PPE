@@ -548,9 +548,11 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
             <div key={option.key} className="rounded-lg border border-border p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span className="text-xs font-medium text-foreground">{option.label_ar}</span>
-                <span dir="ltr" className="latin text-[10px] text-muted-foreground">
-                  {option.label_en}
-                </span>
+                {option.label_en && (
+                  <span dir="ltr" className="latin text-[10px] text-muted-foreground">
+                    {option.label_en}
+                  </span>
+                )}
               </div>
               {roleDescription(catalogue, option.key) && (
                 <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">

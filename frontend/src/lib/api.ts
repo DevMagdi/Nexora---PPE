@@ -154,7 +154,9 @@ export async function getUsers(): Promise<UserAccount[]> {
 }
 /**
  * The role catalogue belongs to the API so a role added there appears here without a
- * frontend release. A deployment without the route answers 404 and the screen falls back.
+ * frontend release. The contract is what the backend actually holds: `key` and `label_ar`,
+ * with `label_en` and `description_ar` optional. A deployment without the route answers 404
+ * and the screen falls back to the three roles it ships with.
  */
 export async function getRoles(): Promise<RoleOption[]> {
   return (await api.get("/auth/roles")).data

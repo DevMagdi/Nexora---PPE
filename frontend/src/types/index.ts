@@ -1,9 +1,13 @@
 export type UserRole = "admin" | "supervisor" | "viewer"
-/** One entry of the role catalogue the API owns; new roles arrive here without a code change. */
+/**
+ * One entry of the role catalogue the API owns; new roles arrive here without a code change.
+ * Only what the backend actually has is required: the role key and its Arabic name. An
+ * English name and a description are optional, because the roles table does not carry them.
+ */
 export interface RoleOption {
   key: string
   label_ar: string
-  label_en: string
+  label_en?: string
   description_ar?: string | null
 }
 export type RangeKey = "24h" | "7d"
