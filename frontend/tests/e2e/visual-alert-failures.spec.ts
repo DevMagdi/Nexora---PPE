@@ -46,7 +46,10 @@ test("a failed alert is visible on the page a supervisor opens", async ({ page }
   await expect(page.getByText(/لا توجد رسالة معتمدة بهذه اللغة/)).toBeVisible()
   await expect(page.getByText(/24 hours passed/)).toHaveCount(0)
   // The list is shorter than the count, and says so.
-  await expect(page.getByText("يُعرض 2 من 3")).toBeVisible()
+  await expect(page.getByText("يُعرض تنبيهان من 3 في هذه القائمة؛ الأحدث أولًا.")).toBeVisible()
+  // The channel row is a name a supervisor reads, not the lowercase key behind it.
+  await expect(page.getByText("واتساب", { exact: true })).toBeVisible()
+  await expect(page.getByText("whatsapp", { exact: true })).toHaveCount(0)
   // Two Latin numerals joined by a slash reverse inside RTL and read as an impossible fraction,
   // so the running-of-total card joins them with a word instead.
   await expect(page.getByText(/\d+ \/ \d+/)).toHaveCount(0)

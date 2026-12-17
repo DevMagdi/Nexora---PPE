@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { TriangleAlert } from "lucide-react"
 import { getAlertFailures } from "@/lib/api"
-import { missedAlerts, missedLastWeek } from "@/lib/formatters"
+import { channelLabel, missedAlerts, missedLastWeek, shownOfTotal } from "@/lib/formatters"
 import { reasonLabel } from "@/alerts/reasons"
 
 /**
@@ -78,16 +78,14 @@ export default function AlertFailuresPanel({ canView }: { canView: boolean }) {
           )}
           {recent.length < lastWeek && (
             <p className="mt-1 text-[11px] text-muted-foreground">
-              يُعرض {recent.length} من {lastWeek} في هذه القائمة؛ الأحدث أولًا.
+              {shownOfTotal(recent.length, lastWeek)}
             </p>
           )}
           <ul className="mt-2 space-y-1 text-[11px]">
             {recent.slice(0, 5).map((row) => (
               <li key={row.id}>
                 <div className="flex flex-wrap items-center gap-x-2">
-                  <span className="latin font-medium" dir="ltr">
-                    {row.handler_type}
-                  </span>
+                  <span className="font-medium">{channelLabel(row.handler_type)}</span>
                   {row.camera && <span className="text-muted-foreground">{row.camera}</span>}
                 </div>
                 {/* Arabic for the code; the channel's own sentence is the tooltip, because it

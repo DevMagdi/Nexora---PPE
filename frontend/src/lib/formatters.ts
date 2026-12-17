@@ -62,15 +62,43 @@ export function missedAlerts(count: number): string {
 /** The same week before, and the noun that was missing from it entirely. */
 export function missedLastWeek(count: number): string {
   // The verb comes before the number here, so the number cannot be prefixed to the noun: the
-  // verb is chosen by the same count rule and the noun keeps its form.
+  // verb is chosen by the same count rule and the noun keeps its case. After كان the singular
+  // noun is accusative - «كان تنبيهًا واحدًا», not «كان تنبيه واحد».
   const verb = count >= 3 && count <= 10 ? "كانت" : "كان"
   const noun = countLabel(count, {
-    one: "تنبيه واحد",
+    one: "تنبيهًا واحدًا",
     two: "تنبيهان",
     few: "تنبيهات",
     many: "تنبيهًا",
   })
   return `${verb} ${noun} في الأسبوع السابق`
+}
+
+/** "showing 2 of 12": the shown count is a counted noun too, so it is spelled, not typed. */
+export function shownOfTotal(shown: number, total: number): string {
+  const noun = countLabel(shown, {
+    one: "تنبيه واحد",
+    two: "تنبيهان",
+    few: "تنبيهات",
+    many: "تنبيهًا",
+  })
+  return `يُعرض ${noun} من ${total} في هذه القائمة؛ الأحدث أولًا.`
+}
+
+/**
+ * The Arabic name of a channel, for a row a supervisor reads.
+ *
+ * The row rendered the raw key - lowercase `whatsapp` under a sentence that already wrote
+ * «تلجرام» - so one screen named the same channel two ways in two scripts.
+ */
+export function channelLabel(key: string): string {
+  const labels: Record<string, string> = {
+    telegram: "تلجرام",
+    whatsapp: "واتساب",
+    email: "البريد الإلكتروني",
+    webhook: "ويب هوك",
+  }
+  return labels[key] ?? key
 }
 
 /** The bell's own label: open alerts, counted, because it is read aloud by a screen reader. */

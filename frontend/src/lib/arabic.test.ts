@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest"
 import {
+  channelLabel,
   missedAlerts,
   missedLastWeek,
   openAlerts,
   processedEvents,
+  shownOfTotal,
   recordedViolations,
   violationCount,
 } from "./formatters"
@@ -53,7 +55,8 @@ describe("a counted noun carries its own verb and adjective", () => {
   })
 
   it("keeps the noun in the previous week's sentence", () => {
-    expect(missedLastWeek(1)).toBe("كان تنبيه واحد في الأسبوع السابق")
+    // After كان the singular noun is accusative: «كان تنبيهًا واحدًا», not «كان تنبيه واحد».
+    expect(missedLastWeek(1)).toBe("كان تنبيهًا واحدًا في الأسبوع السابق")
     expect(missedLastWeek(2)).toBe("كان تنبيهان في الأسبوع السابق")
     expect(missedLastWeek(5)).toBe("كانت 5 تنبيهات في الأسبوع السابق")
     expect(missedLastWeek(11)).toBe("كان 11 تنبيهًا في الأسبوع السابق")
@@ -65,6 +68,20 @@ describe("a counted noun carries its own verb and adjective", () => {
     expect(openAlerts(2)).toBe("تنبيهان مفتوحان")
     expect(openAlerts(4)).toBe("4 تنبيهات مفتوحة")
     expect(openAlerts(12)).toBe("12 تنبيهًا مفتوحًا")
+  })
+
+  it("spells the shown count instead of leaving raw digits under a careful headline", () => {
+    expect(shownOfTotal(2, 12)).toBe("يُعرض تنبيهان من 12 في هذه القائمة؛ الأحدث أولًا.")
+    expect(shownOfTotal(1, 9)).toBe("يُعرض تنبيه واحد من 9 في هذه القائمة؛ الأحدث أولًا.")
+    expect(shownOfTotal(5, 12)).toBe("يُعرض 5 تنبيهات من 12 في هذه القائمة؛ الأحدث أولًا.")
+  })
+
+  it("names a channel the way the sentence above it does", () => {
+    expect(channelLabel("telegram")).toBe("تلجرام")
+    expect(channelLabel("whatsapp")).toBe("واتساب")
+    expect(channelLabel("email")).toBe("البريد الإلكتروني")
+    expect(channelLabel("webhook")).toBe("ويب هوك")
+    expect(channelLabel("telegram")).not.toBe("telegram")
   })
 
   it("never leaves a masculine noun with a feminine demonstrative or a wrong verb", () => {
