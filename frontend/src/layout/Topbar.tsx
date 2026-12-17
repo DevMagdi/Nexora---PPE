@@ -89,7 +89,12 @@ export default function Topbar({
         </Button>
         <div className="hidden border-s border-border ps-4 text-start sm:block">
           <p className="latin text-xs text-foreground">{user.username}</p>
-          {/* The API owns the role names; this map only labels the three it ships with. */}
+          {/*
+            The API owns the role names and this map only labels the three the console ships
+            with, so the fallback is deliberate: an unknown role shows its own key rather than
+            a blank. Wiring the catalogue in here was considered and rejected, because the top
+            bar renders on every page and would add a request per page to serve one label.
+          */}
           <p className="mt-1 text-[10px] text-muted-foreground">
             {ROLE_LABEL[user.role] ?? user.role}
           </p>
