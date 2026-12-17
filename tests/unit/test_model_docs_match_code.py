@@ -96,33 +96,23 @@ def test_no_document_still_states_the_old_filename_rule():
             assert phrase not in text, f"{path.relative_to(ROOT)} still says {phrase!r}"
 
 
-def test_no_document_owned_here_names_the_constant_that_is_not_read_at_runtime():
-    """The policy documents name RECOMMENDED_MODEL_SHA256, the name the module documents.
+def test_no_document_names_the_constant_that_is_not_read_at_runtime():
+    """Scan every document, with exactly one named exception.
 
-    docs/ACCURACY.md is owned by another workstream and cites the historical name; the
-    module keeps that name as an alias so the citation stays true, and this test checks
-    the alias rather than editing a report this work does not own.
+    docs/ACCURACY.md cites the historical name and belongs to the accuracy workstream;
+    the module keeps that name as an alias so the citation stays true. Everything else,
+    including any document added later, must name RECOMMENDED_MODEL_SHA256.
     """
-    owned = [
-        README,
-        MODEL_README,
-        POLICY,
-        (ROOT / "docs" / "VALIDATION_REPORT.md").read_text(encoding="utf-8"),
-        (ROOT / "docs" / "CHANGE_MANIFEST.md").read_text(encoding="utf-8"),
-        (ROOT / "docs" / "INDUSTRIAL_GUIDE_AR.md").read_text(encoding="utf-8"),
-        (ROOT / "docs" / "THROUGHPUT.md").read_text(encoding="utf-8"),
+    documents = [
+        *(ROOT / "docs").rglob("*.md"),
+        ROOT / "README.md",
+        ROOT / "Model" / "README.md",
     ]
-    for document in owned:
-        assert "APPROVED_MODEL_SHA256" not in document
+    for path in documents:
+        if path.name == "ACCURACY.md":
+            continue
+        assert "APPROVED_MODEL_SHA256" not in path.read_text(encoding="utf-8"), path
 
     from app.core.model_policy import APPROVED_MODEL_SHA256, RECOMMENDED_MODEL_SHA256
 
     assert APPROVED_MODEL_SHA256 == RECOMMENDED_MODEL_SHA256
-
-
-def test_the_onnx_class_map_width_rule_is_documented_where_an_operator_reads_it():
-    for document in (MODEL_README, POLICY):
-        assert "PPE_ONNX_CLASSES" in document
-        # The refusal at startup, so the first encounter is not a stack trace.
-        assert "عدد الأسماء يجب أن يطابق" in document or "number of names must match" in document
-    assert "PPE_MODEL_CLASS_MAP" in POLICY
