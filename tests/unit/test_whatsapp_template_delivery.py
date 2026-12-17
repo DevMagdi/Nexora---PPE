@@ -308,10 +308,12 @@ async def test_a_rejected_template_is_classified_and_left_on_last_error(
     assert failure.retryable is False
     assert failure.code == 132001
     assert failure.template == "nexora_alert"
-    assert "القالب nexora_alert" in handler.last_error
-    assert "132001" in handler.last_error
+    assert handler.last_error_code == "no_template_for_language"
+    assert "nexora_alert" in handler.last_error_detail
+    assert "132001" in handler.last_error_detail
     # The log carries Meta's identifiers and never the token or the request body.
-    assert "code=132001" in caplog.text and "category=template" in caplog.text
+    assert "code=no_template_for_language" in caplog.text
+    assert "meta_code=132001" in caplog.text and "category=template" in caplog.text
     assert "fbtrace=Az8trace" in caplog.text
     assert "cloud-token" not in caplog.text
 
@@ -323,7 +325,8 @@ async def test_a_paused_template_is_not_retried(cloud_api, make_handler):
     assert await handler.send(_violation()) is False
     assert handler.last_failure.category == "template"
     assert handler.last_failure.retryable is False
-    assert "جودة" in handler.last_error
+    assert handler.last_error_code == "template_paused"
+    assert "low quality" in handler.last_error_detail
 
 
 async def test_a_rate_limit_is_retried_once_then_reported(cloud_api, make_handler, monkeypatch):
@@ -336,6 +339,7 @@ async def test_a_rate_limit_is_retried_once_then_reported(cloud_api, make_handle
     assert await handler.send(_violation()) is False
     assert handler.last_failure.category == "transient"
     assert handler.last_failure.retryable is True
+    assert handler.last_error_code == "rate_limited"
     assert len(cloud_api.messages()) == 2  # the first refusal, then one more attempt
 
 
@@ -350,7 +354,8 @@ async def test_a_closed_window_without_a_template_names_the_missing_template(
 
     assert await handler.send(_violation()) is False
     assert handler.last_failure.category == "config"
-    assert "قالب" in handler.last_error
+    assert handler.last_error_code == "outside_service_window"
+    assert "template" in handler.last_error_detail
     # The free-form path is what ran, so no template was sent.
     assert cloud_api.messages()[0]["type"] == "text"
 
@@ -383,7 +388,7 @@ async def test_a_failed_photo_upload_still_delivers_the_alert_and_says_why(
 
     assert sent is True
     assert cloud_api.messages()[0]["template"]["name"] == "nexora_alert"
-    assert "code=131053" in caplog.text
+    assert "meta_code=131053" in caplog.text
     # The alert itself went out, so nothing is left claiming it failed.
     assert handler.last_error is None
 
@@ -419,7 +424,7 @@ async def test_an_unconfigured_channel_records_why_it_sent_nothing(cloud_api, ma
 
     assert await handler.send(_violation()) is False
     assert handler.last_failure.category == "config"
-    assert "غير مهيأ" in handler.last_error
+    assert handler.last_error_code == "not_configured"
     assert cloud_api.requests == []
 
 
@@ -519,6 +524,7 @@ async def test_a_network_error_is_recorded_and_not_retried(cloud_api, make_handl
     failure = handler.last_failure
     assert failure.category == "transient"
     assert failure.retryable is True  # worth another try later, by a human or a scheduler
+    assert handler.last_error_code == "network_error"
     assert whatsapp.should_retry(failure) is False  # but not by this handler, right now
 
 
@@ -528,7 +534,11 @@ def test_should_retry_only_a_refusal_that_came_back_as_a_response():
     refused = whatsapp.classify_error(400, {"error": {"code": 130429}})
     rejected = whatsapp.classify_error(400, {"error": {"code": 132001}})
     unreachable = whatsapp.DeliveryFailure(
-        category="transient", retryable=True, message_ar="…", detail="ConnectError"
+        code_name="network_error",
+        category="transient",
+        retryable=True,
+        reason_en="the request to Meta could not be completed",
+        detail="ConnectError",
     )
 
     assert whatsapp.should_retry(refused) is True
@@ -655,3 +665,63 @@ async def test_a_health_notice_without_detail_reads_as_one_sentence(cloud_api, m
 
     parameters = cloud_api.messages()[0]["template"]["components"][0]["parameters"]
     assert parameters[0]["text"] == "عاد بث الكاميرا"
+
+
+# ---------------------------------------------------------------------------
+# The pair the alert log and the screen read
+# ---------------------------------------------------------------------------
+
+# The alert path's codes, plus the four this channel proposed to it. A WhatsApp refusal
+# that is none of these would reach the screen as an untranslated code.
+AGREED_CODES = {
+    "no_template_for_language",
+    "chat_not_found",
+    "outside_service_window",
+    "auth_failed",
+    "rate_limited",
+    "media_too_large",
+    "network_error",
+    "not_configured",
+    "handler_raised",
+    "handler_failed",
+    "template_mismatch",
+    "template_paused",
+    "recipient_unreachable",
+    "account_restricted",
+}
+
+
+def test_every_refusal_feeds_a_code_the_screen_can_translate():
+    import app.alerts.whatsapp_handler as whatsapp
+
+    produced = {entry[0] for entry in whatsapp._ERROR_CODES.values()}
+    produced |= {
+        whatsapp._UNKNOWN_CODE[0],
+        whatsapp._SERVER_ERROR[0],
+        whatsapp._UNREACHABLE[0],
+    }
+    assert produced <= AGREED_CODES, f"codes with no translation: {produced - AGREED_CODES}"
+
+
+async def test_the_refusal_feeds_the_code_column_and_the_english_detail(cloud_api, make_handler):
+    """`error_msg` takes the code and `error_detail` the sentence: one author each."""
+    cloud_api.message_replies = [_graph_error(132001, "Template name does not exist")]
+    handler = make_handler()
+
+    await handler.send(_violation())
+
+    assert handler.last_error_code == "no_template_for_language"
+    detail = handler.last_error_detail
+    assert detail.startswith("WhatsApp refused the message:")
+    assert "nexora_alert" in detail and "WhatsApp code 132001" in detail
+    assert "trace Az8trace" in detail
+    # `last_error` is the detail, not the code, so a caller cannot put a sentence into the
+    # column the screen translates.
+    assert handler.last_error == detail
+
+
+async def test_a_successful_send_feeds_neither_column(cloud_api, make_handler):
+    handler = make_handler()
+
+    assert await handler.send(_violation()) is True
+    assert handler.last_error_code is None and handler.last_error_detail is None

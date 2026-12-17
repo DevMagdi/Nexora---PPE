@@ -249,64 +249,173 @@ class AlertTemplate:
 
 
 # ---------------------------------------------------------------------------
-# What went wrong, in the terms someone can act on
+# What went wrong, in the terms the alert log and the screen use
 # ---------------------------------------------------------------------------
+#
+# `alert_log.error_msg` holds one of these codes and nothing else: the screen translates
+# the code, so a channel that writes its own sentence into that column is a second author
+# of the same column, and the screen ends up showing a raw English string in an Arabic
+# page. The channel's own words go in `error_detail`, in English, for the log and the
+# tooltip.
+#
+# Meta's error codes, grouped by who has to fix the problem. Reading `code` and
+# `error_data.details` rather than the HTTP status is what Meta recommends, because a 400
+# covers everything from an expired token to a template paused for low quality.
+#
+# Four codes here are not in the alert path's original list and are proposed to it,
+# because a WhatsApp failure that is one of these cannot be expressed by the others:
+# `template_mismatch`, `template_paused`, `recipient_unreachable`, `account_restricted`.
 
 FailureCategory = Literal["template", "config", "recipient", "account", "transient"]
 
-# Meta's error codes, grouped by who has to fix the problem. Reading `code` and
-# `error_data.details` rather than the HTTP status is what Meta recommends, because a
-# 400 covers everything from "wrong token" to "template paused for low quality".
-# The third element is what an operator reads: what happened, in one Arabic sentence.
-_ERROR_CODES: dict[int, tuple[FailureCategory, bool, str]] = {
+_ERROR_CODES: dict[int, tuple[str, FailureCategory, bool, str]] = {
     # The approved template and this payload are not the same shape, or it is not approved.
-    132000: ("template", False, "عدد المتغيرات المرسلة لا يطابق عدد المتغيرات في القالب"),
-    132001: ("template", False, "القالب غير موجود بهذه اللغة أو لم يُعتمد بعد"),
-    132005: ("template", False, "نص القالب المترجم أطول من المسموح"),
-    132007: ("template", False, "محتوى القالب مخالف لسياسة واتساب"),
-    132012: ("template", False, "صيغة المتغيرات لا تطابق صيغة القالب"),
-    132015: ("template", False, "القالب موقوف مؤقتًا بسبب جودة منخفضة، فلا يُرسل"),
-    132016: ("template", False, "القالب معطّل نهائيًا بعد تكرار الإيقاف، ويلزم قالب جديد"),
-    132018: ("template", False, "خطأ في التحقق من متغيرات القالب"),
+    132001: (
+        "no_template_for_language",
+        "template",
+        False,
+        "the template does not exist in this language or is not approved yet",
+    ),
+    132000: (
+        "template_mismatch",
+        "template",
+        False,
+        "the number of variables sent does not match the approved template",
+    ),
+    132005: (
+        "template_mismatch",
+        "template",
+        False,
+        "the translated template text is longer than Meta allows",
+    ),
+    132007: (
+        "template_mismatch",
+        "template",
+        False,
+        "the template content violates a WhatsApp policy",
+    ),
+    132012: (
+        "template_mismatch",
+        "template",
+        False,
+        "the variable format does not match the approved template",
+    ),
+    132018: (
+        "template_mismatch",
+        "template",
+        False,
+        "Meta rejected the template variables during validation",
+    ),
+    132015: (
+        "template_paused",
+        "template",
+        False,
+        "the template is paused for low quality and cannot be sent",
+    ),
+    132016: (
+        "template_paused",
+        "template",
+        False,
+        "the template is permanently disabled after repeated pausing, and a new one is needed",
+    ),
     # Our own configuration: the message was never going to be accepted.
     131047: (
+        "outside_service_window",
         "config",
         False,
-        "مرت أكثر من 24 ساعة على آخر رسالة من المشرف، ولا يوجد قالب معتمد يُرسل بدلًا منها",
+        "more than 24 hours have passed since the supervisor last wrote, and no approved "
+        "template is configured",
     ),
-    131008: ("config", False, "حقل مطلوب ناقص في الطلب"),
-    131009: ("config", False, "قيمة أحد الحقول غير صالحة"),
-    100: ("config", False, "طلب غير صالح"),
-    190: ("config", False, "توكن واتساب منتهي أو غير صالح، ويلزم تجديده"),
+    131008: ("handler_failed", "config", False, "a required field is missing from the request"),
+    131009: ("handler_failed", "config", False, "a field value is not valid"),
+    100: ("handler_failed", "config", False, "the request is not valid"),
+    190: (
+        "auth_failed",
+        "config",
+        False,
+        "the WhatsApp access token is expired or not valid, and needs renewing",
+    ),
     # The recipient's side.
-    131026: ("recipient", False, "الرقم ليس على واتساب أو نسخة واتساب عليه قديمة"),
-    131050: ("recipient", False, "المستلم أوقف رسائل التسويق من هذا الرقم"),
-    130403: ("recipient", False, "الرقم حظر رقم المصنع على واتساب"),
+    131026: (
+        "recipient_unreachable",
+        "recipient",
+        False,
+        "the number is not on WhatsApp, or its WhatsApp version is too old",
+    ),
+    131050: (
+        "recipient_unreachable",
+        "recipient",
+        False,
+        "the recipient has stopped marketing messages from this number",
+    ),
+    130403: (
+        "recipient_unreachable",
+        "recipient",
+        False,
+        "the recipient has blocked the factory number on WhatsApp",
+    ),
     # The business account.
-    131042: ("account", False, "مشكلة في طريقة الدفع الخاصة بحساب واتساب"),
-    131031: ("account", False, "حساب واتساب للأعمال موقوف أو مقيّد"),
-    368: ("account", False, "حساب واتساب للأعمال مقيّد لمخالفة سياسة"),
-    # Worth another attempt later.
-    130429: ("transient", True, "تم الوصول إلى حد الإرسال، ويعاد بعد قليل"),
-    131056: ("transient", True, "رسائل كثيرة لنفس الرقم في وقت قصير، ويعاد بعد قليل"),
-    131000: ("transient", True, "خطأ غير معروف من ميتا، ويعاد"),
-    131016: ("transient", True, "خدمة ميتا غير متاحة مؤقتًا، ويعاد"),
-    133004: ("transient", True, "خدمة ميتا غير متاحة مؤقتًا، ويعاد"),
-    131057: ("transient", True, "حساب واتساب في وضع الصيانة، ويعاد"),
+    131042: (
+        "account_restricted",
+        "account",
+        False,
+        "the WhatsApp Business account has a payment problem",
+    ),
+    131031: (
+        "account_restricted",
+        "account",
+        False,
+        "the WhatsApp Business account is restricted or disabled",
+    ),
+    368: (
+        "account_restricted",
+        "account",
+        False,
+        "the WhatsApp Business account is restricted for a policy violation",
+    ),
+    # Worth another attempt.
+    130429: (
+        "rate_limited",
+        "transient",
+        True,
+        "the sending limit for this phone number has been reached",
+    ),
+    131056: (
+        "rate_limited",
+        "transient",
+        True,
+        "too many messages were sent to the same number in a short time",
+    ),
+    131000: ("network_error", "transient", True, "Meta reported an unknown error"),
+    131016: ("network_error", "transient", True, "Meta's service is temporarily unavailable"),
+    133004: ("network_error", "transient", True, "Meta's service is temporarily unavailable"),
+    131057: ("network_error", "transient", True, "the WhatsApp Business account is in maintenance"),
+    131053: (
+        "media_too_large",
+        "transient",
+        True,
+        "the media used in the message could not be uploaded",
+    ),
 }
 
-_UNKNOWN_CODE = ("transient", True, "رفضت ميتا الرسالة بسبب غير معروف في جدول الأخطاء")
-_SERVER_ERROR = ("transient", True, "خلل مؤقت في خدمة ميتا، ويعاد")
-_UNREACHABLE = ("transient", True, "تعذّر الوصول إلى خدمة ميتا من هذا الخادم")
+_UNKNOWN_CODE = (
+    "handler_failed",
+    "transient",
+    True,
+    "Meta refused the message with an error code our table does not know",
+)
+_SERVER_ERROR = ("network_error", "transient", True, "Meta's service returned an error")
+_UNREACHABLE = ("network_error", "transient", True, "the request to Meta could not be completed")
 
 
 @dataclass(frozen=True)
 class DeliveryFailure:
-    """One refusal, in the terms the operator and the log need it."""
+    """One refusal: the code the screen translates, and the sentence the log keeps."""
 
+    code_name: str
     category: FailureCategory
     retryable: bool
-    message_ar: str
+    reason_en: str
     code: int | None = None
     detail: str = ""
     http_status: int | None = None
@@ -315,9 +424,13 @@ class DeliveryFailure:
 
     def log_message(self) -> str:
         """A developer line: no token, no request body, Meta's own identifiers."""
-        parts = [f"category={self.category}", f"retryable={self.retryable}"]
+        parts = [
+            f"code={self.code_name}",
+            f"category={self.category}",
+            f"retryable={self.retryable}",
+        ]
         if self.code is not None:
-            parts.append(f"code={self.code}")
+            parts.append(f"meta_code={self.code}")
         if self.http_status is not None:
             parts.append(f"http={self.http_status}")
         if self.template:
@@ -328,11 +441,21 @@ class DeliveryFailure:
             parts.append(f"fbtrace={self.fbtrace_id}")
         return " ".join(parts)
 
-    def alert_log_message(self) -> str:
-        """One line for `alert_log.error_msg`: what failed, and the code to look up."""
-        code = f" (كود ميتا {self.code})" if self.code is not None else ""
-        where = f"القالب {self.template}: " if self.template else ""
-        return f"{where}{self.message_ar}{code}"
+    def alert_log_detail(self) -> str:
+        """English, one line, for `alert_log.error_detail` and the tooltip.
+
+        The code carries the meaning; this carries the identifiers someone needs to act:
+        which template, which Meta code, which trace.
+        """
+        identifiers = []
+        if self.template:
+            identifiers.append(f"template {self.template}")
+        if self.code is not None:
+            identifiers.append(f"WhatsApp code {self.code}")
+        if self.fbtrace_id:
+            identifiers.append(f"trace {self.fbtrace_id}")
+        sentence = f"WhatsApp refused the message: {self.reason_en}"
+        return f"{sentence} ({', '.join(identifiers)})" if identifiers else sentence
 
 
 # The last refusal of the send running in this task, not of the handler object.
@@ -365,14 +488,15 @@ def classify_error(
         trace = str(raw_trace) if raw_trace else None
 
     if status is not None and status >= 500:
-        category, retryable, message = _SERVER_ERROR
+        code_name, category, retryable, reason = _SERVER_ERROR
     else:
-        category, retryable, message = _ERROR_CODES.get(code, _UNKNOWN_CODE)
+        code_name, category, retryable, reason = _ERROR_CODES.get(code, _UNKNOWN_CODE)
 
     return DeliveryFailure(
+        code_name=code_name,
         category=category,
         retryable=retryable,
-        message_ar=message,
+        reason_en=reason,
         code=code,
         detail=detail,
         http_status=status,
@@ -471,9 +595,22 @@ class WhatsAppCloudHandler(AlertHandler):
         return _last_failure.get()
 
     @property
-    def last_error(self) -> str | None:
+    def last_error_code(self) -> str | None:
+        """One of the alert path's codes, for `alert_log.error_msg`. The screen translates it."""
         failure = _last_failure.get()
-        return failure.alert_log_message() if failure is not None else None
+        return failure.code_name if failure is not None else None
+
+    @property
+    def last_error_detail(self) -> str | None:
+        """English, for `alert_log.error_detail`: the log line and the tooltip."""
+        failure = _last_failure.get()
+        return failure.alert_log_detail() if failure is not None else None
+
+    @property
+    def last_error(self) -> str | None:
+        """The detail. Kept so a caller that writes `last_error` into the detail column
+        keeps working; the code column takes `last_error_code`."""
+        return self.last_error_detail
 
     # -- plumbing ---------------------------------------------------------
 
@@ -561,9 +698,10 @@ class WhatsAppCloudHandler(AlertHandler):
             # The exception type is the safe diagnostic: the message text can carry the
             # URL, and the URL carries the phone number id.
             return False, DeliveryFailure(
-                category=_UNREACHABLE[0],
-                retryable=_UNREACHABLE[1],
-                message_ar=_UNREACHABLE[2],
+                code_name=_UNREACHABLE[0],
+                category=_UNREACHABLE[1],
+                retryable=_UNREACHABLE[2],
+                reason_en=_UNREACHABLE[3],
                 detail=type(exc).__name__,
                 template=template,
             )
@@ -590,9 +728,11 @@ class WhatsAppCloudHandler(AlertHandler):
         if not self._token or not self._phone_id or not self._recipients:
             self._fail(
                 DeliveryFailure(
+                    code_name="not_configured",
                     category="config",
                     retryable=False,
-                    message_ar="واتساب غير مهيأ: التوكن أو رقم الهاتف أو المستلم ناقص",
+                    reason_en="WhatsApp is not configured: the token, the phone number id "
+                    "or the recipients are missing",
                 )
             )
             return False
