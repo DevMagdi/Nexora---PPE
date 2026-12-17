@@ -3,32 +3,6 @@ import { getErrorMessage } from "@/lib/utils"
 import type { RoleOption, Site } from "@/types"
 
 /**
- * The roles the console knows about before the API answers. The screen reads the
- * catalogue from the API; this is only what it falls back to when the deployment
- * has no catalogue route yet, so a new role never needs a frontend release.
- */
-export const FALLBACK_ROLES: RoleOption[] = [
-  {
-    key: "admin",
-    label_ar: "مدير النظام",
-    label_en: "Administrator",
-    description_ar: "يدير الحسابات والمواقع والكاميرات، ويرى كل المواقع.",
-  },
-  {
-    key: "supervisor",
-    label_ar: "مشرف السلامة",
-    label_en: "Safety supervisor",
-    description_ar: "يشغّل المصادر ويعالج التنبيهات داخل المواقع المسموحة له.",
-  },
-  {
-    key: "viewer",
-    label_ar: "مشاهد",
-    label_en: "Viewer",
-    description_ar: "يقرأ الأحداث والتقارير دون أي تغيير.",
-  },
-]
-
-/**
  * Whether the catalogue answered with something that is not a list of roles at all. The route
  * wraps its list in {roles: [...]}, so the wrapper has to be unwrapped before judging it.
  */
@@ -46,7 +20,10 @@ export function normaliseRoles(raw: unknown): RoleOption[] {
   // The route answers {roles: [...]}; a bare list is accepted for stubs and older builds.
   const payload =
     Array.isArray(raw) || !raw || typeof raw !== "object" ? raw : (raw as { roles?: unknown }).roles
-  if (!Array.isArray(payload)) return FALLBACK_ROLES
+  // Not a list is not a catalogue. An empty answer is shown as an empty catalogue with the
+  // reason beside it, because a three-role list served silently under a stale name is a screen
+  // that lies about what the installation has.
+  if (!Array.isArray(payload)) return []
   const seen = new Set<string>()
   const list: RoleOption[] = []
   for (const entry of payload as RoleOption[]) {
@@ -62,9 +39,6 @@ export function normaliseRoles(raw: unknown): RoleOption[] {
       assignable: typeof entry.assignable === "boolean" ? entry.assignable : undefined,
     })
   }
-  if (!list.length) return FALLBACK_ROLES
-  // The administrator role always exists; a catalogue that forgets it must not hide it.
-  if (!seen.has("admin")) list.unshift(FALLBACK_ROLES[0])
   return list
 }
 

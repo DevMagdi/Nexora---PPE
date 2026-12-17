@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
   NEGATIVE_LABELS,
-  ROLE_LABEL,
   RULE_LABEL,
   SITE_LABEL,
   classLabel,
@@ -13,17 +12,8 @@ import {
 import { resolveFrameUrl } from "@/lib/api"
 
 describe("industrial vocabulary", () => {
-  it("exposes only the five equipment rules and the six site roles", () => {
+  it("exposes only the five equipment rules and the site kinds", () => {
     expect(Object.keys(RULE_LABEL)).toEqual(["helmet", "vest", "gloves", "boots", "goggles"])
-    // Named after the jobs a site actually has, and every one carries a label a person reads.
-    expect(Object.keys(ROLE_LABEL)).toEqual([
-      "admin",
-      "supervisor",
-      "hse",
-      "site_manager",
-      "contractor",
-      "viewer",
-    ])
     expect(Object.keys(SITE_LABEL)).toEqual([
       "factory",
       "construction",

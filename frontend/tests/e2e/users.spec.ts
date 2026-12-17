@@ -461,11 +461,16 @@ test("a catalogue that answers with something other than a list is reported, not
   page,
 }) => {
   await openUsers(page, { catalogue: "<html>oops</html>" })
-  // The page still works on the three roles it knows, and says the answer was unreadable.
-  const legend = page.getByRole("region", { name: "الأدوار وما يسمح به كل دور" })
-  await expect(legend.getByText("مدير النظام", { exact: true })).toBeVisible()
+  // The screen says the answer was unreadable and offers no roles, rather than quietly serving
+  // a remembered list under a name the server does not use.
   await expect(page.getByText("تعذّر تحميل قائمة الأدوار")).toBeVisible()
+  const legend = page.getByRole("region", { name: "الأدوار وما يسمح به كل دور" })
+  await expect(legend.getByText("مدير النظام", { exact: true })).toHaveCount(0)
+  // The row keeps the role it already had, and the select offers nothing to change it to.
   await expect(page.getByLabel("دور shift.supervisor")).toHaveValue("supervisor")
+  await expect(page.getByLabel("دور shift.supervisor")).toBeDisabled()
+  // The stale name is nowhere on the screen: the server's name is the only one.
+  await expect(page.getByText("مشرف السلامة")).toHaveCount(0)
 })
 
 test("a confined account still reads as confined when the site list is unavailable", async ({
@@ -498,4 +503,22 @@ test("a confined account still reads as confined when the site list is unavailab
   await expect(scope).toHaveValue("2")
   await expect(scope.locator("option:checked")).toHaveText("موقع رقم 2")
   await expect(scope.locator("option:checked")).not.toHaveText("كل المواقع")
+})
+
+test("the top bar asks for the catalogue once, not once per screen", async ({ page }) => {
+  // The top bar renders above the content, not inside a router outlet, so it mounts once for
+  // the session. This pins that: three navigations, one request, shared with the users screen
+  // by the query cache. If the bar ever moves inside an outlet this fails instead of quietly
+  // costing a round trip on every click.
+  const asked: string[] = []
+  await mockApi(page)
+  page.on("request", (request) => {
+    if (request.url().includes("/auth/roles")) asked.push(request.url())
+  })
+  await page.goto("/")
+  await navigate(page, "المصانع والمواقع")
+  await navigate(page, "المستخدمون والأدوار")
+  await navigate(page, "نظرة عامة")
+  await page.waitForTimeout(500)
+  expect(asked).toHaveLength(1)
 })

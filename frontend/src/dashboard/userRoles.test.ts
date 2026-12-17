@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest"
 import {
-  FALLBACK_ROLES,
   activationSentence,
   assignableRoles,
   canEditAccount,
@@ -39,19 +38,17 @@ function httpError(status: number, detail?: string) {
 }
 
 describe("role catalogue", () => {
-  it("falls back to the three roles the console ships with when the API has no catalogue", () => {
-    expect(normaliseRoles(undefined).map((role) => role.key)).toEqual([
-      "admin",
-      "supervisor",
-      "viewer",
-    ])
-    expect(normaliseRoles([])).toEqual(FALLBACK_ROLES)
+  it("serves an empty catalogue rather than a remembered one", () => {
+    // A three-role list served silently under a stale name is a screen that lies about what the
+    // installation has. No answer yet, and no catalogue, both mean no roles.
+    expect(normaliseRoles(undefined)).toEqual([])
+    expect(normaliseRoles([])).toEqual([])
   })
 
   it("uses a catalogue the API sends, in its order, without inventing roles", () => {
     const api: RoleOption[] = [
       { key: "admin", label_ar: "مدير النظام", label_en: "Administrator" },
-      { key: "supervisor", label_ar: "مشرف السلامة", label_en: "Safety supervisor" },
+      { key: "supervisor", label_ar: "مشرف الموقع", label_en: "Safety supervisor" },
       { key: "viewer", label_ar: "مشاهد", label_en: "Viewer" },
       { key: "auditor", label_ar: "مراجع", label_en: "Auditor", description_ar: "يقرأ السجلات." },
     ]
@@ -81,7 +78,7 @@ describe("role catalogue", () => {
   it("offers the least privileged role first when creating an account", () => {
     const roles = normaliseRoles([
       { key: "admin", label_ar: "مدير النظام", label_en: "Administrator" },
-      { key: "supervisor", label_ar: "مشرف السلامة", label_en: "Safety supervisor" },
+      { key: "supervisor", label_ar: "مشرف الموقع", label_en: "Safety supervisor" },
       { key: "viewer", label_ar: "مشاهد", label_en: "Viewer" },
       { key: "auditor", label_ar: "مراجع", label_en: "Auditor" },
     ])
@@ -90,10 +87,8 @@ describe("role catalogue", () => {
       "supervisor",
       "auditor",
     ])
-    expect(createRoleOptions(normaliseRoles(undefined)).map((role) => role.key)).toEqual([
-      "viewer",
-      "supervisor",
-    ])
+    // Nothing to offer before the catalogue answers: an empty list, not a guessed one.
+    expect(createRoleOptions(normaliseRoles(undefined))).toEqual([])
   })
 
   it("reads the wrapped payload the real route answers with", () => {
@@ -139,16 +134,18 @@ describe("role catalogue", () => {
     expect(catalogueIsBroken({ nope: 1 })).toBe(true)
   })
 
-  it("falls back instead of throwing when the catalogue is not a list at all", () => {
+  it("returns nothing instead of throwing when the catalogue is not a list at all", () => {
     for (const broken of [{ roles: [] }, "<html></html>", null, undefined, 42])
-      expect(normaliseRoles(broken)).toEqual(FALLBACK_ROLES)
+      expect(normaliseRoles(broken)).toEqual([])
   })
 
-  it("keeps the administrator role even when the catalogue forgets it", () => {
+  it("does not invent the administrator when the catalogue leaves it out", () => {
+    // The catalogue is the whole truth about what exists; adding a role here would be the
+    // console answering a question it asked the server.
     const roles = normaliseRoles([
-      { key: "supervisor", label_ar: "مشرف السلامة", label_en: "Safety supervisor" },
+      { key: "supervisor", label_ar: "مشرف الموقع", label_en: "Site supervisor" },
     ])
-    expect(roles[0].key).toBe("admin")
+    expect(roles.map((role) => role.key)).toEqual(["supervisor"])
     expect(assignableRoles(roles).map((role) => role.key)).toEqual(["supervisor"])
   })
 
@@ -167,13 +164,17 @@ describe("role catalogue", () => {
 })
 
 describe("confirmations name the person and the change", () => {
-  const roles = normaliseRoles(undefined)
+  const roles = normaliseRoles([
+    { key: "admin", label_ar: "مدير النظام" },
+    { key: "supervisor", label_ar: "مشرف الموقع" },
+    { key: "viewer", label_ar: "مشاهد" },
+  ])
 
   it("states the old role, the new role and the session consequence", () => {
     const sentence = roleChangeSentence("shift.supervisor", "viewer", "supervisor", roles)
     expect(sentence).toContain("shift.supervisor")
     expect(sentence).toContain("مشاهد")
-    expect(sentence).toContain("مشرف السلامة")
+    expect(sentence).toContain("مشرف الموقع")
     expect(sentence).toContain("جلساته")
   })
 

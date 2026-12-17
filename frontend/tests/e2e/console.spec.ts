@@ -147,13 +147,15 @@ test("site settings and role provisioning expose only industrial options", async
   await navigate(page, "المستخدمون والأدوار")
   await page.getByRole("button", { name: "إضافة مستخدم" }).click()
   await page.getByLabel("اسم المستخدم", { exact: true }).fill("shift.viewer")
-  // The two roles this console ships with, in least-privilege order, and never an admin.
-  // A catalogue the API adds later is allowed to appear beside them.
+  // The roles the server names, in least-privilege order, and never an admin: the screen keeps
+  // no list of its own, so what it offers is what GET /auth/roles answered.
   const offered = await page
     .getByLabel("الدور", { exact: true })
     .locator("option")
     .allTextContents()
-  expect(offered.slice(0, 2)).toEqual(["مشاهد", "مشرف السلامة"])
+  // Least privilege first, admin never, and the four middle roles in the order the catalogue
+  // sends them.
+  expect(offered).toEqual(["مشاهد", "مشرف الموقع", "مسؤول السلامة (HSE)", "مدير المصنع", "مقاول"])
   expect(offered).not.toContain("مدير النظام")
   await page.getByRole("button", { name: "إصدار الحساب" }).click()
   await expect(page.getByRole("heading", { name: "بيانات الدخول المؤقتة" })).toBeVisible()

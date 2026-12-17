@@ -2,7 +2,10 @@ import { Bell, LogOut, Menu, RefreshCw, Volume2, VolumeX } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { setAudioEnabled, useAudioEnabled } from "@/alerts/useAlertAudio"
 import { canDo } from "@/lib/capabilities"
-import { ROLE_LABEL, num, openAlerts, tabLabel } from "@/lib/formatters"
+import { useQuery } from "@tanstack/react-query"
+import { num, openAlerts, tabLabel } from "@/lib/formatters"
+import { getRoles } from "@/lib/api"
+import { normaliseRoles, roleLabel } from "@/dashboard/userRoles"
 import type { MeResponse, TabKey } from "@/types"
 
 export default function Topbar({
@@ -26,6 +29,9 @@ export default function Topbar({
   onEvents: () => void
   onLogout: () => void
 }) {
+  // One cached request shared with the users screen: react-query keys it the same way, so the
+  // top bar costs no extra call on a page that already asked.
+  const catalogue = useQuery({ queryKey: ["roles"], queryFn: getRoles, staleTime: 300_000 })
   const audioOn = useAudioEnabled()
   return (
     <header className="topbar">
@@ -90,9 +96,12 @@ export default function Topbar({
         </Button>
         <div className="hidden border-s border-border ps-4 text-start sm:block">
           <p className="latin text-xs text-foreground">{user.username}</p>
-          {/* Every role the API has is in this map, and a test keeps the two in step: a raw
-              key here would be a second opinion about what a role is called. */}
-          <p className="mt-1 text-[10px] text-muted-foreground">{ROLE_LABEL[user.role]}</p>
+          {/* The catalogue the users list reads, and the same helper: one place names a role.
+              A second map here is how the top bar said «مشرف السلامة» over a list that said
+              «مشرف الموقع». While it loads, the line says nothing rather than something wrong. */}
+          <p className="mt-1 text-[10px] text-muted-foreground">
+            {catalogue.isSuccess ? roleLabel(normaliseRoles(catalogue.data), user.role) : ""}
+          </p>
         </div>
         <Button variant="ghost" size="icon" onClick={onLogout} aria-label="تسجيل الخروج">
           <LogOut />
