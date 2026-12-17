@@ -55,7 +55,24 @@ class _BotApiStandIn:
                     )
                     return
                 if method == "getUpdates":
-                    self._answer(200, {"ok": True, "result": []})
+                    self._answer(
+                        200,
+                        {
+                            "ok": True,
+                            "result": [
+                                {
+                                    "update_id": 1,
+                                    "message": {
+                                        "message_id": 9,
+                                        "date": 1766000000,
+                                        "text": "/start",
+                                        "from": {"first_name": "Site Supervisor"},
+                                        "chat": {"id": 4242, "type": "private"},
+                                    },
+                                }
+                            ],
+                        },
+                    )
                     return
                 payload = json.loads(raw) if raw[:1] == b"{" else {}
                 chat_id = str(payload.get("chat_id", ""))
@@ -238,3 +255,30 @@ def test_the_evidence_time_is_iso():
 
     rendered = _iso(int(datetime(2026, 12, 17, 9, 5, tzinfo=UTC).timestamp()))
     assert rendered.startswith("2026-12-17")
+
+
+async def test_a_chat_id_can_be_discovered_from_the_bots_own_updates(tmp_path, monkeypatch):
+    """The installer presses Start; the bot knows the chat id, nobody has to type it."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "TELEGRAM_TIMEOUT_SECONDS", 5.0)
+    stand_in = _BotApiStandIn()
+    from scripts.prove_telegram_delivery import run_probe
+
+    evidence = await run_probe(
+        token=TOKEN,
+        chat_ids=[],
+        frames_dir=str(tmp_path),
+        frame=None,
+        evidence_dir=str(tmp_path / "evidence"),
+        api_base=stand_in.base_url,
+        discover_chat=True,
+        check_failure=False,
+        db_url=None,
+    )
+    stand_in.close()
+
+    assert evidence["discovered_chat"] == str(GOOD_CHAT)
+    assert evidence["chats"][0]["chat_id"] == str(GOOD_CHAT)
+    assert evidence["delivery"]["delivered"] is True
+    assert evidence["delivery"]["message_id"] is not None

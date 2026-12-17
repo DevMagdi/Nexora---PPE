@@ -103,6 +103,23 @@ async def _bot_api(client: httpx.AsyncClient, base: str, token: str, method: str
     return answer
 
 
+async def _discover_chat_id(client: httpx.AsyncClient, base: str, token: str) -> str | None:
+    """The newest chat that has messaged the bot.
+
+    Telegram will not accept a bot username where a chat id belongs, and an installer
+    should not have to hunt for a number: once the supervisor presses Start, the bot's
+    own updates carry the chat. This is the same value the Bot API would deliver to.
+    """
+    answer = await _bot_api(client, base, token, "getUpdates", json={"timeout": 0, "limit": 100})
+    found: list[str] = []
+    for update in answer.get("result") or []:
+        message = update.get("message") or update.get("my_chat_member") or {}
+        chat = message.get("chat") or {}
+        if chat.get("id") is not None and chat.get("type") in {"private", "group", "supergroup"}:
+            found.append(str(chat["id"]))
+    return found[-1] if found else None
+
+
 def _record_from_message(message: dict | None) -> dict | None:
     """The parts of Telegram's Message object that prove this specific message exists."""
     if not message:
@@ -184,6 +201,7 @@ async def run_probe(
     api_base: str = "https://api.telegram.org",
     bad_chat_id: str = DEFAULT_BAD_CHAT_ID,
     await_reply_seconds: int = 0,
+    discover_chat: bool = False,
     check_failure: bool = True,
     db_url: str | None = None,
 ) -> dict:
@@ -204,7 +222,7 @@ async def run_probe(
     if not token:
         evidence["verdict"] = "no-token: set TELEGRAM_BOT_TOKEN, nothing was sent"
         return _write_evidence(evidence, evidence_dir, token)
-    if not chat_ids:
+    if not chat_ids and not discover_chat:
         evidence["verdict"] = "no-chat: set TELEGRAM_CHAT_ID, nothing was sent"
         return _write_evidence(evidence, evidence_dir, token)
 
@@ -231,6 +249,17 @@ async def run_probe(
         if not me.get("ok"):
             evidence["verdict"] = "token rejected by Telegram; nothing was sent"
             return _write_evidence(evidence, evidence_dir, token)
+
+        if discover_chat:
+            found = await _discover_chat_id(plain, api_base, token)
+            evidence["discovered_chat"] = found
+            if not found:
+                evidence["verdict"] = (
+                    "no-chat: the bot has never been messaged, so there is no chat to "
+                    "deliver to; press Start in Telegram first"
+                )
+                return _write_evidence(evidence, evidence_dir, token)
+            chat_ids = [found]
 
         for chat_id in chat_ids:
             chat = await _bot_api(plain, api_base, token, "getChat", json={"chat_id": chat_id})
@@ -422,6 +451,8 @@ def _summary(evidence: dict) -> str:
         f"bot: @{bot.get('username')} (id {bot.get('id')})"
         + (f" - {bot['error']}" if bot.get("error") else ""),
     ]
+    if evidence.get("discovered_chat"):
+        lines.append(f"discovered chat: {evidence['discovered_chat']}")
     for chat in evidence.get("chats") or []:
         target = chat.get("chat") or {}
         lines.append(
@@ -466,6 +497,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--frame", default=None, help="JPEG evidence frame to attach")
     parser.add_argument("--evidence-dir", default="evidence")
     parser.add_argument("--await-reply", type=int, default=0, metavar="SECONDS")
+    parser.add_argument(
+        "--discover-chat",
+        action="store_true",
+        help="use the newest chat that has messaged the bot instead of TELEGRAM_CHAT_ID",
+    )
     parser.add_argument("--bad-chat-id", default=DEFAULT_BAD_CHAT_ID)
     parser.add_argument("--skip-failure", action="store_true")
     parser.add_argument("--api-base", default="https://api.telegram.org")
@@ -474,6 +510,8 @@ def main(argv: list[str] | None = None) -> int:
     chat_ids = args.chat_id or [
         item.strip() for item in (settings.TELEGRAM_CHAT_ID or "").split(",") if item.strip()
     ]
+    if args.discover_chat:
+        chat_ids = []
     token = settings.TELEGRAM_BOT_TOKEN
     db_url = f"sqlite+aiosqlite:///{Path(args.evidence_dir).absolute()}/alert-log-probe.db"
     Path(args.evidence_dir).mkdir(parents=True, exist_ok=True)
@@ -488,6 +526,7 @@ def main(argv: list[str] | None = None) -> int:
             api_base=args.api_base,
             bad_chat_id=args.bad_chat_id,
             await_reply_seconds=args.await_reply,
+            discover_chat=args.discover_chat,
             check_failure=not args.skip_failure,
             db_url=db_url,
         )

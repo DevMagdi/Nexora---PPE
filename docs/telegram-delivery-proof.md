@@ -34,8 +34,11 @@ real-looking violation alert must never arrive at a plant as a proof run.
 - The bot must be able to reach the chat: press **Start** in a private chat, or add the
   bot to the group. Until then Telegram refuses with `400 chat not found` — which is
   the failure path, not a bug.
-- `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` in the environment or `.env`
-  (`TELEGRAM_CHAT_ID` may hold several ids, comma separated).
+- `TELEGRAM_BOT_TOKEN` in the environment or `.env`, and either `TELEGRAM_CHAT_ID`
+  (one id, or several comma separated) or `--discover-chat`, which takes the newest
+  chat that has messaged the bot. An installer should not have to hunt for a chat id:
+  Telegram rejects the bot's own username with `400 chat not found`, so after Start is
+  pressed, `--discover-chat` is the reliable way to find it.
 
 ## Run it
 
