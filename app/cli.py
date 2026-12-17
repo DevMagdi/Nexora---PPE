@@ -10,8 +10,9 @@ from sqlalchemy import func, select
 from app.alerts.channels import warn_if_no_channel
 from app.core.auth import hash_password
 from app.core.password_policy import generate_password, validate_password
+from app.core.roles import ROLES, requires_site
 from app.db.audit import add_audit_event
-from app.db.models import User
+from app.db.models import Site, User
 from app.db.session import AsyncSessionLocal
 
 _USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,100}$")
@@ -28,7 +29,13 @@ def _parser() -> argparse.ArgumentParser:
         "create-user", help="Issue a local user account with a one-time password"
     )
     create.add_argument("--username", required=True)
-    create.add_argument("--role", choices=("admin", "supervisor", "viewer"), default="viewer")
+    # The catalogue owns the list. A literal here is how this command came to offer three of
+    # the six roles the server and the API already had, so an HSE officer could not be
+    # provisioned on an installation that supports one.
+    create.add_argument("--role", choices=ROLES, default="viewer")
+    # A role the catalogue confines to a site cannot be issued without one: a contractor with
+    # no site sees every plant, which is the opposite of the point.
+    create.add_argument("--site-id", type=int, default=None)
 
     reset = commands.add_parser(
         "reset-password", help="Reset a user's password and revoke existing sessions"
@@ -50,10 +57,12 @@ async def _prepare_database() -> None:
     await upgrade_database()
 
 
-async def _create_user(username: str, role: str) -> tuple[int, str]:
+async def _create_user(username: str, role: str, site_id: int | None = None) -> tuple[int, str]:
     username = username.strip().casefold()
-    if role not in {"admin", "supervisor", "viewer"}:
-        raise ValueError("Role must be admin, supervisor or viewer")
+    if role not in ROLES:
+        raise ValueError(f"Role must be one of: {', '.join(ROLES)}")
+    if requires_site(role) and site_id is None:
+        raise ValueError(f"A {role} account must be confined to one site; pass --site-id")
     if not _USERNAME_RE.fullmatch(username):
         raise ValueError(
             "Username must be 3-100 characters: lowercase letters, numbers, '.', '_' or '-'"
@@ -65,10 +74,13 @@ async def _create_user(username: str, role: str) -> tuple[int, str]:
         existing = await db.execute(select(User.id).where(func.lower(User.username) == username))
         if existing.scalar_one_or_none() is not None:
             raise ValueError("Username already exists")
+        if site_id is not None and await db.get(Site, site_id) is None:
+            raise ValueError(f"Site {site_id} not found")
         user = User(
             username=username,
             password_hash=hash_password(password),
             role=role,
+            site_id=site_id,
             is_active=True,
             must_change_password=True,
         )
@@ -160,7 +172,7 @@ async def _list_users() -> None:
 async def _run(args: argparse.Namespace) -> int:
     await _prepare_database()
     if args.command == "create-user":
-        user_id, password = await _create_user(args.username, args.role)
+        user_id, password = await _create_user(args.username, args.role, args.site_id)
         print(f"Issued user id: {user_id}")
         print(f"Username: {args.username.strip().casefold()}")
         print(f"Temporary password (displayed once): {password}")
