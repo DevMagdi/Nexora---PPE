@@ -3,6 +3,7 @@ import {
   FALLBACK_ROLES,
   activationSentence,
   assignableRoles,
+  canEditAccount,
   catalogueFallbackReason,
   createRoleOptions,
   deactivationSentence,
@@ -94,6 +95,11 @@ describe("role catalogue", () => {
     ])
   })
 
+  it("falls back instead of throwing when the catalogue is not a list at all", () => {
+    for (const broken of [{ roles: [] }, "<html></html>", null, undefined, 42])
+      expect(normaliseRoles(broken)).toEqual(FALLBACK_ROLES)
+  })
+
   it("keeps the administrator role even when the catalogue forgets it", () => {
     const roles = normaliseRoles([
       { key: "supervisor", label_ar: "مشرف السلامة", label_en: "Safety supervisor" },
@@ -108,8 +114,11 @@ describe("role catalogue", () => {
   })
 
   it("never renders a blank role when the payload lost the field", () => {
-    expect(roleLabel(normaliseRoles(undefined), "")).toBe("دور غير محدد")
-    expect(roleLabel(normaliseRoles(undefined), "   ")).toBe("دور غير محدد")
+    const roles = normaliseRoles(undefined)
+    for (const missing of ["", "   ", null, undefined]) {
+      expect(roleLabel(roles, missing)).toBe("دور غير محدد")
+      expect(roleDescription(roles, missing)).toBe("")
+    }
   })
 })
 
@@ -161,6 +170,15 @@ describe("site scope", () => {
   })
 })
 
+describe("who may be edited", () => {
+  it("never allows the signed-in account, and allows nobody while the identity is unknown", () => {
+    expect(canEditAccount({ id: 1 }, { id: 1 })).toBe(false)
+    expect(canEditAccount({ id: 1 }, { id: 2 })).toBe(true)
+    expect(canEditAccount(undefined, { id: 2 })).toBe(false)
+    expect(canEditAccount(null, { id: 2 })).toBe(false)
+  })
+})
+
 describe("Arabic counts", () => {
   it("uses the Arabic plural forms", () => {
     expect(userCountLabel(0)).toBe("لا توجد حسابات")
@@ -193,8 +211,49 @@ describe("account errors speak Arabic", () => {
     expect(userErrorMessage(httpError(401, "Not authenticated"))).not.toContain("Not authenticated")
   })
 
-  it("keeps the server's own words when it rejects a value", () => {
-    expect(userErrorMessage(httpError(422, "role: invalid"))).toContain("role: invalid")
+  it("names the field a validation failure is about instead of printing [object Object]", () => {
+    const validation = Object.assign(new Error("bad request"), {
+      isAxiosError: true,
+      response: {
+        status: 422,
+        data: {
+          detail: [
+            {
+              type: "literal_error",
+              loc: ["body", "role"],
+              msg: "Input should be 'supervisor' or 'viewer'",
+              input: "auditor",
+            },
+          ],
+        },
+      },
+    })
+    const message = userErrorMessage(validation)
+    expect(message).toContain("لا يقبل هذا الدور")
+    expect(message).not.toContain("[object Object]")
+    expect(message).not.toContain("Input should be")
+  })
+
+  it("names the site when the server rejects the chosen site", () => {
+    const siteValidation = Object.assign(new Error("bad request"), {
+      isAxiosError: true,
+      response: { status: 422, data: { detail: [{ loc: ["body", "site_id"], msg: "bad" }] } },
+    })
+    expect(userErrorMessage(siteValidation)).toContain("رفض الموقع")
+  })
+
+  it("says a deleted site is gone rather than printing the server's English", () => {
+    const missing = userErrorMessage(httpError(404, "Site not found"))
+    expect(missing).toContain("هذا الموقع لم يعد موجودًا")
+    expect(missing).not.toContain("Site not found")
+  })
+
+  it("still answers something usable for a validation body it cannot read", () => {
+    const odd = Object.assign(new Error("bad request"), {
+      isAxiosError: true,
+      response: { status: 422, data: { detail: [{ loc: "body", msg: 7 }] } },
+    })
+    expect(userErrorMessage(odd)).toContain("رفض البيانات المدخلة")
   })
 
   it("falls back to the shared Arabic message instead of an English axios string", () => {

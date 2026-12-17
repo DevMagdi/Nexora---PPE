@@ -78,7 +78,25 @@ async function openUsers(
   // The server state this spec owns, so a successful change is read back like a real one.
   let users = [...(options.users ?? USERS)] as Array<Record<string, unknown>>
   await page.route("**/api/v1/auth/users", async (route) => {
-    if (route.request().method() !== "GET") return route.fallback()
+    const method = route.request().method()
+    if (method === "POST") {
+      const body = route.request().postDataJSON() as Record<string, unknown>
+      const created = {
+        id: users.length + 1,
+        is_active: true,
+        must_change_password: true,
+        created_at: stamp,
+        site_id: null,
+        ...body,
+      }
+      // The fixture the screen reads is this array, so a created account is visible to it.
+      users = [...users, created]
+      return route.fulfill({
+        status: 201,
+        json: { ...created, initial_password: "Temp!2026-Site" },
+      })
+    }
+    if (method !== "GET") return route.fallback()
     if (options.failLoad) return route.fulfill({ status: 500, json: { detail: "boom" } })
     return route.fulfill({ json: users })
   })
@@ -93,7 +111,9 @@ async function openUsers(
   await navigate(page, "المستخدمون والأدوار")
 }
 
-test("every role the API lists is explained, and a role change is confirmed by name", async ({
+// This stubs a catalogue the backend has not shipped yet: it is the contract test for the
+// day /auth/roles exists. The case that runs today is the 404 fallback, tested below.
+test("a catalogue the API sends is explained, and a role change is confirmed by name", async ({
   page,
 }, info) => {
   if (info.project.name === "desktop") await page.setViewportSize({ width: 1440, height: 1000 })
@@ -416,4 +436,66 @@ test("a body that is not a list is reported as a broken answer, not as no accoun
   await page.getByRole("button", { name: "تحديث البيانات" }).click()
   await expect(page.getByRole("alert")).toContainText("الرد ليس قائمة حسابات")
   await expect(page.getByRole("heading", { name: "لا توجد حسابات بعد" })).toHaveCount(0)
+})
+
+test("a created account is a row the table reads back, with the role and scope submitted", async ({
+  page,
+}) => {
+  await openUsers(page)
+  await page.getByRole("button", { name: "إضافة مستخدم" }).click()
+  await page.getByLabel("اسم المستخدم", { exact: true }).fill("shift.viewer")
+  await page.getByLabel("الدور", { exact: true }).selectOption("viewer")
+  await page.getByLabel("نطاق الحساب").selectOption("1")
+  await page.getByRole("button", { name: "إصدار الحساب" }).click()
+  await expect(page.getByRole("heading", { name: "بيانات الدخول المؤقتة" })).toBeVisible()
+  await expect(page.getByRole("dialog")).toContainText("مشاهد")
+  await page.getByRole("button", { name: "تم تسليم البيانات بأمان" }).click()
+
+  await page.reload()
+  await expect(page.getByText("shift.viewer", { exact: true })).toBeVisible()
+  await expect(page.getByLabel("دور shift.viewer")).toHaveValue("viewer")
+  await expect(page.getByLabel("نطاق shift.viewer")).toHaveValue("1")
+})
+
+test("a catalogue that answers with something other than a list is reported, not rendered", async ({
+  page,
+}) => {
+  await openUsers(page, { catalogue: { roles: [] } })
+  // The page still works on the three roles it knows, and says the answer was unreadable.
+  const legend = page.getByRole("region", { name: "الأدوار وما يسمح به كل دور" })
+  await expect(legend.getByText("مدير النظام", { exact: true })).toBeVisible()
+  await expect(page.getByText("تعذّر تحميل قائمة الأدوار")).toBeVisible()
+  await expect(page.getByLabel("دور shift.supervisor")).toHaveValue("supervisor")
+})
+
+test("a confined account still reads as confined when the site list is unavailable", async ({
+  page,
+}) => {
+  await mockApi(page)
+  // A fresh install has no sites yet; the account is still confined to one that exists.
+  await page.route("**/api/v1/sites", (route) => route.fulfill({ json: [] }))
+  await page.route("**/api/v1/auth/users", async (route) => {
+    if (route.request().method() !== "GET") return route.fallback()
+    return route.fulfill({
+      json: [
+        ...USERS,
+        {
+          id: 9,
+          username: "site.scoped",
+          role: "viewer",
+          site_id: 2,
+          is_active: true,
+          must_change_password: false,
+          created_at: stamp,
+        },
+      ],
+    })
+  })
+  await page.goto("/")
+  await navigate(page, "المستخدمون والأدوار")
+
+  const scope = page.getByLabel("نطاق site.scoped")
+  await expect(scope).toHaveValue("2")
+  await expect(scope.locator("option:checked")).toHaveText("موقع رقم 2")
+  await expect(scope.locator("option:checked")).not.toHaveText("كل المواقع")
 })

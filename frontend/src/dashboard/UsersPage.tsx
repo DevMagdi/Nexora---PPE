@@ -19,6 +19,7 @@ import { formatDate } from "@/lib/formatters"
 import {
   activationSentence,
   assignableRoles,
+  canEditAccount,
   catalogueFallbackReason,
   createRoleOptions,
   deactivationSentence,
@@ -141,6 +142,8 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   const [copyError, setCopyError] = useState("")
   const chosenRole = role || createOptions[0]?.key || "viewer"
   const catalogueIssue = catalogueFallbackReason(roles.error)
+  // A 200 whose body is not a list of roles is a broken answer, not a missing route.
+  const catalogueBroken = roles.data !== undefined && !Array.isArray(roles.data)
 
   const create = useMutation({
     mutationFn: () => createUser(username.trim(), chosenRole, siteId),
@@ -228,11 +231,45 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
     )
   }
 
-  function rowActions(user: UserAccount, isSelf: boolean) {
-    if (isSelf)
+  /**
+   * The scope control lists the sites it knows about. An account confined to a site that is
+   * not in that list (a fresh install, a site deleted while the page was open, /sites down)
+   * must still show the site it is confined to, or the screen claims it is unscoped.
+   */
+  function scopeOptions(user: UserAccount) {
+    const confined =
+      user.site_id !== null &&
+      user.site_id !== undefined &&
+      !siteList.some((site) => site.id === user.site_id)
+    return (
+      <>
+        {confined && (
+          <option value={user.site_id ?? ""}>{scopeLabel(user.site_id, siteList)}</option>
+        )}
+        <option value="">كل المواقع</option>
+        {siteList.map((site) => (
+          <option key={site.id} value={site.id}>
+            {site.name}
+          </option>
+        ))}
+      </>
+    )
+  }
+
+  /**
+   * Editing an account needs to know which row is the signed-in one. While /auth/me is in
+   * flight or has failed that is unknown, so no row gets a control that could act on the
+   * admin's own account: the API refuses self-demotion but not a self password reset.
+   */
+  function rowActions(user: UserAccount) {
+    if (!canEditAccount(me.data, user))
       return (
         <p className="max-w-44 whitespace-normal text-[10px] leading-relaxed text-muted-foreground">
-          لا يمكن تعديل حسابك من هنا.
+          {me.data
+            ? "لا يمكن تعديل حسابك من هنا."
+            : me.isError
+              ? "تعذّر التحقق من حسابك؛ أعد تحميل الصفحة قبل تعديل أي حساب."
+              : "بانتظار التحقق من حسابك…"}
         </p>
       )
     return (
@@ -309,7 +346,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                   <label className="field-label" htmlFor={`role-${user.id}`}>
                     الدور
                   </label>
-                  {user.role === "admin" || isSelf ? (
+                  {!canEditAccount(me.data, user) || user.role === "admin" ? (
                     <div className="text-xs text-foreground">
                       {roleLabel(catalogue, user.role)}
                       <span className="mt-1 block text-[10px] text-muted-foreground">
@@ -336,7 +373,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                   <label className="field-label" htmlFor={`scope-${user.id}`}>
                     النطاق
                   </label>
-                  {isSelf ? (
+                  {!canEditAccount(me.data, user) ? (
                     <p className="text-xs text-muted-foreground">
                       {scopeLabel(user.site_id, siteList)}
                     </p>
@@ -347,7 +384,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                       value={
                         user.site_id === null || user.site_id === undefined ? "" : user.site_id
                       }
-                      disabled={actionPending || sites.isPending}
+                      disabled={actionPending || sites.isPending || sites.isError}
                       onChange={(value) => {
                         const next = value === "" ? null : Number(value)
                         const current =
@@ -357,12 +394,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                         setPending({ kind: "scope", user, next })
                       }}
                     >
-                      <option value="">كل المواقع</option>
-                      {siteList.map((site) => (
-                        <option key={site.id} value={site.id}>
-                          {site.name}
-                        </option>
-                      ))}
+                      {scopeOptions(user)}
                     </Choice>
                   )}
                 </div>
@@ -371,7 +403,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                     أُنشئ في {formatDate(user.created_at)}
                     {user.must_change_password && " · تغيير كلمة المرور مطلوب"}
                   </span>
-                  {rowActions(user, isSelf)}
+                  {rowActions(user)}
                 </div>
               </article>
             )
@@ -410,7 +442,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                     </div>
                   </td>
                   <td>
-                    {user.role === "admin" || isSelf ? (
+                    {!canEditAccount(me.data, user) || user.role === "admin" ? (
                       <div className="flex flex-col gap-1">
                         <span className="badge w-fit">{roleLabel(catalogue, user.role)}</span>
                         <span className="max-w-44 whitespace-normal text-[10px] leading-relaxed text-muted-foreground">
@@ -436,7 +468,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                     )}
                   </td>
                   <td>
-                    {isSelf ? (
+                    {!canEditAccount(me.data, user) ? (
                       <span className="inline-block max-w-44 whitespace-normal text-xs leading-relaxed text-muted-foreground">
                         {scopeLabel(user.site_id, siteList)}
                       </span>
@@ -446,7 +478,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                         value={
                           user.site_id === null || user.site_id === undefined ? "" : user.site_id
                         }
-                        disabled={actionPending || sites.isPending}
+                        disabled={actionPending || sites.isPending || sites.isError}
                         className="w-64"
                         onChange={(value) => {
                           const next = value === "" ? null : Number(value)
@@ -459,12 +491,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                           setPending({ kind: "scope", user, next })
                         }}
                       >
-                        <option value="">كل المواقع</option>
-                        {siteList.map((site) => (
-                          <option key={site.id} value={site.id}>
-                            {site.name}
-                          </option>
-                        ))}
+                        {scopeOptions(user)}
                       </Choice>
                     )}
                   </td>
@@ -480,7 +507,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                     )}
                   </td>
                   <td className="text-muted-foreground">{formatDate(user.created_at)}</td>
-                  <td className="whitespace-normal">{rowActions(user, isSelf)}</td>
+                  <td className="whitespace-normal">{rowActions(user)}</td>
                 </tr>
               )
             })}
@@ -533,7 +560,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
             </div>
           ))}
         </div>
-        {catalogueIssue === "failed" && (
+        {(catalogueIssue === "failed" || catalogueBroken) && (
           <p className="mt-4 text-[10px] leading-relaxed text-muted-foreground">
             تعذّر تحميل قائمة الأدوار من الخادم، فتُعرض الأدوار المعروفة. أعد تحميل الصفحة قبل تعديل
             أي دور.
@@ -544,6 +571,13 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
       {notice && (
         <p role="status" aria-live="polite" className="notice">
           {notice}
+        </p>
+      )}
+
+      {sites.isError && (
+        <p role="alert" className="notice notice-error">
+          تعذّر تحميل قائمة المواقع، فلا يمكن تغيير نطاق أي حساب الآن. النطاق المعروض لكل حساب هو ما
+          يقرؤه الخادم.
         </p>
       )}
 

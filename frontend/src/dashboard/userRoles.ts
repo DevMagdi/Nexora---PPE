@@ -29,10 +29,13 @@ export const FALLBACK_ROLES: RoleOption[] = [
 ]
 
 /** A catalogue the API sends is used as sent: no invented roles, no duplicates. */
-export function normaliseRoles(raw: RoleOption[] | undefined | null): RoleOption[] {
+export function normaliseRoles(raw: unknown): RoleOption[] {
+  // Anything that is not a list of roles is not a catalogue: a 200 with an object body, an
+  // HTML page, or a null must fall back rather than throw inside a render.
+  if (!Array.isArray(raw)) return FALLBACK_ROLES
   const seen = new Set<string>()
   const list: RoleOption[] = []
-  for (const entry of raw ?? []) {
+  for (const entry of raw as RoleOption[]) {
     const key = typeof entry?.key === "string" ? entry.key.trim() : ""
     if (!key || seen.has(key)) continue
     seen.add(key)
@@ -63,13 +66,16 @@ export function createRoleOptions(roles: RoleOption[]): RoleOption[] {
   return [...assignableRoles(roles)].sort((left, right) => weight(left.key) - weight(right.key))
 }
 
-export function roleLabel(roles: RoleOption[], key: string): string {
-  const label = roles.find((role) => role.key === key)?.label_ar ?? key
+export function roleLabel(roles: RoleOption[], key: string | null | undefined): string {
+  const wanted = typeof key === "string" ? key.trim() : ""
+  if (!wanted) return "دور غير محدد"
+  const label = roles.find((role) => role.key === wanted)?.label_ar ?? wanted
   // A payload that lost its role must not render as an empty badge that reads as "no role".
   return label.trim() || "دور غير محدد"
 }
 
-export function roleDescription(roles: RoleOption[], key: string): string {
+export function roleDescription(roles: RoleOption[], key: string | null | undefined): string {
+  if (typeof key !== "string") return ""
   return roles.find((role) => role.key === key)?.description_ar ?? ""
 }
 
@@ -122,10 +128,45 @@ export function userCountLabel(count: number): string {
  * The API answers in English. An administrator reading this screen should not have to.
  * Anything not recognised falls through to the shared message, which is already Arabic.
  */
+type ValidationEntry = { loc?: unknown; msg?: unknown }
+
+/**
+ * FastAPI answers a string for the errors it raises itself and a list of objects for a
+ * validation failure. String() on that list is "[object Object]", which is how an admin
+ * ended up reading that instead of a reason.
+ */
+function detailParts(value: unknown): { text: string; fields: string[] } {
+  if (typeof value === "string") return { text: value, fields: [] }
+  if (Array.isArray(value)) {
+    const texts: string[] = []
+    const fields: string[] = []
+    for (const entry of value as ValidationEntry[]) {
+      if (typeof entry === "string") {
+        texts.push(entry)
+        continue
+      }
+      if (!entry || typeof entry !== "object") continue
+      const loc = Array.isArray(entry.loc) ? entry.loc.filter((part) => part !== "body") : []
+      const where = loc.map((part) => String(part)).join(".")
+      if (where) fields.push(where)
+      const message = typeof entry.msg === "string" ? entry.msg : ""
+      if (where || message) texts.push([where, message].filter(Boolean).join(": "))
+    }
+    return { text: texts.join("؛ "), fields }
+  }
+  if (value && typeof value === "object") {
+    const message = (value as { message?: unknown }).message
+    if (typeof message === "string") return { text: message, fields: [] }
+  }
+  return { text: "", fields: [] }
+}
+
 export function userErrorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
     const status = error.response?.status
-    const detail = String((error.response?.data as { detail?: unknown } | undefined)?.detail ?? "")
+    const { text: detail, fields } = detailParts(
+      (error.response?.data as { detail?: unknown } | undefined)?.detail,
+    )
     if (detail.includes("Username already exists"))
       return "اسم المستخدم مستخدم بالفعل؛ اختر اسمًا آخر."
     if (detail.includes("At least one active administrator must remain"))
@@ -133,12 +174,24 @@ export function userErrorMessage(error: unknown): string {
     if (detail.includes("cannot deactivate or demote your own admin account"))
       return "لا يمكنك تعطيل حسابك أو تغيير دوره من هنا."
     if (detail.includes("User not found")) return "هذا الحساب لم يعد موجودًا؛ حدّث القائمة."
+    // A site deleted while the screen was open: the scope change names the missing site.
+    if (detail.includes("Site not found"))
+      return "هذا الموقع لم يعد موجودًا؛ أعد تحميل الصفحة ثم اختر موقعًا آخر."
     // The server answers these two in English; the person reading this screen should not see it.
     if (status === 401)
       return "انتهت الجلسة أو لم تعد صالحة. سجّل الدخول من جديد؛ لم يتغيّر أي حساب."
     if (status === 403) return "هذه العملية تحتاج حساب مدير نظام."
     if (status === 409) return "تعارض مع حالة الحساب الحالية؛ حدّث القائمة ثم أعد المحاولة."
-    if (status === 422) return `الخادم رفض البيانات: ${detail || "تحقّق من القيم المدخلة."}`
+    if (status === 422) {
+      // A role the write schema does not accept yet is the likely cause here: the catalogue
+      // can offer a role this build's enum has not learned. The raw validator text is
+      // English and names pydantic internals, so it is mapped rather than printed.
+      if (fields.some((field) => field.includes("role")))
+        return "الخادم لا يقبل هذا الدور بعد؛ أعد تحميل الصفحة لتقرأ الأدوار المتاحة منه."
+      if (fields.some((field) => field.includes("site_id")))
+        return "الخادم رفض الموقع المختار؛ أعد تحميل قائمة المواقع ثم أعد المحاولة."
+      return "الخادم رفض البيانات المدخلة؛ تحقّق من القيم ثم أعد المحاولة."
+    }
   }
   return getErrorMessage(error)
 }
@@ -151,4 +204,17 @@ export function catalogueFallbackReason(error: unknown): "missing" | "failed" | 
     if (status === 404 || status === 405 || status === 501) return "missing"
   }
   return "failed"
+}
+
+/**
+ * Whether this row may be edited. The signed-in account may not, and while the identity is
+ * unknown no row may: the API refuses a self-demotion but not a self password reset, so a
+ * wrong guess here ends the admin's own session.
+ */
+export function canEditAccount(
+  me: { id: number } | undefined | null,
+  user: { id: number },
+): boolean {
+  if (!me) return false
+  return me.id !== user.id
 }
