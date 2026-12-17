@@ -101,3 +101,44 @@ def test_a_camera_that_reports_violations_on_people_is_not_degraded():
         tracker.note_visibility(1, 2)
     assert tracker.blind_to_persons is False
     assert tracker.state(0.5) == "ok"
+
+
+# ---------------------------------------------------------------------------
+# The phone message says the same thing the screen says
+# ---------------------------------------------------------------------------
+
+
+def test_the_alert_event_carries_the_unanchored_fact(monkeypatch):
+    from app.core.violation_checker import ViolationChecker
+
+    clock = [100.0]
+    monkeypatch.setattr("app.core.violation_checker.time.monotonic", lambda: clock[0])
+    checker = ViolationChecker(cooldown_seconds=1, persist_seconds=1)
+    loose = vest()
+    loose.anchored = False
+
+    assert checker.check(1, [loose], ["helmet"]) == []
+    clock[0] += 2
+    events = checker.check(1, [loose], ["helmet"])
+    assert events and events[0].anchored is False
+
+
+def test_the_phone_message_says_the_box_could_not_be_tied_to_a_person():
+    from app.alerts.arabic import render_violation_message
+
+    def message(anchored: bool) -> str:
+        return render_violation_message(
+            violation_type="NO-Hardhat",
+            camera_name="بوابة خط التعبئة",
+            site_name="مصنع",
+            zone=None,
+            occurred_at=None,
+            confidence=0.91,
+            anchored=anchored,
+        )
+
+    loose = message(False)
+    assert "لم يُربط هذا الصندوق بأي شخص" in loose
+    # And a violation whose person was found says nothing extra: the line is evidence, not
+    # boilerplate that would train a supervisor to ignore it.
+    assert "لم يُربط" not in message(True)

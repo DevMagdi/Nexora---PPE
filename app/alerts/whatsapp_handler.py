@@ -198,6 +198,7 @@ class WhatsAppCloudHandler(AlertHandler):
             occurred_at=violation.occurred_at or datetime.now(UTC),
             confidence=violation.confidence,
             violation_id=violation.violation_id,
+            anchored=getattr(violation, "anchored", True),
         )
         return await self._deliver(text, self._resolve_frame(violation.frame_path))
 

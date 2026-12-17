@@ -26,6 +26,9 @@ class ViolationEvent:
     zone: str | None = None
     # When the evidence frame was captured, not when the message was delivered.
     occurred_at: datetime | None = None
+    # False when the camera gate is set to unanchored and no person box was found for this
+    # detection: the alert has to say so instead of implying the person stood in a zone.
+    anchored: bool = True
 
 
 @dataclass
@@ -119,6 +122,7 @@ class ViolationChecker:
                         confidence,
                         zone=getattr(best, "zone", None),
                         occurred_at=datetime.now(UTC),
+                        anchored=getattr(best, "anchored", True),
                     )
                 )
         return events

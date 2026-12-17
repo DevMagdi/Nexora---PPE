@@ -101,8 +101,13 @@ def render_violation_message(
     confidence: float | None = None,
     violation_id: int | None = None,
     stream_note: str | None = None,
+    anchored: bool = True,
 ) -> str:
-    """The alert that lands on the supervisor's phone."""
+    """The alert that lands on the supervisor's phone.
+
+    A supervisor reading on a phone must not be told a more confident story than the screen
+    tells: when the camera could not tie the box to a person, the message says so.
+    """
     lines = [
         f"⚠️ مخالفة سلامة: {violation_label(violation_type)}",
         _line("المصنع", site_name),
@@ -112,6 +117,15 @@ def render_violation_message(
         _line("الثقة", f"{round(confidence * 100)}%" if confidence is not None else None),
         _line("رقم المخالفة", str(violation_id) if violation_id else None),
         _line("ملاحظة", stream_note),
+        _line(
+            "تنبيه",
+            None
+            if anchored
+            else (
+                "لم يُربط هذا الصندوق بأي شخص في الإطار، فقد يكون خارج منطقة العمل. "
+                "راجع الصورة قبل النزول إلى الموقع."
+            ),
+        ),
     ]
     return "\n".join(line for line in lines if line)
 
