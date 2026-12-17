@@ -175,3 +175,13 @@ async def test_the_role_catalogue_needs_a_signed_in_account(test_client) -> None
     )
     assert anonymous.status_code == 401
     assert create_access_token  # the signed-in path above used the real token
+
+
+def test_the_alert_sound_write_roles_are_the_capability_holders():
+    """The route used to keep a second answer to "who may write sounds" as a role literal."""
+    from app.api.routes.alert_sounds import WRITE_ROLES
+
+    derived = tuple(role for role in roles.ROLES if roles.can(role, roles.MANAGE_ALERT_SOUNDS))
+    assert WRITE_ROLES == derived
+    # Pinned so a change in who may write sounds is a failing test, not a surprise.
+    assert set(WRITE_ROLES) == {roles.ADMIN, roles.SUPERVISOR}

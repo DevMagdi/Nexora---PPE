@@ -1,4 +1,17 @@
-export type UserRole = "admin" | "supervisor" | "hse" | "site_manager" | "contractor" | "viewer"
+/**
+ * The role union, as a value as well as a type, so the suite can compare it with the
+ * catalogue the server serves (tests/fixtures/role-catalogue.json). A role added there fails
+ * a test here instead of drifting.
+ */
+export const USER_ROLES = [
+  "admin",
+  "supervisor",
+  "hse",
+  "site_manager",
+  "contractor",
+  "viewer",
+] as const
+export type UserRole = (typeof USER_ROLES)[number]
 /**
  * One entry of the role catalogue the API owns; a role the console has never met still arrives
  * with its own Arabic name, so nothing here needs a release to learn it.

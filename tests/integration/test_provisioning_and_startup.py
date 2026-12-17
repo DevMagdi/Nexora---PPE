@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app import cli, model_check
 from app.core.auth import verify_password
 from app.core.config import settings
-from app.db.models import AuditLog, User
+from app.core.roles import ROLES, requires_site
+from app.db.models import AuditLog, Site, User
 from app.db.repository import ensure_bootstrap_user
 
 
@@ -179,7 +180,7 @@ async def test_cli_command_dispatches_and_displays_secrets_only_when_issuing(
     monkeypatch.setattr(cli, "_reset_password", AsyncMock(return_value="OnceOnly!2026"))
     monkeypatch.setattr(cli, "_disable_user", AsyncMock())
     monkeypatch.setattr(cli, "_list_users", AsyncMock())
-    args = argparse.Namespace(command=command, username="site.viewer", role="viewer")
+    args = argparse.Namespace(command=command, username="site.viewer", role="viewer", site_id=None)
     assert await cli._run(args) == 0
     prepare.assert_awaited_once()
     output = capsys.readouterr().out
@@ -259,3 +260,48 @@ def test_preflight_accepts_only_the_ppe_pt_name(monkeypatch, capsys, tmp_path):
     assert "Required industrial weights are missing" in error
     assert "Model/ppe.pt" in error
     assert "unified weights are rejected" not in error
+
+
+def test_the_cli_role_choices_are_the_catalogue_not_a_second_list():
+    """A literal here is how the command came to offer three of the six roles.
+
+    Reading the choices back off the parser proves the command cannot fall behind the
+    catalogue again: a role added to roles.py is offered by the CLI in the same commit.
+    """
+    create = next(
+        action
+        for action in cli._parser()._subparsers._group_actions[0].choices["create-user"]._actions
+        if "--role" in action.option_strings
+    )
+    assert tuple(create.choices) == ROLES
+
+
+@pytest.mark.parametrize("role", ROLES)
+async def test_every_catalogue_role_can_be_provisioned_from_the_cli(provisioning_db, role):
+    """Each role the server and the API have is an account the CLI can actually issue."""
+    db = provisioning_db
+    site = Site(name="مصنع المنطقة الصناعية", kind="factory", location="الجيزة")
+    db.add(site)
+    await db.commit()
+    await db.refresh(site)
+
+    user_id, password = await cli._create_user(
+        f"cli.{role}", role, site.id if requires_site(role) else None
+    )
+    user = await db.get(User, user_id)
+    assert user.role == role
+    assert user.is_active and user.must_change_password
+    assert verify_password(password, user.password_hash)
+    assert user.site_id == (site.id if requires_site(role) else None)
+
+
+async def test_a_site_confined_role_is_refused_without_a_site(provisioning_db):
+    """The API refuses it; the CLI must not be the way around that rule."""
+    with pytest.raises(ValueError, match="must be confined to one site"):
+        await cli._create_user("cli.contractor", "contractor")
+    assert (await provisioning_db.execute(select(func.count(User.id)))).scalar_one() == 0
+
+
+async def test_a_site_that_does_not_exist_is_refused(provisioning_db):
+    with pytest.raises(ValueError, match="Site 999 not found"):
+        await cli._create_user("cli.contractor", "contractor", 999)

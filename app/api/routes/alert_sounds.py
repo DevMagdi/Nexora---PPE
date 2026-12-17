@@ -16,6 +16,7 @@ from app.core.alert_sounds import (
 from app.core.auth import get_current_user, require_roles
 from app.core.ppe import PPE_CLASSES, supported_negative_rules
 from app.core.rate_limit import get_client_ip
+from app.core.roles import MANAGE_ALERT_SOUNDS, ROLES, can
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import AlertSoundSetting, Camera, Site, User
 from app.db.session import get_db
@@ -28,7 +29,9 @@ from app.schemas.alert_sound import (
 
 router = APIRouter(prefix="/alert-sounds", tags=["alert sounds"])
 
-WRITE_ROLES = ("admin", "supervisor")
+# Who may write the sound matrix, read from the capability table rather than restated here: a
+# second list of role names is a second answer to "what is a supervisor allowed to do".
+WRITE_ROLES = tuple(role for role in ROLES if can(role, MANAGE_ALERT_SOUNDS))
 
 
 def _entry(row: AlertSoundSetting) -> AlertSoundEntry:
