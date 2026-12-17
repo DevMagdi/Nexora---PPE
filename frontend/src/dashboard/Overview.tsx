@@ -73,7 +73,9 @@ export default function Overview({
     {
       label: "الكاميرات قيد التشغيل",
       value: data.running_cameras,
-      suffix: `/ ${num(data.total_cameras)}`,
+      // Not a slash: two Latin numerals joined by "/" inside an RTL run reverse, so "0 of 1"
+      // renders as "1 / 0" - an impossible fraction on the card that reports a dead camera.
+      suffix: `من ${num(data.total_cameras)}`,
       note: "مصادر ذات إطارات حديثة",
       icon: Cctv,
     },
