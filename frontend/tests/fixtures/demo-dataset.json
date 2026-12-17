@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "anchor": "2026-12-17T21:18:00",
+  "digest": "137ab5470d8d25ee0c71ffd1e72c82fb049d99eab71eeafc5546b05f6ee29f3d",
+  "marker": "بيانات تجريبية",
+  "site_marker_suffix": " (بيانات تجريبية)",
+  "location_marker_suffix": " · بيانات تجريبية",
+  "evidence_prefix": "demo_",
+  "tenant": {
+    "company": "مصنع الرواد للبلاستيك والنايلون",
+    "tax_registration": "531-908-247",
+    "commercial_registry_factory": "س.ت الشرقية 451287",
+    "commercial_registry_store": "س.ت الإسكندرية 214773 (فرع)",
+    "landline_factory": "055-234-5678",
+    "landline_store": "03-456-7890",
+    "mobile": "010-1234-5678",
+    "demo": true
+  },
+  "sites": [
+    {
+      "name": "مصنع الرواد للبلاستيك والنايلون — العاشر من رمضان (بيانات تجريبية)",
+      "kind": "factory",
+      "location": "المنطقة الصناعية B1 — قطعة 47، العاشر من رمضان، الشرقية · س.ت الشرقية 451287 · ب.ض 531-908-247 · ت 055-234-5678 · بيانات تجريبية"
+    },
+    {
+      "name": "مخزن الرواد — برج العرب (بيانات تجريبية)",
+      "kind": "warehouse",
+      "location": "المنطقة الصناعية الثانية — قطعة 118، برج العرب، الإسكندرية · س.ت الإسكندرية 214773 (فرع) · ت 03-456-7890 · بيانات تجريبية"
+    }
+  ],
+  "cameras": [
+    {
+      "name": "DEMO-01 · صالة الإنتاج 1 — خط التعبئة",
+      "site": "مصنع الرواد للبلاستيك والنايلون — العاشر من رمضان (بيانات تجريبية)",
+      "source_type": "rtsp",
+      "rules": ["helmet", "vest"],
+      "zones": [
+        {
+          "name": "خط التعبئة",
+          "kind": "work"
+        }
+      ]
+    },
+    {
+      "name": "DEMO-02 · خط البثق 2",
+      "site": "مصنع الرواد للبلاستيك والنايلون — العاشر من رمضان (بيانات تجريبية)",
+      "source_type": "rtsp",
+      "rules": ["helmet", "vest", "goggles"],
+      "zones": [
+        {
+          "name": "منصة البثق",
+          "kind": "work"
+        },
+        {
+          "name": "ممر المشاة",
+          "kind": "ignore"
+        }
+      ]
+    },
+    {
+      "name": "DEMO-03 · ساحة التحميل",
+      "site": "مصنع الرواد للبلاستيك والنايلون — العاشر من رمضان (بيانات تجريبية)",
+      "source_type": "rtsp",
+      "rules": ["helmet", "vest", "gloves"],
+      "zones": [
+        {
+          "name": "DEMO-03 · ساحة التحميل",
+          "kind": "work"
+        }
+      ]
+    },
+    {
+      "name": "DEMO-04 · بوابة المخزن",
+      "site": "مخزن الرواد — برج العرب (بيانات تجريبية)",
+      "source_type": "rtsp",
+      "rules": ["helmet", "vest"],
+      "zones": [
+        {
+          "name": "DEMO-04 · بوابة المخزن",
+          "kind": "work"
+        }
+      ]
+    }
+  ],
+  "rules": [
+    {
+      "key": "helmet",
+      "positive": "Hardhat",
+      "negative": "NO-Hardhat",
+      "label_ar": "خوذة أمان",
+      "violation_label_ar": "بدون خوذة سلامة"
+    },
+    {
+      "key": "vest",
+      "positive": "Safety Vest",
+      "negative": "NO-Safety Vest",
+      "label_ar": "سترة عاكسة",
+      "violation_label_ar": "بدون سترة عاكسة"
+    },
+    {
+      "key": "gloves",
+      "positive": "Gloves",
+      "negative": "NO-Gloves",
+      "label_ar": "قفازات عمل",
+      "violation_label_ar": "بدون قفازات"
+    },
+    {
+      "key": "boots",
+      "positive": "Safety Boots",
+      "negative": "NO-Boot",
+      "label_ar": "حذاء أمان",
+      "violation_label_ar": "بدون حذاء سلامة"
+    },
+    {
+      "key": "goggles",
+      "positive": "Goggles",
+      "negative": "NO-Goggles",
+      "label_ar": "نظارات واقية",
+      "violation_label_ar": "بدون نظارة واقية"
+    }
+  ],
+  "shifts": [
+    {
+      "key": "morning",
+      "label": "الوردية الصباحية"
+    },
+    {
+      "key": "evening",
+      "label": "الوردية المسائية"
+    },
+    {
+      "key": "night",
+      "label": "الوردية الليلية"
+    }
+  ],
+  "counts": {
+    "sites": 2,
+    "cameras": 4,
+    "zones": 5,
+    "violations": 91,
+    "open_violations": 30,
+    "with_evidence": 90,
+    "health_events": 7
+  }
+}

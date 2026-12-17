@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import re
 import sys
+from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 
@@ -21,7 +22,10 @@ _USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,100}$")
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m app.cli",
-        description="On-prem industrial Mantik account provisioning.",
+        description=(
+            "On-prem industrial Mantik account provisioning, and the demo dataset that a "
+            "sales demonstration runs on."
+        ),
     )
     commands = parser.add_subparsers(dest="command", required=True)
 
@@ -48,6 +52,27 @@ def _parser() -> argparse.ArgumentParser:
     disable.add_argument("--username", required=True)
 
     commands.add_parser("list-users", help="List usernames, roles, and account status")
+
+    # Demo data for a sales demonstration. Two commands, because a demo that cannot be taken
+    # away again is a demo nobody dares to give.
+    seed = commands.add_parser(
+        "seed-demo",
+        help="Write the demo dataset: a labelled Egyptian factory with a week of events",
+    )
+    seed.add_argument(
+        "--anchor",
+        default=None,
+        help=(
+            "The demo's clock as YYYY-MM-DDTHH:MM:SS in UTC. Default is now, so the screens are "
+            "never empty; pass it to make two runs byte-identical."
+        ),
+    )
+    seed.add_argument(
+        "--allow-production",
+        action="store_true",
+        help="Permit the seed on APP_ENV=prod. Only for a host that is labelled as a demo.",
+    )
+    commands.add_parser("demo-purge", help="Remove every demo row and evidence card")
     return parser
 
 
@@ -169,6 +194,75 @@ async def _list_users() -> None:
             )
 
 
+def _parse_anchor(value: str | None) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError(
+            f"--anchor must be an ISO timestamp such as 2026-12-17T21:00:00, got {value!r}"
+        ) from exc
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(UTC).replace(tzinfo=None)
+    return moment
+
+
+async def _seed_demo(anchor: str | None, allow_production: bool) -> int:
+    from app.demo import DemoSeedRefused, seed_demo
+
+    try:
+        result = await seed_demo(anchor=_parse_anchor(anchor), allow_production=allow_production)
+    except DemoSeedRefused as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    print("Demo seed applied. Everything below is DEMO DATA, not a customer's records.")
+    print(f"  batch:      {result.batch}")
+    print(f"  anchor:     {result.anchor.isoformat()}Z  (the demo clock)")
+    print(f"  digest:     {result.digest}")
+    print(f"  sites:      {result.sites}  {' | '.join(result.site_names)}")
+    print(f"  cameras:    {result.cameras}  (all stopped; point one at a real stream to go live)")
+    print(f"  zones:      {result.zones}")
+    print(
+        f"  violations: {result.violations} ({result.open_violations} open, "
+        f"{result.evidence_files} with an evidence card)"
+    )
+    print(f"  health:     {result.health_events} camera-health events")
+    print("  alerts:     none, and the console says why: no channel is configured here")
+    print(f"  evidence:   {result.evidence_files} cards under the frames directory")
+    if result.replaced:
+        print(
+            f"  replaced:   the previous demo batch ({result.removed_violations} violations "
+            "removed first)"
+        )
+    from app.alerts.arabic import format_site_day
+
+    print(
+        "  report now: "
+        f"{result.site_names[0]} · {result.day.isoformat()} "
+        f"({format_site_day(result.day)}) · {result.shift_label}"
+    )
+    print("Next: open the dashboard and follow docs/DEMO_RUNBOOK_AR.md.")
+    return 0
+
+
+async def _demo_purge() -> int:
+    from app.demo import purge_demo
+
+    result = await purge_demo()
+    if not result.sites and not result.violations:
+        print("No demo data found; nothing to remove.")
+        return 0
+    print("Demo data removed.")
+    print(f"  sites:      {result.sites}  {' | '.join(result.site_names)}")
+    print(f"  cameras:    {result.cameras}")
+    print(f"  violations: {result.violations}")
+    print(f"  health:     {result.health_events}")
+    print("  alerts:     none")
+    print(f"  evidence:   {result.evidence_files} cards deleted")
+    return 0
+
+
 async def _run(args: argparse.Namespace) -> int:
     await _prepare_database()
     if args.command == "create-user":
@@ -191,6 +285,10 @@ async def _run(args: argparse.Namespace) -> int:
         await _disable_user(args.username)
         print("User disabled; all prior sessions have been revoked.")
         return 0
+    if args.command == "seed-demo":
+        return await _seed_demo(args.anchor, args.allow_production)
+    if args.command == "demo-purge":
+        return await _demo_purge()
     await _list_users()
     return 0
 
