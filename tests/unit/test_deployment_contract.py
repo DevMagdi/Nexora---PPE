@@ -87,6 +87,7 @@ def test_ci_has_backend_and_real_browser_gates_without_deployment_weights():
     assert "scripts/ci.sh postgres" in runs("postgres")
     assert "scripts/ci.sh frontend" in runs("frontend")
     assert "scripts/ci.sh docker" in runs("docker")
+    assert "scripts/ci.sh deployed" in runs("deployed")
     # No command is restated in the workflow: it names stages, not checks.
     assert "pytest" not in runs("backend")
     assert "npm run" not in runs("frontend")

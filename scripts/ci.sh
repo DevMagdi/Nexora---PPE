@@ -18,6 +18,9 @@
 #   postgres   alembic upgrade head on PostgreSQL, then the same pytest run against it
 #   frontend   npm ci, lint, format check, unit tests, build, browser tests against the build
 #   docker     docker build of docker/Dockerfile, then the artifact inside the image
+#   deployed   the deployment image against the compose database: it applies its own
+#              migrations, and with Model/ppe.pt provisioned the whole stack comes up and the
+#              browser suite runs against it through Caddy
 #
 # Environment:
 #   PYTHON             interpreter for the backend stages (default: python3). Must be 3.11:
@@ -162,6 +165,17 @@ PY
     "$PYTHON" -m pytest -q --junitxml=test-results/backend-postgres.xml || return 1
 }
 
+# The browser version is pinned by package-lock.json either way. --with-deps additionally
+# installs the browser's system libraries through the host package manager, which needs root:
+# CI has it, a developer's shell may not.
+install_pinned_browser() {
+  if [ "$(id -u)" = "0" ] || command -v sudo >/dev/null 2>&1; then
+    npx playwright install --with-deps chromium
+  else
+    npx playwright install chromium
+  fi
+}
+
 stage_frontend() {
   (
     cd frontend || exit 1
@@ -203,14 +217,7 @@ stage_frontend() {
     }
 
     log "frontend: install the pinned browser"
-    # The browser version is pinned by package-lock.json either way. --with-deps additionally
-    # installs the browser's system libraries through the host package manager, which needs
-    # root: CI has it, a developer's shell may not.
-    if [ "$(id -u)" = "0" ] || command -v sudo >/dev/null 2>&1; then
-      npx playwright install --with-deps chromium || exit 1
-    else
-      npx playwright install chromium || exit 1
-    fi
+    install_pinned_browser || exit 1
 
     log "frontend: browser tests against the built bundle"
     npm run test:e2e || exit 1
@@ -243,12 +250,166 @@ stage_docker() {
   ' || return 1
 }
 
+stage_deployed() {
+  check_interpreter || return 1
+  local tool
+  for tool in docker curl; do
+    command -v "$tool" >/dev/null 2>&1 || {
+      err "$tool is required for the deployed stage"
+      return 1
+    }
+  done
+  docker compose version >/dev/null 2>&1 || {
+    err "docker compose v2 is required for the deployed stage"
+    return 1
+  }
+
+  local host=${DEPLOY_HOST:-mantik.ci.lan}
+
+  log "deployed: install requirements/test.txt"
+  "$PYTHON" -m pip install -q -r requirements/test.txt || return 1
+
+  log "deployed: generate the installation .env (scripts/setup_onprem.py)"
+  "$PYTHON" scripts/setup_onprem.py --host "$host" --allow-no-alert-channel || return 1
+
+  log "deployed: build the deployment image"
+  docker build --file docker/Dockerfile --tag "$IMAGE" . || return 1
+
+  log "deployed: bring up the database from docker-compose.yml"
+  docker compose up -d db || return 1
+  local db_container attempt
+  db_container=$(docker compose ps -q db)
+  for attempt in $(seq 1 60); do
+    [ "$(docker inspect -f '{{.State.Health.Status}}' "$db_container")" = "healthy" ] && break
+    sleep 2
+  done
+  if [ "$(docker inspect -f '{{.State.Health.Status}}' "$db_container")" != "healthy" ]; then
+    docker compose logs db
+    err "the compose database never became healthy"
+    return 1
+  fi
+
+  # The serving process migrates itself, so this is the migration a site actually runs: the
+  # deployment image, the deployment database, the deployment's credentials. The image's own
+  # app service cannot run this step because docker-compose.yml binds the provisioned
+  # checkpoint into it and CI has no checkpoint (see the notice below).
+  local network database_url
+  network=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{"\n"}}{{end}}' "$db_container" | head -1)
+  database_url=$("$PYTHON" - <<'PY'
+import subprocess
+
+import yaml
+
+config = yaml.safe_load(
+    subprocess.run(["docker", "compose", "config"], check=True, capture_output=True, text=True).stdout
+)
+print(config["services"]["app"]["environment"]["DATABASE_URL"])
+PY
+) || return 1
+
+  log "deployed: the image applies its own migrations to the compose database"
+  docker run --rm \
+    --network "$network" \
+    --env-file .env \
+    -e APP_ENV=prod \
+    -e DATABASE_URL="$database_url" \
+    --entrypoint python \
+    "$IMAGE" -c '
+import asyncio
+
+from app.main import init_db, upgrade_database
+
+asyncio.run(upgrade_database())
+asyncio.run(init_db())
+' || return 1
+
+  log "deployed: the migrated schema is the one the product expects"
+  docker run --rm \
+    --network "$network" \
+    --env-file .env \
+    -e APP_ENV=prod \
+    -e DATABASE_URL="$database_url" \
+    --entrypoint python \
+    "$IMAGE" -c '
+import asyncio
+import sys
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import create_async_engine
+
+from app.core.config import settings
+
+REQUIRED = {"users", "sites", "cameras", "violations", "alert_log", "alembic_version"}
+
+
+async def main() -> int:
+    engine = create_async_engine(settings.DATABASE_URL)
+    try:
+        async with engine.connect() as conn:
+            rows = await conn.execute(
+                text("select table_name from information_schema.tables where table_schema = %(s)s"),
+                {"s": "public"},
+            )
+            present = {row[0] for row in rows}
+    finally:
+        await engine.dispose()
+    missing = REQUIRED - present
+    if missing:
+        print(f"missing tables after migration: {sorted(missing)}", file=sys.stderr)
+        return 1
+    print(f"tables present: {len(present)}")
+    return 0
+
+
+sys.exit(asyncio.run(main()))
+' || return 1
+
+  # A site is installed with the checkpoint provisioned beside the stack. It is deliberately
+  # not in this repository and the serving process fails closed without it, so the part that
+  # needs the artifact runs where the artifact exists, and says so where it does not.
+  if [ ! -f Model/ppe.pt ]; then
+    printf '\nNOTICE: Model/ppe.pt is not provisioned here, so the serving process cannot start\n'
+    printf 'NOTICE: (it fails closed by design) and the browser suite was NOT run against the\n'
+    printf 'NOTICE: deployed stack. The compose database, the migration the image runs itself and\n'
+    printf 'NOTICE: the migrated schema were all exercised above.\n'
+    return 0
+  fi
+
+  log "deployed: bring up the full stack behind Caddy"
+  docker compose up -d app proxy || return 1
+
+  log "deployed: wait for /api/v1/ready through Caddy"
+  local ready=0
+  for attempt in $(seq 1 90); do
+    if curl --fail --silent --show-error --insecure \
+      --resolve "$host:443:127.0.0.1" "https://$host/api/v1/ready" >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 2
+  done
+  if [ "$ready" != "1" ]; then
+    docker compose logs app
+    err "the deployed stack never reported ready"
+    return 1
+  fi
+
+  log "deployed: browser tests against the deployed stack"
+  (
+    cd frontend || exit 1
+    npm ci || exit 1
+    install_pinned_browser || exit 1
+    PLAYWRIGHT_BASE_URL="https://$host" npm run test:e2e || exit 1
+  )
+}
+
 run_stage() {
   case "$1" in
     backend) stage_backend ;;
     postgres) stage_postgres ;;
     frontend) stage_frontend ;;
     docker) stage_docker ;;
+    deployed) stage_deployed ;;
     *)
       err "unknown stage: $1"
       return 2
@@ -257,7 +418,7 @@ run_stage() {
 }
 
 if [ "$#" -eq 0 ]; then
-  set -- backend postgres frontend docker
+  set -- backend postgres frontend docker deployed
 fi
 
 status=0

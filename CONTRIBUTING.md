@@ -8,7 +8,7 @@ Before submitting a pull request, run the pipeline. It is defined once, in `scri
 CI calls the same stages instead of restating the commands:
 
 ```bash
-scripts/ci.sh              # backend, postgres, frontend and docker, in the order CI runs them
+scripts/ci.sh              # every stage, in the order CI runs them
 scripts/ci.sh backend      # one stage
 ```
 

@@ -30,6 +30,11 @@ if (bundled) {
   }
 }
 
+// One suite, two targets: the preview build by default, or a deployed stack when
+// PLAYWRIGHT_BASE_URL points at one. The pipeline's `deployed` stage uses the second.
+const deployedBaseURL = process.env.PLAYWRIGHT_BASE_URL
+const baseURL = deployedBaseURL ?? "http://127.0.0.1:4173"
+
 export default defineConfig({
   testDir: "./tests/e2e",
   fullyParallel: true,
@@ -39,7 +44,10 @@ export default defineConfig({
     ? [["github"], ["list"], ["json", { outputFile: "test-results/browser-results.json" }]]
     : [["list"], ["json", { outputFile: "test-results/browser-results.json" }]],
   use: {
-    baseURL: "http://127.0.0.1:4173",
+    baseURL,
+    // A deployed stack serves its own certificate (Caddy, tls internal); the suite is not
+    // checking the CA chain here, the deployment's TLS is checked by the readiness wait.
+    ignoreHTTPSErrors: Boolean(deployedBaseURL),
     trace: "retain-on-failure",
     screenshot: "only-on-failure",
     launchOptions,
@@ -51,15 +59,20 @@ export default defineConfig({
     },
     { name: "mobile", use: { ...devices["Pixel 7"], defaultBrowserType: "chromium" } },
   ],
-  webServer: {
-    // The build, served by `vite preview`: the dev server strips types instead of checking
-    // them, so a suite that ran against it could be green while `tsc -b` was failing. The
-    // build is a pipeline step before this one; --strictPort makes a busy port a failure
-    // rather than a silent move to another one.
-    command: "npm run preview -- --host 127.0.0.1 --port 4173 --strictPort",
-    url: "http://127.0.0.1:4173",
-    // Never adopt a server that is already running: locally that was a stale dev server on
-    // 5173, which is the same divergence this file is fixing.
-    reuseExistingServer: false,
-  },
+  // No server of our own when the suite is pointed at a deployed stack: that stack is
+  // brought up by the pipeline stage, and starting a preview server next to it would test
+  // something nobody deploys.
+  webServer: deployedBaseURL
+    ? undefined
+    : {
+        // The build, served by `vite preview`: the dev server strips types instead of
+        // checking them, so a suite that ran against it could be green while `tsc -b` was
+        // failing. The build is a pipeline step before this one; --strictPort makes a busy
+        // port a failure rather than a silent move to another one.
+        command: "npm run preview -- --host 127.0.0.1 --port 4173 --strictPort",
+        url: "http://127.0.0.1:4173",
+        // Never adopt a server that is already running: locally that was a stale dev server
+        // on 5173, which is the same divergence this file is fixing.
+        reuseExistingServer: false,
+      },
 })
