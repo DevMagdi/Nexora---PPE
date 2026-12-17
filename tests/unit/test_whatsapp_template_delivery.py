@@ -417,3 +417,47 @@ async def test_a_successful_send_clears_a_previous_failure(cloud_api, make_handl
 
     assert await handler.send(_violation()) is True
     assert handler.last_error is None and handler.last_failure is None
+
+
+# ---------------------------------------------------------------------------
+# The two settings a client may need, before they are declared in config.py
+# ---------------------------------------------------------------------------
+
+
+async def test_the_text_template_name_can_come_from_the_environment(
+    cloud_api, make_handler, monkeypatch
+):
+    """A client whose text template is named differently sets one variable, not code."""
+    monkeypatch.setenv("WHATSAPP_TEXT_TEMPLATE_NAME", "factory_alert_text")
+    handler = make_handler()
+
+    await handler.send(_violation())
+
+    assert cloud_api.messages()[0]["template"]["name"] == "factory_alert_text"
+
+
+async def test_the_parameter_format_can_come_from_the_environment(
+    cloud_api, make_handler, monkeypatch
+):
+    """A template created with named variables needs the format declared, not guessed."""
+    monkeypatch.setenv("WHATSAPP_TEMPLATE_PARAMETER_FORMAT", "named")
+    handler = make_handler()
+
+    await handler.send(_violation())
+
+    first = cloud_api.messages()[0]["template"]["components"][0]["parameters"][0]
+    assert first["parameter_name"] == "alert_summary"
+
+
+async def test_an_unknown_parameter_format_falls_back_to_positional_and_says_so(
+    cloud_api, make_handler, monkeypatch, caplog
+):
+    caplog.set_level(logging.WARNING)
+    monkeypatch.setenv("WHATSAPP_TEMPLATE_PARAMETER_FORMAT", "positional-ish")
+    handler = make_handler()
+
+    await handler.send(_violation())
+
+    first = cloud_api.messages()[0]["template"]["components"][0]["parameters"][0]
+    assert "parameter_name" not in first
+    assert "WHATSAPP_TEMPLATE_PARAMETER_FORMAT" in caplog.text

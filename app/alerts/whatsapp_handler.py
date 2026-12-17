@@ -137,6 +137,19 @@ def whatsapp_configured() -> bool:
     )
 
 
+def configured_template_setting(name: str, default: str) -> str:
+    """A template setting that may not be declared in `app/core/config.py` yet.
+
+    The settings object is read first, so the day these two fields are declared there
+    nothing in this module changes; until then an operator can set them in the
+    environment, and the canonical name the client was told to create is the default.
+    """
+    declared = getattr(settings, name, None)
+    if declared:
+        return str(declared)
+    return os.environ.get(name, "") or default
+
+
 def parameter_value(raw: Any) -> str:
     """One line, never empty, never over the API's per-parameter limit.
 
@@ -341,7 +354,7 @@ class WhatsAppCloudHandler(AlertHandler):
         template_name: str | None = None,
         template_language: str | None = None,
         text_template_name: str | None = None,
-        template_parameter_format: Literal["positional", "named"] = "positional",
+        template_parameter_format: Literal["positional", "named"] | None = None,
     ) -> None:
         self._token = settings.WHATSAPP_CLOUD_TOKEN if token is None else token
         self._phone_id = (
@@ -352,6 +365,24 @@ class WhatsAppCloudHandler(AlertHandler):
         self._version = api_version or settings.WHATSAPP_API_VERSION
         photo_name = settings.WHATSAPP_TEMPLATE_NAME if template_name is None else template_name
         language = template_language or settings.WHATSAPP_TEMPLATE_LANGUAGE
+        text_name = (
+            configured_template_setting("WHATSAPP_TEXT_TEMPLATE_NAME", TEXT_TEMPLATE_NAME)
+            if text_template_name is None
+            else text_template_name
+        )
+        parameter_format = template_parameter_format
+        if parameter_format is None:
+            parameter_format = configured_template_setting(
+                "WHATSAPP_TEMPLATE_PARAMETER_FORMAT", "positional"
+            )
+        if parameter_format not in ("positional", "named"):
+            # A typo in a setting must not quietly send the wrong shape: the template
+            # refuses it (132012) and that refusal is recorded, but say so here too.
+            logger.warning(
+                "Unknown WHATSAPP_TEMPLATE_PARAMETER_FORMAT %r; using positional",
+                parameter_format,
+            )
+            parameter_format = "positional"
         # No configured template means no approved template, so the channel falls back to
         # free-form messages and refuses outside the window with 131047, which is recorded.
         self._templates = bool(photo_name)
@@ -359,12 +390,12 @@ class WhatsAppCloudHandler(AlertHandler):
             name=photo_name or PHOTO_TEMPLATE_NAME,
             language=language,
             header="image",
-            parameter_format=template_parameter_format,
+            parameter_format=parameter_format,
         )
         self._text_template = AlertTemplate(
-            name=TEXT_TEMPLATE_NAME if text_template_name is None else text_template_name,
+            name=text_name,
             language=language,
-            parameter_format=template_parameter_format,
+            parameter_format=parameter_format,
         )
         # The dispatcher records a row per handler attempt; `last_error` is the reason it
         # should put there instead of a generic line, and `last_failure` is the same fact
@@ -566,6 +597,7 @@ __all__ = [
     "aclose_shared_client",
     "classify_error",
     "configured_recipients",
+    "configured_template_setting",
     "parameter_value",
     "shared_client",
     "whatsapp_configured",
