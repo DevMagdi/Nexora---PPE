@@ -38,6 +38,10 @@ MODEL_POLICY_STATEMENT = (
 # input: nothing in app/ reads it. Enforcement is PPE_MODEL_SHA256 only, which is why a
 # site that swaps the checkpoint has to update that variable with the new file's hash.
 RECOMMENDED_MODEL_SHA256 = "15c758c669eeb557d9439bd18c5a3929680238122a95286210ca69e11af8218a"
+# The historical name for the same published value, kept as an alias because
+# docs/ACCURACY.md cites it and that report is owned by another workstream. It is still
+# not a runtime input; do not add code that reads it.
+APPROVED_MODEL_SHA256 = RECOMMENDED_MODEL_SHA256
 
 # Any of these fragments marks a forbidden (unified) weight reference.
 FORBIDDEN_MODEL_MARKERS: tuple[str, ...] = ("unified", "ppe_unified_best")
