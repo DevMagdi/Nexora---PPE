@@ -59,15 +59,21 @@ class EmailHandler(AlertHandler):
         return {"start_tls": True}
 
     async def send(self, violation: ViolationEvent) -> bool:
-        if not settings.SENDER_EMAIL or not settings.RECEIVER_EMAIL or not settings.EMAIL_PASSWORD:
+        # The same predicate the startup check uses, in the same shape: every field stripped, all
+        # of them required. A field holding a single space is not configured here either.
+        sender = (settings.SENDER_EMAIL or "").strip()
+        receiver = (settings.RECEIVER_EMAIL or "").strip()
+        password = (settings.EMAIL_PASSWORD or "").strip()
+        host = (settings.SMTP_HOST or "").strip()
+        if not (sender and receiver and password and host):
             logger.warning(
-                "Email not configured (sender/receiver/password missing), skipping alert"
+                "Email not configured (sender/receiver/password/host missing), skipping alert"
             )
             return False
 
         message = MIMEMultipart()
-        message["From"] = settings.SENDER_EMAIL
-        message["To"] = settings.RECEIVER_EMAIL
+        message["From"] = sender
+        message["To"] = receiver
         message["Subject"] = (
             f"Mantik PPE Alert: {violation.violation_type} on Camera {violation.camera_id}"
         )
@@ -104,10 +110,10 @@ class EmailHandler(AlertHandler):
         try:
             await aiosmtplib.send(
                 message,
-                hostname=settings.SMTP_HOST,
+                hostname=host,
                 port=settings.SMTP_PORT,
-                username=settings.SENDER_EMAIL,
-                password=settings.EMAIL_PASSWORD,
+                username=sender,
+                password=password,
                 timeout=settings.ALERT_SMTP_TIMEOUT_SECONDS,
                 **self._tls_settings(),
             )

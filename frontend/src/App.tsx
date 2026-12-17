@@ -153,6 +153,7 @@ export default function App({ user }: { user: MeResponse }) {
         retry={() => void stats.refetch()}
         range={range}
         siteId={site ? Number(site) : undefined}
+        canViewAlertFailures={canDo(user, "view_alert_failures")}
         onNavigate={navigate}
       />
     )

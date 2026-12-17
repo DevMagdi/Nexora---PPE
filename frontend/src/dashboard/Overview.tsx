@@ -47,6 +47,7 @@ export default function Overview({
   siteId,
   cameras,
   canOperate,
+  canViewAlertFailures,
   pendingId,
   onNavigate,
   onResolve,
@@ -60,6 +61,7 @@ export default function Overview({
   siteId?: number
   cameras: Camera[]
   canOperate: boolean
+  canViewAlertFailures: boolean
   pendingId?: number
   onNavigate: (tab: TabKey) => void
   onResolve: (id: number) => void
@@ -98,7 +100,7 @@ export default function Overview({
   ]
   return (
     <div className="space-y-6">
-      <AlertFailuresPanel />
+      <AlertFailuresPanel canView={canViewAlertFailures} />
       <section className="industrial-hero">
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-7">
           <div className="max-w-xl">

@@ -43,6 +43,46 @@ export function recordedViolations(count: number): string {
   return `${count} مخالفة مسجّلة`
 }
 
+/**
+ * Alerts that did not go out, as a whole clause.
+ *
+ * The panel used "1" singular and one plural for every other count, which is right only for
+ * three to ten: two takes the dual with its dual verb, and eleven and up take the singular
+ * accusative. countLabel holds the number rule; the forms below hold the verb that goes with it.
+ */
+export function missedAlerts(count: number): string {
+  return countLabel(count, {
+    one: "تنبيه واحد لم يُرسل في آخر 7 أيام",
+    two: "تنبيهان لم يُرسلا في آخر 7 أيام",
+    few: "تنبيهات لم تُرسل في آخر 7 أيام",
+    many: "تنبيهًا لم يُرسل في آخر 7 أيام",
+  })
+}
+
+/** The same week before, and the noun that was missing from it entirely. */
+export function missedLastWeek(count: number): string {
+  // The verb comes before the number here, so the number cannot be prefixed to the noun: the
+  // verb is chosen by the same count rule and the noun keeps its form.
+  const verb = count >= 3 && count <= 10 ? "كانت" : "كان"
+  const noun = countLabel(count, {
+    one: "تنبيه واحد",
+    two: "تنبيهان",
+    few: "تنبيهات",
+    many: "تنبيهًا",
+  })
+  return `${verb} ${noun} في الأسبوع السابق`
+}
+
+/** The bell's own label: open alerts, counted, because it is read aloud by a screen reader. */
+export function openAlerts(count: number): string {
+  return countLabel(count, {
+    one: "تنبيه واحد مفتوح",
+    two: "تنبيهان مفتوحان",
+    few: "تنبيهات مفتوحة",
+    many: "تنبيهًا مفتوحًا",
+  })
+}
+
 export const ROLE_LABEL: Record<UserRole, string> = {
   admin: "مدير النظام",
   supervisor: "مشرف السلامة",

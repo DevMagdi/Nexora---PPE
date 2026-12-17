@@ -7,9 +7,13 @@ deliver anything - and refuses to start in production when the answer is no.
 
 from __future__ import annotations
 
+import logging
+import sys
 from dataclasses import dataclass
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 # Every way an alert can reach a supervisor. Order matters only for the message: the first
 # configured channel is the one worth naming in a summary.
@@ -25,7 +29,8 @@ CHANNEL_LABELS: dict[str, str] = {
 
 NO_CHANNEL_MESSAGE = (
     "لا توجد قناة تنبيه مهيّأة: التنبيهات لن تصل إلى أي شخص. "
-    "اضبط بوت تلجرام (TELEGRAM_BOT_TOKEN وTELEGRAM_CHAT_ID) أو قناة أخرى قبل التشغيل."
+    "اضبط بوت تلجرام (TELEGRAM_BOT_TOKEN وTELEGRAM_CHAT_ID) أو قناة أخرى قبل التشغيل. "
+    "ولبيئة تطوير بلا قناة، صرّح APP_ENV=dev صراحةً."
 )
 
 
@@ -90,9 +95,12 @@ def channel_states() -> list[ChannelState]:
         )
         if not value.strip()
     )
-    webhook_missing = (
-        () if (settings.WEBHOOK_URL or settings.SLACK_WEBHOOK_URL).strip() else ("WEBHOOK_URL",)
-    )
+    # Strip each side before choosing: `(A or B).strip()` picks A whenever it is non-empty,
+    # including a single space, and then strips it to nothing - so a whitespace WEBHOOK_URL beside
+    # a working SLACK_WEBHOOK_URL read as "no channel" and stopped a correctly configured install.
+    webhook_url = (settings.WEBHOOK_URL or "").strip()
+    slack_url = (settings.SLACK_WEBHOOK_URL or "").strip()
+    webhook_missing = () if (webhook_url or slack_url) else ("WEBHOOK_URL",)
     return [
         ChannelState("telegram", not telegram_missing, telegram_missing),
         ChannelState("whatsapp", not whatsapp_missing, whatsapp_missing),
@@ -116,17 +124,45 @@ def delivery_state() -> dict:
     }
 
 
-def assert_delivery_configured() -> None:
-    """Refuse to run a production installation that cannot alert anybody.
+def environment_is_declared_dev() -> bool:
+    """Whether the operator said "dev", as opposed to the default reading that way.
 
-    A plant that installs this and hears nothing assumes the site is safe. Failing at startup is
-    the only honest answer, and it is the one somebody will actually see.
+    APP_ENV defaults to "dev", so `APP_ENV != "prod"` exempts the installation most likely to be
+    silently unconfigured: the one where nobody set the variable at all. Only an APP_ENV that
+    actually came from the environment or .env file counts as a declaration.
+    """
+    return settings.APP_ENV == "dev" and "APP_ENV" in settings.model_fields_set
+
+
+def assert_delivery_configured() -> None:
+    """Refuse to run an installation that cannot alert anybody.
+
+    A plant that installs this and hears nothing assumes the site is safe. So the question is
+    "is there a usable channel", asked in every environment, and it fails closed: only a declared
+    development installation is exempt. Failing at startup is the only honest answer, and it is
+    the one somebody will actually see.
     """
     state = delivery_state()
     if state["can_deliver"]:
         return
-    if settings.APP_ENV == "prod":
-        raise RuntimeError(NO_CHANNEL_MESSAGE)
+    if environment_is_declared_dev():
+        return
+    raise RuntimeError(NO_CHANNEL_MESSAGE)
+
+
+def warn_if_no_channel(entry_point: str) -> None:
+    """Say loudly that no alert can reach anybody, without refusing to work.
+
+    The refusal belongs on the serving path. On the recovery path it is backwards: a backup, a
+    password reset, the weight check and a migration are what an operator reaches for during the
+    incident that broke the channel, so those tools warn and keep working.
+    """
+    state = delivery_state()
+    if state["can_deliver"]:
+        return
+    message = f"{entry_point}: {NO_CHANNEL_MESSAGE}"
+    logger.error(message)
+    print(message, file=sys.stderr)
 
 
 __all__ = [
@@ -138,5 +174,7 @@ __all__ = [
     "channel_states",
     "channels_summary",
     "counted_channels",
+    "environment_is_declared_dev",
+    "warn_if_no_channel",
     "delivery_state",
 ]

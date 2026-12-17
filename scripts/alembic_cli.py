@@ -35,12 +35,12 @@ sys.path[:] = [entry for entry in sys.path if entry not in ("", ".", _script_dir
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from app.alerts.channels import assert_delivery_configured  # noqa: E402
+from app.alerts.channels import warn_if_no_channel  # noqa: E402
 from app.native_compat import ensure_sqlalchemy_importable  # noqa: E402
 
 
 def main(argv: list[str] | None = None) -> int:
-    assert_delivery_configured()
+    warn_if_no_channel("scripts/alembic_cli.py")
     # Must happen before `import alembic`: Alembic pulls in SQLAlchemy at import.
     ensure_sqlalchemy_importable()
 

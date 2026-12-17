@@ -2,7 +2,7 @@ import { Bell, LogOut, Menu, RefreshCw, Volume2, VolumeX } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { setAudioEnabled, useAudioEnabled } from "@/alerts/useAlertAudio"
 import { canDo } from "@/lib/capabilities"
-import { ROLE_LABEL, num, tabLabel } from "@/lib/formatters"
+import { ROLE_LABEL, num, openAlerts, tabLabel } from "@/lib/formatters"
 import type { MeResponse, TabKey } from "@/types"
 
 export default function Topbar({
@@ -78,7 +78,7 @@ export default function Topbar({
           variant="outline"
           size="icon"
           className="relative"
-          aria-label={`عرض التنبيهات، ${openEvents} تنبيهات مفتوحة`}
+          aria-label={`عرض التنبيهات، ${openAlerts(openEvents)}`}
           onClick={onEvents}
         >
           <Bell />

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { TriangleAlert } from "lucide-react"
 import { getAlertFailures } from "@/lib/api"
+import { missedAlerts, missedLastWeek } from "@/lib/formatters"
 import { reasonLabel } from "@/alerts/reasons"
 
 /**
@@ -10,18 +11,22 @@ import { reasonLabel } from "@/alerts/reasons"
  * read that table: a supervisor whose phone received nothing saw a calm screen and had no way
  * to learn the channel was broken. This panel is that read, on the page they already open.
  */
-export default function AlertFailuresPanel() {
+export default function AlertFailuresPanel({ canView }: { canView: boolean }) {
   const failures = useQuery({
     queryKey: ["alert-failures"],
     queryFn: getAlertFailures,
+    // Asked only of an account that may read it: a contractor and a viewer were otherwise
+    // refused every sixty seconds on a screen that had nothing for them.
+    enabled: canView,
     refetchInterval: 60_000,
   })
 
-  if (failures.isError || !failures.data) return null
+  if (!canView || failures.isError || !failures.data) return null
   const {
     can_deliver: canDeliver,
     delivery_message: deliveryMessage,
     delivery_summary: deliverySummary,
+    unattributed_count: unattributed,
     recent,
   } = failures.data
   const { last_7_days: lastWeek, previous_7_days: previousWeek } = failures.data
@@ -52,10 +57,8 @@ export default function AlertFailuresPanel() {
         <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium">
-            {lastWeek === 1
-              ? "تنبيه واحد لم يُرسل في آخر 7 أيام"
-              : `${lastWeek} تنبيهات لم تُرسل في آخر 7 أيام`}
-            {worse && previousWeek > 0 ? ` — كان ${previousWeek} في الأسبوع السابق` : ""}
+            {missedAlerts(lastWeek)}
+            {worse && previousWeek > 0 ? ` — ${missedLastWeek(previousWeek)}` : ""}
           </p>
           <p className="mt-1 text-[11px] text-muted-foreground">
             القناة التي لا تُرسل لا تُنبّه أحدًا، فالصمت هنا ليس سلامة. راجع السبب أدناه وأصلح
@@ -65,6 +68,13 @@ export default function AlertFailuresPanel() {
               site where nothing reaches anyone at all. */}
           {deliverySummary && (
             <p className="mt-1 text-[11px] text-muted-foreground">{deliverySummary}</p>
+          )}
+          {/* A failure recorded before a violation existed names no site, so a site-confined
+              account sees it too. Said here rather than left as a row that looks misplaced. */}
+          {unattributed > 0 && (
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              التنبيهات التي فُقدت قبل تسجيل المخالفة لا تحمل موقعًا، فتُعرض لكل حساب.
+            </p>
           )}
           {recent.length < lastWeek && (
             <p className="mt-1 text-[11px] text-muted-foreground">

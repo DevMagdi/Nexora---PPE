@@ -35,3 +35,6 @@ class AlertFailureSummary(BaseModel):
     recent: list[AlertFailure]
     # Channels that failed in the last seven days, with their count.
     by_handler: dict[str, int]
+    # Failures recorded before a violation existed carry no site, so a confined account sees
+    # them too; the panel says so rather than leaving the reader guessing.
+    unattributed_count: int = 0

@@ -326,6 +326,8 @@ export interface AlertFailureSummary {
   delivery_message: string | null
   /** Where alerts do go, counted in Arabic: "قناة واحدة", "قناتان", "3 قنوات". */
   delivery_summary: string | null
+  /** Failures recorded before a violation existed; they name no site, so every account sees them. */
+  unattributed_count: number
   last_7_days: number
   previous_7_days: number
   recent: AlertFailure[]

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest"
-import { processedEvents, recordedViolations, violationCount } from "./formatters"
+import {
+  missedAlerts,
+  missedLastWeek,
+  openAlerts,
+  processedEvents,
+  recordedViolations,
+  violationCount,
+} from "./formatters"
 
 /**
  * Gender and number agreement, checked mechanically where it can be.
@@ -33,6 +40,31 @@ describe("a counted noun carries its own verb and adjective", () => {
     expect(processedEvents(11)).toBe("11 حدثًا تمت معالجتها")
     expect(recordedViolations(11)).toBe("11 مخالفة مسجّلة")
     expect(violationCount(25)).toBe("25 مخالفة")
+  })
+
+  it("counts the alerts that did not go out, all four ways", () => {
+    // The panel said "تنبيه واحد" at one and "${n} تنبيهات" for everything else, which is right
+    // only for three to ten, and the suite pinned the one form that was already right.
+    expect(missedAlerts(1)).toBe("تنبيه واحد لم يُرسل في آخر 7 أيام")
+    expect(missedAlerts(2)).toBe("تنبيهان لم يُرسلا في آخر 7 أيام")
+    expect(missedAlerts(3)).toBe("3 تنبيهات لم تُرسل في آخر 7 أيام")
+    expect(missedAlerts(11)).toBe("11 تنبيهًا لم يُرسل في آخر 7 أيام")
+    expect(missedAlerts(2)).not.toMatch(/تنبيهات/)
+  })
+
+  it("keeps the noun in the previous week's sentence", () => {
+    expect(missedLastWeek(1)).toBe("كان تنبيه واحد في الأسبوع السابق")
+    expect(missedLastWeek(2)).toBe("كان تنبيهان في الأسبوع السابق")
+    expect(missedLastWeek(5)).toBe("كانت 5 تنبيهات في الأسبوع السابق")
+    expect(missedLastWeek(11)).toBe("كان 11 تنبيهًا في الأسبوع السابق")
+    expect(missedLastWeek(5)).not.toMatch(/^كان 5 /)
+  })
+
+  it("counts the bell's open alerts, which a screen reader reads aloud", () => {
+    expect(openAlerts(1)).toBe("تنبيه واحد مفتوح")
+    expect(openAlerts(2)).toBe("تنبيهان مفتوحان")
+    expect(openAlerts(4)).toBe("4 تنبيهات مفتوحة")
+    expect(openAlerts(12)).toBe("12 تنبيهًا مفتوحًا")
   })
 
   it("never leaves a masculine noun with a feminine demonstrative or a wrong verb", () => {

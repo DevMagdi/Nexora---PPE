@@ -8,6 +8,7 @@ const FAILURES = {
   configured_channels: ["telegram"],
   delivery_message: null,
   delivery_summary: "التنبيهات تصل عبر قناة واحدة: تلجرام.",
+  unattributed_count: 0,
   last_7_days: 3,
   previous_7_days: 1,
   recent: [
@@ -81,4 +82,71 @@ test("an installation that cannot alert anybody says so instead of looking calm"
   await expect(page.getByText("التنبيهات لا تصل إلى أي شخص")).toBeVisible()
   await expect(page.getByText(/لا توجد قناة تنبيه مهيّأة/)).toBeVisible()
   await page.screenshot({ path: "/tmp/vis/no-channel.png", fullPage: false })
+})
+
+test("two missed alerts and twelve are counted the way Arabic counts them", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await mockApi(page)
+  // Two takes the dual with a dual verb. The old panel wrote "2 تنبيهات لم تُرسل".
+  await page.route("**/api/v1/alerts/failures", async (route) => {
+    await route.fulfill({ json: { ...FAILURES, last_7_days: 2, previous_7_days: 0 } })
+  })
+  await page.goto("/")
+  await expect(page.getByText("تنبيهان لم يُرسلا في آخر 7 أيام")).toBeVisible()
+  await expect(page.getByText(/2 تنبيهات لم تُرسل/)).toHaveCount(0)
+
+  // Twelve takes the singular accusative, and the sentence about the week before carries its
+  // noun instead of ending on a bare number.
+  await page.unroute("**/api/v1/alerts/failures")
+  await page.route("**/api/v1/alerts/failures", async (route) => {
+    await route.fulfill({ json: { ...FAILURES, last_7_days: 12, previous_7_days: 3 } })
+  })
+  await page.reload()
+  await expect(page.getByText("12 تنبيهًا لم يُرسل في آخر 7 أيام")).toBeVisible()
+  await expect(page.getByText(/كانت 3 تنبيهات في الأسبوع السابق/)).toBeVisible()
+  await expect(page.getByText(/12 تنبيهات لم تُرسل/)).toHaveCount(0)
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: "/tmp/vis/alert-failures-12.png", fullPage: false })
+})
+
+test("a confined account is told why a row with no site is in its list", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await mockApi(page)
+  await page.route("**/api/v1/alerts/failures", async (route) => {
+    await route.fulfill({
+      json: {
+        ...FAILURES,
+        recent: [
+          {
+            id: 92,
+            handler_type: "telegram",
+            code: "alert_queue_full",
+            detail: "Alert queue full; dispatch dropped",
+            sent_at: "2026-12-17T06:30:00",
+            violation_id: null,
+            camera: null,
+          },
+          ...FAILURES.recent,
+        ],
+        unattributed_count: 1,
+      },
+    })
+  })
+  await page.goto("/")
+  await expect(page.getByText(/لا تحمل موقعًا، فتُعرض لكل حساب/)).toBeVisible()
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: "/tmp/vis/alert-failures-unattributed.png", fullPage: false })
+})
+
+test("an account that may not read failures never asks for them", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  const asked: string[] = []
+  await mockApi(page, { role: "viewer" })
+  page.on("request", (request) => {
+    if (request.url().includes("/alerts/failures")) asked.push(request.url())
+  })
+  await page.goto("/")
+  await page.waitForTimeout(1200)
+  // A 403 on load and every sixty seconds is noise a viewer cannot act on.
+  expect(asked).toEqual([])
 })

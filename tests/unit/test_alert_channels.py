@@ -65,10 +65,46 @@ def test_a_production_installation_refuses_to_start_with_no_channel(bare, monkey
     assert "لا توجد قناة تنبيه مهيّأة" in str(failure.value)
 
 
-def test_development_starts_and_warns_instead(bare, monkeypatch, caplog):
-    monkeypatch.setattr(settings, "APP_ENV", "dev")
-    # No raise: a developer without a bot token still needs to run the app.
+def _declare(monkeypatch, value: str | None):
+    """Make APP_ENV look declared in the environment file, the way an operator declares it."""
+    fields = set(settings.__pydantic_fields_set__)
+    if value is None:
+        fields.discard("APP_ENV")
+    else:
+        fields.add("APP_ENV")
+        monkeypatch.setattr(settings, "APP_ENV", value)
+    monkeypatch.setattr(settings, "__pydantic_fields_set__", fields)
+
+
+def test_a_declared_development_installation_starts_and_warns_instead(bare, monkeypatch, caplog):
+    _declare(monkeypatch, "dev")
+    # No raise: a developer who declared dev without a bot token still needs to run the app.
     channels.assert_delivery_configured()
+
+
+def test_an_undeclared_environment_refuses_like_any_other(bare, monkeypatch):
+    """APP_ENV defaults to "dev", and an installation where nobody set it is the one most
+    likely to be silently unconfigured. A default is not a declaration."""
+    _declare(monkeypatch, None)
+    assert settings.APP_ENV == "dev"
+    with pytest.raises(RuntimeError) as failure:
+        channels.assert_delivery_configured()
+    assert "لا توجد قناة تنبيه مهيّأة" in str(failure.value)
+
+
+def test_staging_refuses_too_because_the_question_is_about_channels(bare, monkeypatch):
+    _declare(monkeypatch, "staging")
+    with pytest.raises(RuntimeError):
+        channels.assert_delivery_configured()
+
+
+def test_the_banner_is_not_gated_on_the_environment(bare, monkeypatch):
+    """The install most likely to be silently unconfigured is the one with no APP_ENV at all,
+    so the state that feeds the screen must not depend on it."""
+    _declare(monkeypatch, None)
+    state = channels.delivery_state()
+    assert state["can_deliver"] is False
+    assert "لا توجد قناة تنبيه" in state["message"]
 
 
 def test_a_configured_production_installation_starts(bare, monkeypatch):
@@ -123,8 +159,12 @@ def test_a_blank_token_is_not_a_configured_channel(bare, monkeypatch):
 
 
 def test_the_startup_check_and_the_handlers_never_disagree(bare, monkeypatch):
-    """One question, one answer: whatever the handlers think, the check must think the same."""
-    from app.alerts.email_handler import EmailHandler  # noqa: F401
+    """One question, one answer: whatever a handler thinks, the check must think the same.
+
+    The predicate comes from the product, not from this test. The version of this test that
+    computed the webhook rule inline agreed with itself while the code disagreed, which is how a
+    whitespace WEBHOOK_URL beside a working SLACK_WEBHOOK_URL stopped a configured install.
+    """
     from app.alerts.telegram_handler import telegram_configured
     from app.alerts.whatsapp_handler import whatsapp_configured
 
@@ -137,24 +177,38 @@ def test_the_startup_check_and_the_handlers_never_disagree(bare, monkeypatch):
         {"WHATSAPP_CLOUD_TOKEN": "t", "WHATSAPP_PHONE_NUMBER_ID": "1", "WHATSAPP_RECIPIENT": "2"},
         {"WEBHOOK_URL": " "},
         {"WEBHOOK_URL": "https://example.test/hook"},
+        # A whitespace primary beside a working fallback: the fallback is the channel.
+        {"WEBHOOK_URL": "  ", "SLACK_WEBHOOK_URL": "https://hooks.slack.test/T000/B000/x"},
+        {"WEBHOOK_URL": " ", "SLACK_WEBHOOK_URL": " "},
+        {"SENDER_EMAIL": "a@b.test", "RECEIVER_EMAIL": "c@d.test", "EMAIL_PASSWORD": " "},
+        {
+            "SENDER_EMAIL": "a@b.test",
+            "RECEIVER_EMAIL": "c@d.test",
+            "EMAIL_PASSWORD": "p",
+            "SMTP_HOST": "smtp.b.test",
+        },
     ]
     for case in cases:
         for name, value in case.items():
             monkeypatch.setattr(settings, name, value)
-        email_says = all(
-            value.strip()
-            for value in (
-                settings.SENDER_EMAIL,
-                settings.RECEIVER_EMAIL,
-                settings.EMAIL_PASSWORD,
-                settings.SMTP_HOST,
-            )
-        )
-        webhook_says = bool(settings.WEBHOOK_URL.strip() or settings.SLACK_WEBHOOK_URL.strip())
-        handler_says = telegram_configured() or whatsapp_configured() or email_says or webhook_says
-        assert handler_says == channels.delivery_state()["can_deliver"], case
+        state = channels.delivery_state()
+        by_name = {row["name"]: row["configured"] for row in state["channels"]}
+        # Each handler's own predicate against the state the startup check publishes.
+        assert telegram_configured() == by_name["telegram"], case
+        assert whatsapp_configured() == by_name["whatsapp"], case
+        assert state["can_deliver"] == any(by_name.values()), case
         for name in case:
             monkeypatch.setattr(settings, name, "")
+
+
+def test_a_whitespace_webhook_does_not_hide_a_working_slack_webhook(bare, monkeypatch):
+    """The `or` picked WEBHOOK_URL whenever it was non-empty, then stripped it to nothing."""
+    monkeypatch.setattr(settings, "WEBHOOK_URL", "   ")
+    monkeypatch.setattr(settings, "SLACK_WEBHOOK_URL", "https://hooks.slack.test/T000/B000/x")
+    state = channels.delivery_state()
+    assert state["can_deliver"] is True
+    assert state["configured_channels"] == ["webhook"]
+    channels.assert_delivery_configured()  # a configured install must not be refused
 
 
 def test_a_counted_channel_follows_the_arabic_numbers():
@@ -179,3 +233,38 @@ def test_the_summary_says_where_alerts_go_and_never_shows_a_bare_number():
     assert channels_summary(["telegram", "whatsapp"]) == (
         "التنبيهات تصل عبر قناتين: تلجرام وواتساب."
     )
+
+
+def _run_entry_point(module: str) -> object:
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[2]
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "HOME": os.environ.get("HOME", "/tmp"),
+        "PYTHONPATH": str(repo),
+        "PYTHONWARNINGS": "ignore",
+    }
+    return subprocess.run(  # noqa: S603 - fixed interpreter, no shell
+        [sys.executable, *module.split()],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+
+
+def test_a_recovery_tool_warns_loudly_and_still_works():
+    """A backup, a password reset and a migration are what an operator reaches for during the
+    incident that broke the channel. They say it out loud and keep working."""
+    proc = _run_entry_point("-m app.cli")
+    assert "لا توجد قناة تنبيه مهيّأة" in proc.stderr
+    assert "TELEGRAM_BOT_TOKEN" in proc.stderr
+    # It ran: argparse answered with its own usage error, not with the refusal.
+    assert "Traceback" not in proc.stderr
+    assert proc.returncode == 2

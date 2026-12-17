@@ -185,6 +185,25 @@ async def test_a_confined_account_sees_only_its_own_sites_failures(test_client, 
                 error_detail="theirs",
                 sent_at=now,
             ),
+            # No violation: the alert was lost before one existed. It names no site, so it
+            # discloses nothing about another site - and it is exactly what this officer must
+            # see, because it says an alert reached nobody.
+            AlertLog(
+                violation_id=None,
+                handler_type="telegram",
+                success=False,
+                error_msg="alert_queue_full",
+                error_detail="Alert queue full; dispatch dropped",
+                sent_at=now - timedelta(minutes=30),
+            ),
+            AlertLog(
+                violation_id=None,
+                handler_type="whatsapp",
+                success=False,
+                error_msg="violation_not_saved",
+                error_detail="Failed to persist violation row",
+                sent_at=now - timedelta(minutes=20),
+            ),
         ]
     )
     await db_session.commit()
@@ -207,8 +226,11 @@ async def test_a_confined_account_sees_only_its_own_sites_failures(test_client, 
 
     response = await test_client.get("/api/v1/alerts/failures", headers=headers)
     assert response.status_code == 200, response.text
-    codes = [row["code"] for row in response.json()["recent"]]
-    assert codes == ["handler_failed"]
+    body = response.json()
+    codes = [row["code"] for row in body["recent"]]
+    # Its own site's failure, plus the two that carry no site at all. Never the other site's.
+    assert codes == ["handler_failed", "violation_not_saved", "alert_queue_full"]
+    assert body["unattributed_count"] == 2
 
 
 def test_every_code_the_handlers_can_emit_has_a_name_and_never_falls_back():
@@ -268,3 +290,59 @@ async def test_the_handlers_own_code_wins_and_an_invented_one_is_refused(capture
     # template is still recognised as a paused template.
     assert captured[1]["error_msg"] == "template_paused"
     assert "meta_9000" not in (captured[1]["error_msg"] or "")
+
+
+@pytest.mark.anyio
+async def test_the_list_is_the_window_the_header_counts(test_client, db_session) -> None:
+    """A header saying "2 in the last 7 days" over a list of older rows is a screen that lies."""
+    _camera, violation = await _fixture_rows(db_session)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db_session.add_all(
+        [
+            AlertLog(
+                violation_id=violation.id,
+                handler_type="telegram",
+                success=False,
+                error_msg="chat_not_found",
+                error_detail="chat not found",
+                sent_at=now - timedelta(days=9),
+            )
+        ]
+    )
+    await db_session.commit()
+
+    response = await test_client.get("/api/v1/alerts/failures")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["last_7_days"] == 0
+    assert body["recent"] == []
+    assert body["by_handler"] == {}
+
+
+@pytest.mark.anyio
+async def test_the_per_channel_counts_cover_the_window_not_the_page(
+    test_client, db_session
+) -> None:
+    """Above the limit, a page-scoped count would under-report what the header claims."""
+    _camera, violation = await _fixture_rows(db_session)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db_session.add_all(
+        [
+            AlertLog(
+                violation_id=violation.id,
+                handler_type="telegram",
+                success=False,
+                error_msg="chat_not_found",
+                error_detail="chat not found",
+                sent_at=now - timedelta(minutes=i),
+            )
+            for i in range(5)
+        ]
+    )
+    await db_session.commit()
+
+    response = await test_client.get("/api/v1/alerts/failures", params={"limit": 2})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert len(body["recent"]) == 2
+    assert body["by_handler"] == {"telegram": 5}
