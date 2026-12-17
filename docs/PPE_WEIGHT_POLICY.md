@@ -1,10 +1,10 @@
 # سياسة الوزن المعتمد — Model/ppe.pt
 
-## الوزن الوحيد
+## الوزن المعتمد والملفات المقبولة
 
 | البند | القيمة |
 | --- | --- |
-| اسم الملف المقبول | `ppe.pt` فقط |
+| ملفات الوزن المقبولة | أي ملف محلي ينتهي بـ `.pt` أو `.onnx` (`ALLOWED_SUFFIXES`)؛ الافتراضي `Model/ppe.pt` |
 | المسار الافتراضي | `Model/ppe.pt` |
 | الثابت البرمجي | `app/core/model_policy.py` → `MODEL_FILENAME = "ppe.pt"` |
 | البصمة الموصى بها | `PPE_MODEL_SHA256=15c758c669eeb557d9439bd18c5a3929680238122a95286210ca69e11af8218a` |
@@ -22,14 +22,27 @@
 الرسالة الموحّدة:
 
 ```text
-Only approved weight Model/ppe.pt is allowed; unified weights are rejected.
+Weights must be a local .pt or .onnx checkpoint that the operator installed; any path or name containing 'unified' is refused.
 ```
 
-كما يُرفض أي ملف لا يكون اسمه `ppe.pt` بعد `resolve()`، وأي مسار يحتوي `://`، وأي مسار فارغ.
+هذه هي الجملة الواحدة المعلنة في `MODEL_POLICY_STATEMENT` داخل `app/core/model_policy.py`، ويقتبسها README وModel/README.md؛ واختبار `tests/unit/test_model_docs_match_code.py` يمنع انحراف أي مستند عنها.
+
+ويُرفض أيضًا أي مسار يحتوي `://` (تنزيل غير مسموح)، وأي مسار فارغ، وأي ملف لا ينتهي بـ `.pt` أو `.onnx` بعد `resolve()`؛ أما اسم الملف نفسه فليس بوابة، و`ppe.pt` هو الافتراضي فقط.
+
+## تثبيت الوزن وقراءة ما يعمل فعلًا
+
+1. انسخ الملف إلى `Model/` أو أي مسار يقرأه الخدمة، ووجّه `PPE_MODEL_PATH` إليه.
+2. احسب البصمة: `sha256sum Model/ppe.pt`، ثم اضبط `PPE_MODEL_SHA256` بالقيمة الناتجة.
+3. افحص قبل التشغيل: `python -m app.model_check --smoke`.
+4. بعد الإقلاع اقرأ الوزن المحمّل من `GET /api/v1/meta/system`: `model` هو اسم الملف المحمّل، و`model_identity` يحمل `sha256` و`size_bytes` و`backend` و`classes` و`pin`.
 
 ## التحقق من SHA-256
 
-يُتحقق من البصمة فقط إن كانت `PPE_MODEL_SHA256` مضبوطة (64 حرفًا hex). عدم التطابق يوقف الاستدلال قبل تحميل ultralytics. البصمة ثابتة معلنة في `APPROVED_MODEL_SHA256` داخل `app/core/model_policy.py`.
+يُتحقق من البصمة فقط إن كانت `PPE_MODEL_SHA256` مضبوطة (64 حرفًا hex). عدم التطابق **يمنع الإقلاع** قبل تحميل أي محرك استدلال، ويذكر اسم الملف والبصمة المتوقعة والبصمة الفعلية؛ لا يوجد وضع «تحذير فقط». البصمة الموصى بها معلنة في `APPROVED_MODEL_SHA256` داخل `app/core/model_policy.py`.
+
+## مسار ONNX (int8)
+
+ملف `.onnx` مدعوم فعليًا: يُثبَّت `requirements/onnx.txt` (نسخة التشغيل + onnxruntime، بلا torch)، ويُختار المسار من لاحقة الملف أو بفرض `PPE_MODEL_BACKEND=onnx`. أسماء فئات التصدير تُضبط بـ `PPE_ONNX_CLASSES` بترتيب رقم الفئة (الافتراضي `Person,goggles,helmet,no-goggles,no-helmet,no-vest,vest`)، وتُطبَّع عبر نفس جدول المرادفات، ويُطبَّق عليها نفس الحد الأدنى للفئات ونفس بصمة `PPE_MODEL_SHA256`. القياس الفعلي للسرعة في [THROUGHPUT.md](THROUGHPUT.md).
 
 ## الفئات المتوقعة من ppe.pt (13)
 

@@ -37,7 +37,10 @@ async def test_the_json_metrics_endpoint_keeps_its_shape(test_client):
     r = await test_client.get("/api/v1/metrics")
 
     assert r.status_code == 200
-    assert set(r.json()) == {"cameras_active", "cameras"}
+    # `inference` was added beside the original two: the shared model's completed and
+    # dropped counts belong where an operator looks for load, and the old keys stay.
+    assert set(r.json()) == {"cameras_active", "cameras", "inference"}
+    assert isinstance(r.json()["inference"], dict | list)
 
 
 def _entry(interval: float, age: float) -> _CameraEntry:

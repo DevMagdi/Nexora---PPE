@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,8 +11,9 @@ import numpy as np
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.model_policy import (
-    MODEL_FILENAME,
-    UNIFIED_REJECTION_MESSAGE,
+    MODEL_POLICY_STATEMENT,
+    Checkpoint,
+    resolve_backend,
     sha256_file,
     validate_model_path,
 )
@@ -57,32 +59,43 @@ class Detection:
     anchored: bool = True
 
 
-def require_model_file(model_path: str | None = None) -> Path:
-    """Resolve, validate and (when pinned) hash-check the single approved weight."""
+def require_model_file(model_path: str | None = None) -> Checkpoint:
+    """Resolve the configured checkpoint, hash it once, and hold it to the pin.
+
+    The hash is computed once here and carried forward: the startup path used to hash a
+    multi-megabyte checkpoint twice, once for the pin check and once for the fingerprint.
+    """
     try:
         path = validate_model_path(model_path or settings.PPE_MODEL_PATH)
     except ValueError as exc:
-        message = str(exc)
-        if UNIFIED_REJECTION_MESSAGE in message:
-            raise ValueError(UNIFIED_REJECTION_MESSAGE) from exc
+        if MODEL_POLICY_STATEMENT in str(exc):
+            raise ValueError(MODEL_POLICY_STATEMENT) from exc
         raise
     if not path.is_file():
         raise FileNotFoundError(
-            f"Required industrial weights are missing: {path}. Install the approved "
-            f"{MODEL_FILENAME} artifact, then run `python -m app.model_check`. "
+            f"Required industrial weights are missing: {path}. Install the checkpoint as "
+            f"{path.name} (or point PPE_MODEL_PATH at the local .pt/.onnx file you "
+            "installed), then run `python -m app.model_check`. "
             "Inference is disabled; no fallback or automatic download is permitted."
         )
-    if path.stat().st_size == 0:
-        raise RuntimeError(
-            f"The approved weights at {path} are empty; re-copy the complete artifact"
-        )
+    size_bytes = path.stat().st_size
+    if size_bytes == 0:
+        raise RuntimeError(f"The checkpoint at {path} is empty; re-copy the complete artifact")
+    actual = sha256_file(path)
     expected = settings.PPE_MODEL_SHA256.strip().lower()
-    if expected and sha256_file(path) != expected:
+    if expected and actual != expected:
+        # A pin that does not match is a substituted or stale checkpoint. Refuse to serve
+        # instead of warning: a site that starts with the wrong weights looks like it is
+        # watching, and nothing in the API or the preview would say otherwise. The message
+        # carries both hashes and the filename, so a wrong file is distinguishable from a
+        # corrupt copy of the right one.
         raise RuntimeError(
-            "Approved checkpoint SHA-256 verification failed; inference will not start. "
-            f"Expected {expected} for {MODEL_FILENAME}"
+            "Checkpoint SHA-256 verification failed; inference will not start. "
+            f"PPE_MODEL_SHA256 expects {expected}; {path.name} at {path} is {actual} "
+            f"({size_bytes} bytes). Either install the pinned artifact or set "
+            "PPE_MODEL_SHA256 to the hash of the checkpoint you deliberately installed."
         )
-    return path
+    return Checkpoint(path=path, sha256=actual, size_bytes=size_bytes)
 
 
 def weight_fingerprint(path: str | Path) -> dict[str, object]:
@@ -112,7 +125,8 @@ def validate_class_names(names: dict[int, str] | list[str]) -> dict[int, str]:
     if skipped:
         logger.warning("Ignoring unknown classes in checkpoint: %s", skipped)
 
-    # Minimum contract of the approved Model/ppe.pt checkpoint.
+    # Minimum contract of a serveable checkpoint, whichever backend loaded it and
+    # whichever file it came from.
     required = {"Person", "Hardhat", "NO-Hardhat", "Safety Vest"}
     missing = required - set(canonical.values())
     if missing:
@@ -143,12 +157,25 @@ class PPEDetector:
     # Set by __init__; the class default keeps `detect()` total for the tests and for
     # callers that build the object without going through the constructor.
     backend: str = "torch"
+    # Wall time of the last `detect()` call, model only. Only one inference runs at a
+    # time (one queue worker plus the lock), so a single value is accurate and it lets a
+    # caller separate model time from the wait for the model.
+    last_detect_ms: float = 0.0
 
     def __init__(self) -> None:
-        # require_model_file enforces the ppe.pt name after resolve, rejects any
-        # unified reference, checks the file and verifies the optional SHA-256 pin.
-        path = require_model_file()
-        self.weights_fingerprint = weight_fingerprint(path)
+        # require_model_file resolves PPE_MODEL_PATH, rejects any unified reference,
+        # checks the file and enforces the optional SHA-256 pin.
+        checkpoint = require_model_file()
+        path = checkpoint.path
+        self.checkpoint_path = path
+        self.weights_fingerprint = {
+            "filename": checkpoint.filename,
+            "size_bytes": checkpoint.size_bytes,
+            "sha256": checkpoint.sha256,
+        }
+        # The pin the process was held to, if any. Recorded so /meta/system can report
+        # that the running weights are the pinned ones instead of leaving it in a log.
+        self.pin_sha256 = settings.PPE_MODEL_SHA256.strip().lower()
         self.backend = self._select_backend(path)
         if self.backend == "onnx":
             self._init_onnx(path)
@@ -164,7 +191,7 @@ class PPEDetector:
             self.model = YOLO(str(path), task="detect")
         except Exception as exc:
             raise RuntimeError(
-                f"Cannot load {MODEL_FILENAME}; verify that the artifact is complete and compatible"
+                f"Cannot load {path.name}; verify that the artifact is complete and compatible"
             ) from exc
         if getattr(self.model, "task", None) != "detect":
             raise RuntimeError("The approved checkpoint must be an object detection model")
@@ -177,10 +204,9 @@ class PPEDetector:
 
     @staticmethod
     def _select_backend(path) -> str:  # noqa: ANN001 - Path
-        configured = settings.PPE_MODEL_BACKEND
-        if configured != "auto":
-            return configured
-        return "onnx" if str(path).lower().endswith(".onnx") else "torch"
+        # auto follows the suffix; a forced `onnx` on a .pt is refused by name instead of
+        # surfacing later as "install onnxruntime", which is not the mistake.
+        return resolve_backend(settings.PPE_MODEL_BACKEND, path)
 
     def _init_onnx(self, path) -> None:  # noqa: ANN001 - Path
         """Load the int8 ONNX export through onnxruntime (no torch, no ultralytics)."""
@@ -190,9 +216,18 @@ class PPEDetector:
             raise RuntimeError(
                 "Install the ONNX runtime with `pip install onnxruntime` to use an .onnx checkpoint"
             ) from exc
+        from app.core.onnx_backend import check_class_map_width
+
         self.model = ort.InferenceSession(str(path), providers=["CPUExecutionProvider"])
         self._onnx_input = self.model.get_inputs()[0].name
-        names = self._mapped_class_names(settings.onnx_class_names)
+        configured = settings.onnx_class_names
+        # The graph says how many class columns it has; a map that disagrees would drop
+        # detections without a trace, so the mismatch stops startup here.
+        check_class_map_width(
+            [configured[index] for index in sorted(configured)],
+            self.model.get_outputs()[0].shape,
+        )
+        names = self._mapped_class_names(configured)
         self.class_names = validate_class_names(names)
         self.confidence = settings.DETECTION_CONFIDENCE
         self._lock = threading.Lock()
@@ -247,6 +282,40 @@ class PPEDetector:
     def supported_negative_rules(self) -> frozenset[str]:
         return supported_negative_rules(self.class_names)
 
+    @property
+    def model_identity(self) -> dict[str, object]:
+        """What this process actually loaded, for the API instead of the startup log.
+
+        The filename is the real one on disk (a swap to `best_int8.onnx` must not still
+        report `ppe.pt`), the hash is the hash of those bytes, and `pin` says whether the
+        running file was held to `PPE_MODEL_SHA256` - a mismatch never reaches this point
+        because `require_model_file` refuses to construct the detector.
+        """
+        filename = str(self.weights_fingerprint["filename"])
+        return {
+            "loaded": True,
+            "filename": filename,
+            "path": self._display_path(),
+            "sha256": self.weights_fingerprint["sha256"],
+            "size_bytes": self.weights_fingerprint["size_bytes"],
+            "backend": self.backend,
+            "classes": {str(key): value for key, value in sorted(self.class_names.items())},
+            "pin": {
+                "configured": bool(self.pin_sha256),
+                "sha256": self.pin_sha256 or None,
+                "enforced": bool(self.pin_sha256),
+                "matched": True if self.pin_sha256 else None,
+            },
+        }
+
+    def _display_path(self) -> str:
+        from app.core.model_policy import REPO_ROOT
+
+        try:
+            return self.checkpoint_path.relative_to(REPO_ROOT).as_posix()
+        except ValueError:
+            return str(self.checkpoint_path)
+
     def detect(self, frame: np.ndarray) -> list[Detection]:
         if (
             not isinstance(frame, np.ndarray)
@@ -255,6 +324,13 @@ class PPEDetector:
             or not frame.size
         ):
             raise ValueError("Expected a non-empty BGR image")
+        started = time.perf_counter()
+        try:
+            return self._detect_inner(frame)
+        finally:
+            self.last_detect_ms = (time.perf_counter() - started) * 1000
+
+    def _detect_inner(self, frame: np.ndarray) -> list[Detection]:
         if self.backend == "onnx":
             return self._detect_onnx(frame)
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from app.core.config import Settings
+from app.core.model_policy import MODEL_POLICY_STATEMENT
 
 
 def test_camera_recovery_defaults_allow_a_real_network_outage():
@@ -58,9 +59,9 @@ def test_only_approved_checkpoint_path_is_accepted(path):
     "path", ["Model/ppe_unified_best.pt", "Model/unified/ppe.pt", "ppe_unified_best.pt"]
 )
 def test_unified_weight_paths_are_rejected_with_the_explicit_message(path):
-    with pytest.raises(ValueError, match="unified weights are rejected") as error:
+    with pytest.raises(ValueError, match="containing .unified. is refused") as error:
         Settings(_env_file=None, PPE_MODEL_PATH=path)
-    assert "Only approved weight Model/ppe.pt is allowed" in str(error.value)
+    assert MODEL_POLICY_STATEMENT in str(error.value)
 
 
 def test_negative_confidence_floor_is_sixty_percent():

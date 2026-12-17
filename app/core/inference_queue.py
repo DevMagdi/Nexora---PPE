@@ -1,18 +1,19 @@
 """Single-consumer inference queue for the one shared PPE model.
 
-The detector wraps a single Ultralytics model instance, and that object cannot be
-called from two threads at the same time: `PPEDetector.detect` serialises calls with
-its own lock. Serialising is correct, but the previous call path handed every frame
-of every camera straight to the default executor, so a site with N cameras created N
-runnable tasks and N threads all waiting on that one lock. Throughput collapsed with
-camera count, memory grew with the backlog, and a busy camera could keep the model
-occupied while the others starved.
+The detector wraps a single model object, and that object cannot be called from two
+threads at the same time: `PPEDetector.detect` serialises calls with its own lock.
+Serialising is correct, but handing every frame of every camera to the default executor
+created N runnable tasks and N threads all waiting on that one lock, so throughput
+collapsed with camera count and a busy camera starved the others.
 
-This queue keeps exactly one worker thread for the model, so no two inferences can
-ever run concurrently even if the detector's lock were removed. It also gives every
-camera at most one frame in flight: a frame that arrives while that camera already
-has one in flight is dropped instead of queued, which bounds the backlog by the
-number of cameras and keeps one slow camera from piling frames up in memory.
+This queue keeps exactly one worker thread for the model, so no two inferences can run
+concurrently even if the detector's lock were removed.
+
+A camera keeps at most one frame in flight: `CameraManager` reads the next frame while
+the model works on the previous one and drops the newer frame when the camera is still
+busy, which is what keeps a preview current instead of letting the decoder buffer grow
+behind a slow model. That drop is recorded here (`note_dropped`) so the number is
+visible in `/api/v1/metrics` rather than being an adjective.
 """
 
 from __future__ import annotations
@@ -32,10 +33,31 @@ class InferenceQueue:
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers, thread_name_prefix="ppe-inference"
         )
+        self._max_workers = max_workers
         self._busy: set[Hashable] = set()
         self._guard = threading.Lock()
         self.completed = 0
         self.dropped = 0
+
+    def is_busy(self, camera_id: Hashable) -> bool:
+        """True while this camera still has a frame at the model."""
+        with self._guard:
+            return camera_id in self._busy
+
+    def note_dropped(self, camera_id: Hashable) -> None:
+        """Record a frame the caller discarded because this camera was still busy."""
+        with self._guard:
+            self.dropped += 1
+
+    def stats(self) -> dict[str, int]:
+        """Counters a site can watch: completed inferences and dropped frames."""
+        with self._guard:
+            return {
+                "completed": self.completed,
+                "dropped": self.dropped,
+                "in_flight": len(self._busy),
+                "max_workers": self._max_workers,
+            }
 
     async def run(self, camera_id: Hashable, frame: Any) -> Any | None:
         """Run one inference for ``camera_id``.

@@ -1,5 +1,7 @@
-# Complete inference runtime for deployments. Only the separately provisioned
-# ppe_unified_best.pt checkpoint is accepted by the application.
+# Complete inference runtime for deployments: the application runtime plus torch and
+# ultralytics. Use requirements/onnx.txt instead when the site serves an .onnx export
+# through onnxruntime and does not want the torch stack. The checkpoint itself is a
+# separately provisioned artifact (Model/README.md); nothing is downloaded at runtime.
 -r runtime.txt
 ultralytics>=8.3.0
 torch>=2.5.1

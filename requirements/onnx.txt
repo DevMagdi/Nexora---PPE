@@ -1,0 +1,15 @@
+# CPU-only inference: the int8 ONNX export served through onnxruntime.
+#
+# Use this instead of requirements/base.txt when the site runs an .onnx checkpoint.
+# It is the same application runtime without torch and ultralytics, which is what an
+# industrial PC that never had a GPU install wants:
+#
+#   python -m pip install -r requirements/onnx.txt
+#   PPE_MODEL_PATH=Model/best_int8.onnx
+#   PPE_MODEL_BACKEND=auto          # or `onnx` to force it
+#   PPE_ONNX_CLASSES=Person,goggles,helmet,no-goggles,no-helmet,no-vest,vest
+#
+# The class order must be the order the export was trained with; it is documented in
+# Model/README.md and checked at startup against the industrial vocabulary.
+-r runtime.txt
+onnxruntime>=1.20.0

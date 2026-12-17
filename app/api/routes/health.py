@@ -79,6 +79,16 @@ async def metrics_prometheus(
         "# TYPE mantik_alert_queue_depth gauge",
         f"mantik_alert_queue_depth {snapshot['alert_queue_depth']}",
     ]
+    inference = manager.inference_stats() if hasattr(manager, "inference_stats") else {}
+    if inference:
+        lines += [
+            "# HELP mantik_inference_completed Inferences the shared model finished",
+            "# TYPE mantik_inference_completed counter",
+            f"mantik_inference_completed {inference.get('completed', 0)}",
+            "# HELP mantik_inference_dropped Frames dropped because their camera was busy",
+            "# TYPE mantik_inference_dropped counter",
+            f"mantik_inference_dropped {inference.get('dropped', 0)}",
+        ]
     for camera_id, camera_counts in sorted(counts.items()):
         for name, value in sorted(camera_counts.items()):
             lines.append(f'mantik_detections{{camera="{camera_id}",class="{name}"}} {value}')
@@ -94,4 +104,6 @@ async def metrics(
     return {
         "cameras_active": manager.active_count(),
         "cameras": manager.counts_snapshot(),
+        # One shared model: this is where a site sees whether it is keeping up.
+        "inference": manager.inference_stats(),
     }

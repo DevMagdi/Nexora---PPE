@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from app import cli, model_check
 from app.core.auth import verify_password
 from app.core.config import settings
+from app.core.model_policy import MODEL_POLICY_STATEMENT
 from app.core.roles import ROLES, requires_site
 from app.db.models import AuditLog, Site, User
 from app.db.repository import ensure_bootstrap_user
@@ -205,13 +206,10 @@ async def test_real_lifespan_rejects_unified_weights_before_touching_the_databas
     monkeypatch.setattr(settings, "PPE_MODEL_PATH", value)
     upgrade = AsyncMock()
     monkeypatch.setattr(main, "upgrade_database", upgrade)
-    with pytest.raises(ValueError, match="unified weights are rejected") as error:
+    with pytest.raises(ValueError, match="containing .unified. is refused") as error:
         async with main.lifespan(main.create_app()):
             pytest.fail("Unified weights must never reach ready state")
-    assert (
-        str(error.value)
-        == "Only approved weight Model/ppe.pt is allowed; unified weights are rejected."
-    )
+    assert str(error.value) == MODEL_POLICY_STATEMENT
     upgrade.assert_not_awaited()
     assert (await provisioning_db.execute(select(func.count(User.id)))).scalar_one() == 0
 
@@ -247,7 +245,7 @@ def test_preflight_rejects_unified_weights_with_the_explicit_message(monkeypatch
     monkeypatch.setattr("sys.argv", ["app.model_check"])
     assert model_check.main() == 1
     error = capsys.readouterr().err
-    assert "Only approved weight Model/ppe.pt is allowed; unified weights are rejected." in error
+    assert MODEL_POLICY_STATEMENT in error
 
 
 def test_preflight_accepts_only_the_ppe_pt_name(monkeypatch, capsys, tmp_path):
@@ -259,7 +257,7 @@ def test_preflight_accepts_only_the_ppe_pt_name(monkeypatch, capsys, tmp_path):
     error = capsys.readouterr().err
     assert "Required industrial weights are missing" in error
     assert "Model/ppe.pt" in error
-    assert "unified weights are rejected" not in error
+    assert "is refused" not in error
 
 
 def test_the_cli_role_choices_are_the_catalogue_not_a_second_list():

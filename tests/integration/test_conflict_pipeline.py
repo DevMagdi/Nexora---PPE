@@ -10,6 +10,7 @@ import pytest
 from app.camera.manager import CameraManager
 from app.core.config import settings
 from app.core.detector import Detection
+from app.core.postprocess import resolve_ppe_conflicts
 from app.core.ppe import PPE_CLASSES
 
 
@@ -104,7 +105,9 @@ async def test_native_file_pipeline_uses_resolved_counts_and_sustained_evidence(
 
         def detect(self, _frame):
             clock[0] += 1
-            return evidence(positive, negative)
+            # The real detector hands back conflict-resolved detections, so the double
+            # does too: the pipeline under test consumes them as given.
+            return resolve_ppe_conflicts(evidence(positive, negative))
 
     monkeypatch.setattr(settings, "ALLOWED_VIDEO_DIR", str(tmp_path))
     monkeypatch.setattr(

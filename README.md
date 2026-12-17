@@ -2,7 +2,7 @@
 
 منصة محلية لمراقبة معدات الوقاية في **المصانع، مواقع الإنشاء، الورش الصناعية، المستودعات والمناطق الصناعية فقط**. واجهة عربية RTL بهوية MANTIK ثابتة: Navy + Gold.
 
-> **شرط التشغيل:** وفّر `Model/ppe.pt` المعتمد من مالك النموذج. هذا هو الاسم الوحيد المقبول: أي مسار أو اسم يحتوي `unified` أو `ppe_unified_best` يرفض الإقلاع برسالة `Only approved weight Model/ppe.pt is allowed; unified weights are rejected.` هذا الملف غير موجود في شجرة العمل؛ غيابه يوقف تشغيل API والاستدلال بوضوح، دون تنزيل تلقائي أو وزن بديل. نجاح الاختبارات البرمجية لا يثبت دقة النموذج أو جاهزية موقع فعلي.
+> **شرط التشغيل:** وفّر ملف وزن محليًا ووجّه `PPE_MODEL_PATH` إليه. يقبل التطبيق أي ملف محلي ينتهي بـ `.pt` أو `.onnx`، والافتراضي `Model/ppe.pt`. الوزن غير موجود في شجرة العمل ولا يُنزَّل تلقائيًا؛ غيابه يوقف تشغيل API والاستدلال بوضوح، دون وزن بديل. أي مسار أو اسم يحتوي `unified` أو `ppe_unified_best` يُرفض عند الإقلاع بجملة السياسة الواحدة: `Weights must be a local .pt or .onnx checkpoint that the operator installed; any path or name containing 'unified' is refused.` خطوات التثبيت وتثبيت البصمة في [Model/README.md](Model/README.md)، والوزن الذي يعمل فعلًا يُقرأ من `GET /api/v1/meta/system`. نجاح الاختبارات البرمجية لا يثبت دقة النموذج أو جاهزية موقع فعلي.
 
 ## الوظائف
 
@@ -19,14 +19,42 @@
 
 | الإعداد | القيمة |
 | --- | --- |
-| اسم الوزن الوحيد | `ppe.pt` |
+| ملفات الوزن المقبولة | أي ملف محلي ينتهي بـ `.pt` أو `.onnx`؛ الافتراضي `Model/ppe.pt` |
 | المسار الافتراضي | `Model/ppe.pt` |
 | ثقة العرض الافتراضية | `DETECTION_CONFIDENCE=0.50` |
 | ثقة الدليل السالب المستقلة | `DETECTION_NEGATIVE_CONFIDENCE=0.60`؛ أقل قيمة مسموحة `0.60` |
-| بصمة موصى بها | `PPE_MODEL_SHA256=15c758c669eeb557d9439bd18c5a3929680238122a95286210ca69e11af8218a` (تُتحقق عند ضبطها) |
+| بصمة موصى بها | `PPE_MODEL_SHA256=15c758c669eeb557d9439bd18c5a3929680238122a95286210ca69e11af8218a` (عند ضبطها: عدم التطابق يمنع الإقلاع، لا تحذير فقط) |
 | محمّل النموذج | `app/core/detector.py` |
 | سياسة الملف | `app/core/model_policy.py` |
 | مفردات الفئات والقواعد | `app/core/ppe.py` |
+
+### معرفة الوزن الذي يعمل فعلًا
+
+`GET /api/v1/meta/system` (بعد المصادقة) يعيد ما تم تحميله لا ثابتًا في الكود:
+
+| الحقل | المعنى |
+| --- | --- |
+| `model` | اسم ملف الوزن المحمّل على القرص، مثل `best_int8.onnx` بعد استبدال الوزن |
+| `model_identity.sha256` | بصمة SHA-256 للملف المحمّل نفسه |
+| `model_identity.size_bytes` | حجم الملف بالبايت |
+| `model_identity.backend` | `torch` أو `onnx`، أي مسار الاستدلال المستخدم |
+| `model_identity.classes` | خريطة الفئات المحمّلة (رقم الفئة ← الاسم القياسي) |
+| `model_identity.pin` | هل ضُبطت `PPE_MODEL_SHA256`، وقيمتها، وهل طُبّقت على هذا الملف |
+
+إذا ضُبطت `PPE_MODEL_SHA256` ولم تطابق بصمة الملف، لا يبدأ التطبيق أصلًا ويذكر البصمة المتوقعة والبصمة الفعلية واسم الملف؛ لا يعمل بتحذير. `python -m app.model_check` يطبع نفس البصمة قبل التشغيل.
+
+### مسار ONNX (int8) اختياري
+
+يمكن تقديم ملف `.onnx` بدل `.pt` على أجهزة بلا GPU ودون حزمة torch:
+
+```bash
+python -m pip install -r requirements/onnx.txt
+export PPE_MODEL_PATH=Model/best_int8.onnx
+export PPE_MODEL_BACKEND=auto            # أو onnx لفرضه
+export PPE_ONNX_CLASSES=Person,goggles,helmet,no-goggles,no-helmet,no-vest,vest
+```
+
+`PPE_ONNX_CLASSES` هو أسماء فئات التصدير بترتيب رقم الفئة، ويُتحقق منه عند الإقلاع مقابل المفردات الصناعية. سرعة الاستدلال الفعلية على أجهزة المعالجة مقيسة في [docs/THROUGHPUT.md](docs/THROUGHPUT.md).
 
 الفئات القياسية المقبولة:
 

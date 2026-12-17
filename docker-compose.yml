@@ -23,6 +23,10 @@ services:
       BACKUP_ENCRYPTION_KEY: ${BACKUP_ENCRYPTION_KEY:?Run scripts/setup_onprem.py first}
       BACKUP_DIR: /var/nexora/backups
       PPE_MODEL_PATH: /app/Model/ppe.pt
+      # auto picks the runtime from the file suffix; `onnx` needs requirements/onnx.txt.
+      PPE_MODEL_BACKEND: ${PPE_MODEL_BACKEND:-auto}
+      # Class names of an .onnx export, in class-id order (see Model/README.md).
+      PPE_ONNX_CLASSES: ${PPE_ONNX_CLASSES:-Person,goggles,helmet,no-goggles,no-helmet,no-vest,vest}
       DETECTION_CONFIDENCE: "0.50"
     env_file:
       - .env

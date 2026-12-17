@@ -1,8 +1,9 @@
 """Deployment preflight: python -m app.model_check [--smoke].
 
-Only the approved ``Model/ppe.pt`` weight is accepted. Any unified reference
-(``ppe_unified_best.pt`` or any name containing ``unified``) fails the preflight
-with a single, explicit message.
+The policy is one sentence (`app.core.model_policy.MODEL_POLICY_STATEMENT`): weights are
+a local `.pt` or `.onnx` checkpoint the operator installed, and any path or name
+containing `unified` is refused. This command prints the same identity the API reports,
+so an operator can compare them before and after a swap.
 """
 
 from __future__ import annotations
@@ -12,21 +13,21 @@ import json
 import sys
 
 from app.alerts.channels import warn_if_no_channel
-from app.core.model_policy import UNIFIED_REJECTION_MESSAGE
+from app.core.model_policy import MODEL_POLICY_STATEMENT
 
 
 def _error_message(exc: BaseException) -> str:
     """Collapse pydantic/loader wrappers to the actionable policy sentence."""
     text = str(exc)
-    if UNIFIED_REJECTION_MESSAGE in text:
-        return UNIFIED_REJECTION_MESSAGE
+    if MODEL_POLICY_STATEMENT in text:
+        return MODEL_POLICY_STATEMENT
     return text
 
 
 def main() -> int:
     warn_if_no_channel("app/model_check.py")
     parser = argparse.ArgumentParser(
-        description="Validate the single approved industrial PPE checkpoint (Model/ppe.pt)"
+        description="Validate the configured industrial PPE checkpoint"
     )
     parser.add_argument(
         "--smoke", action="store_true", help="Also infer a blank frame to verify the runtime"
@@ -35,7 +36,7 @@ def main() -> int:
     try:
         from app.core.config import settings
 
-        # Re-assert the name policy on the configured path before loading anything.
+        # Re-assert the path policy on the configured path before loading anything.
         from app.core.model_policy import validate_model_path
         from app.core.ppe import EXPECTED_MODEL_CLASSES, IGNORED_MODEL_CLASSES
 
@@ -49,12 +50,15 @@ def main() -> int:
 
             detector.detect(np.zeros((640, 640, 3), dtype=np.uint8))
         loaded = set(detector.class_names.values())
+        identity = detector.model_identity
         print(
             json.dumps(
                 {
                     "status": "ready",
+                    "model_path": identity["path"],
+                    "identity": identity,
                     "weights": detector.weights_fingerprint,
-                    "model_path": f"Model/{detector.weights_fingerprint['filename']}",
+                    "backend": identity["backend"],
                     "classes": detector.class_names,
                     "loaded_classes": sorted(loaded),
                     "ignored_classes": [name for name in IGNORED_MODEL_CLASSES if name in loaded],

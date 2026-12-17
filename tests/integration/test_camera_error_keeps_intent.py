@@ -75,15 +75,13 @@ async def _stored(factory, camera_id):
 
 
 async def test_an_error_keeps_the_camera_active_for_the_next_start(camera_store, monkeypatch):
-    import app.camera.manager as manager_module
-
     camera_id, factory = camera_store
-    monkeypatch.setattr(
-        manager_module,
-        "resolve_ppe_conflicts",
-        lambda detections: (_ for _ in ()).throw(RuntimeError("inference exploded")),
-    )
-    manager = CameraManager(FakeDetector())
+
+    class ExplodingDetector(FakeDetector):
+        def detect(self, frame):
+            raise RuntimeError("inference exploded")
+
+    manager = CameraManager(ExplodingDetector())
     monkeypatch.setattr(manager, "_build_source", lambda *_a, **_k: FakeSource())
 
     await manager._launch_camera(camera_id, "rtsp", "rtsp://192.168.10.20/live")

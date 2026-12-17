@@ -11,10 +11,42 @@ Model contract: input `images` float32 [1, 3, 640, 640], output `output0` float3
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
 
 INPUT_SIZE = 640
 PAD_VALUE = 114  # the letterbox grey ultralytics uses, kept identical for parity
+
+
+def class_column_count(output_shape: Sequence[object]) -> int | None:
+    """How many class columns a YOLOv8 output declares, or None when it is dynamic."""
+    if len(output_shape) < 2:
+        return None
+    columns = output_shape[1]
+    if not isinstance(columns, int) or columns < 5:
+        return None
+    return columns - 4
+
+
+def check_class_map_width(configured_names: Sequence[str], output_shape: Sequence[object]) -> None:
+    """Refuse a class map that does not describe the graph.
+
+    A 13-column export decoded with the shipped 7 names dropped every box from column 7
+    onward with no log line, no warning and no startup error - a no-gloves violation
+    simply never happened. The width is known from the graph, so it is checked once at
+    startup instead of being discovered on a site.
+    """
+    expected = class_column_count(output_shape)
+    if expected is None:
+        return
+    if len(configured_names) != expected:
+        raise ValueError(
+            f"PPE_ONNX_CLASSES lists {len(configured_names)} class names but the graph "
+            f"declares {expected} class columns; every column past the "
+            f"{len(configured_names)}th would be dropped silently. List the export's "
+            "class names in class-id order."
+        )
 
 
 def letterbox(frame: np.ndarray, size: int = INPUT_SIZE) -> tuple[np.ndarray, float, int, int]:
@@ -106,6 +138,8 @@ def decode(
         class_id = int(class_ids[index])
         name = class_names.get(class_id)
         if not name:
+            # Only an intentionally ignored class (Mask/NO-Mask) can be missing here: the
+            # configured width was checked against the graph at startup.
             continue
         x1 = max(0, min(frame_width, int(round(x1))))
         x2 = max(0, min(frame_width, int(round(x2))))

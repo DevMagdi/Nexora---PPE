@@ -34,7 +34,6 @@ from app.core.detector import PPEDetector
 from app.core.frame_annotator import annotate_frame, fit_letterbox
 from app.core.inference_queue import InferenceQueue
 from app.core.logging import get_logger
-from app.core.postprocess import resolve_ppe_conflicts
 from app.core.ppe import canonical_class_name, display_classes, sanitize_enabled_classes
 from app.core.violation_checker import ViolationChecker, apply_persist_floor
 from app.core.zones import Zone, apply_zones, normalize_polygon, owning_person
@@ -74,8 +73,15 @@ class _CameraEntry:
     zone_gate_mode: str = "anchored"
     alert_sent_until: float = 0.0
     last_det_log: float = 0.0
+    # Model time for the last processed frame, and how long that frame waited for the
+    # model to be free. Reported separately: the old single number logged the wait as
+    # inference time, which made a four-camera site look like a slow model.
     last_inference_ms: float = 0.0
+    last_queue_wait_ms: float = 0.0
     last_processing_ms: float = 0.0
+    # The frame this camera is currently putting through the model. The reader keeps
+    # reading while it runs and drops newer frames instead of queueing them.
+    processing_task: asyncio.Task | None = None
     # Smoothed interval between processed frames, used for the staleness threshold.
     frame_interval_seconds: float = 0.0
     # Camera health: whether it is broadcasting, whether it was moved, whether its clock
@@ -245,6 +251,22 @@ class CameraManager:
         self._cleanup_task = asyncio.create_task(self._cleanup_loop(), name="frame-cleanup")
         self._health_task = asyncio.create_task(self._health_loop(), name="camera-health")
 
+    @staticmethod
+    async def _retire_processing_task(entry: _CameraEntry) -> None:
+        """Cancel and await the in-flight frame task.
+
+        A task that already failed has had its exception recorded by the reader loop, so
+        awaiting it again must not raise a second time and mask the shutdown path.
+        """
+        task = entry.processing_task
+        entry.processing_task = None
+        if task is None:
+            return
+        if not task.done():
+            task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, Exception):
+            await task
+
     async def stop(self) -> None:
         # Nothing new may be queued from here on; whatever is already queued gets a
         # bounded chance to finish, so a shutdown does not silently lose alerts.
@@ -275,6 +297,8 @@ class CameraManager:
                 entry.task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await entry.task
+
+            await self._retire_processing_task(entry)
             await entry.source.release()
         self._entries.clear()
         await self._drain_alerts()
@@ -571,6 +595,8 @@ class CameraManager:
                 entry.task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await entry.task
+
+            await self._retire_processing_task(entry)
 
             await entry.source.release()
             self._entries.pop(camera_id, None)
@@ -1001,16 +1027,151 @@ class CameraManager:
             finally:
                 self._alert_queue.task_done()
 
+    async def _process_frame(self, entry: _CameraEntry, frame, now_mono: float) -> None:
+        """Inference and everything downstream of it, for one frame.
+
+        This runs as its own task so the camera's reader loop keeps pulling frames while
+        the model works; the reader drops a newer frame instead of queueing it. Model time
+        and the wait for the model are recorded separately.
+        """
+        camera_id = entry.camera_id
+        detector = self.detector
+        checker = self._checker
+        cycle_started = time.perf_counter()
+        try:
+            inference_started = time.perf_counter()
+            detections = await self._inference.run(camera_id, frame)
+            waited_ms = (time.perf_counter() - inference_started) * 1000
+            if detections is None:
+                # The queue refused the frame: this camera already had one in flight.
+                return
+            model_ms = getattr(detector, "last_detect_ms", None)
+            entry.last_inference_ms = (
+                float(model_ms) if isinstance(model_ms, int | float) else waited_ms
+            )
+            entry.last_queue_wait_ms = max(0.0, waited_ms - entry.last_inference_ms)
+            # Zone gate: a negative class only counts when its person stands inside a
+            # work zone and outside every ignore zone. A camera with no zone follows
+            # its own mode, so a grandfathered camera keeps alerting everywhere.
+            raw_detections = detections
+            detections = apply_zones(
+                detections,
+                entry.zones,
+                frame.shape[1],
+                frame.shape[0],
+                entry.zone_mode,
+                entry.zone_gate_mode,
+            )
+            await self._note_visibility(entry, raw_detections)
+            display_detections = self._filter_detections_for_display(
+                entry.enabled_classes, detections
+            )
+            entry.latest_counts = self._compute_counts(display_detections)
+
+            supported = getattr(detector, "supported_negative_rules", None)
+            if not isinstance(supported, frozenset):
+                supported = None  # Explicit detector doubles may not have checkpoint metadata.
+            # The detector already resolved conflicting PPE evidence for this frame
+            # (`PPEDetector.detect` returns resolved detections), so every consumer below
+            # reuses that result instead of resolving the same frame a second time.
+            await self._check_view(entry, frame, detections, now_mono)
+            zones_confirmed = entry.health is None or not entry.health.view_changed
+            violations = (
+                checker.check(
+                    camera_id,
+                    detections,
+                    enabled_classes=entry.enabled_classes,
+                    supported_negative_rules=supported,
+                    already_resolved=True,
+                )
+                if zones_confirmed
+                else []
+            )
+            if violations:
+                evidence = annotate_frame(frame, display_detections, [], already_resolved=True)
+                try:
+                    await self._handle_violations(entry, violations, evidence)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    # A full disk, a locked DB or a rejected frame write is not a
+                    # reason to stop watching this camera for the rest of the
+                    # deployment: record it and keep processing frames.
+                    logger.error(
+                        "Camera %d violation handling failed (%s); continuing",
+                        camera_id,
+                        type(exc).__name__,
+                    )
+
+            show_alert = time.time() < entry.alert_sent_until
+            display_counts = self._compute_counts(display_detections)
+            annotated = annotate_frame(
+                frame,
+                display_detections,
+                stats_lines=self._stats_lines(display_counts),
+                show_alert_sent=show_alert,
+                already_resolved=True,
+            )
+            # Letterbox, never stretch: the preview must keep the camera's geometry
+            # so a box drawn on it means the same thing as on the saved evidence.
+            preview = fit_letterbox(annotated, 640, 480)
+            _, jpeg = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 70])
+            entry.latest_frame = jpeg.tobytes()
+            previous_frame_at = entry.last_frame_at
+            entry.frame_seq += 1
+            entry.last_frame_at = time.monotonic()
+            if previous_frame_at:
+                delta = entry.last_frame_at - previous_frame_at
+                # exponential smoothing: one slow frame must not hide a dead camera
+                entry.frame_interval_seconds = (
+                    delta
+                    if entry.frame_interval_seconds <= 0
+                    else 0.8 * entry.frame_interval_seconds + 0.2 * delta
+                )
+            if not entry.first_frame_ready.is_set():
+                entry.first_frame_ready.set()
+                height, width = frame.shape[:2]
+                logger.info(
+                    "Camera %d first processed frame ready (%dx%d)",
+                    camera_id,
+                    width,
+                    height,
+                )
+
+            await self._broadcast(camera_id, entry.latest_counts)
+            entry.last_processing_ms = (time.perf_counter() - cycle_started) * 1000
+
+            now_ts = time.time()
+            if now_ts - entry.last_det_log >= 5:
+                entry.last_det_log = now_ts
+                sample = [
+                    (
+                        d.class_name,
+                        round(d.confidence, 2),
+                        d.source,
+                        (d.x1, d.y1, d.x2, d.y2),
+                    )
+                    for d in detections[:12]
+                ]
+                logger.info(
+                    "cam=%d dets=%s model_ms=%.1f wait_ms=%.1f cycle_ms=%.1f",
+                    camera_id,
+                    sample,
+                    entry.last_inference_ms,
+                    entry.last_queue_wait_ms,
+                    entry.last_processing_ms,
+                )
+        except asyncio.CancelledError:
+            raise
+
     async def _process_loop(self, entry: _CameraEntry) -> None:
         camera_id = entry.camera_id
 
-        detector = self.detector
         checker = self._checker
 
         cancelled = False
         try:
             while True:
-                cycle_started = time.perf_counter()
                 try:
                     frame = await entry.source.read_frame()
                 except asyncio.CancelledError:
@@ -1114,127 +1275,25 @@ class CameraManager:
                         await self._announce_health(entry, frame_events)
                 entry.view_thumb = make_thumbnail(frame)
 
-                inference_started = time.perf_counter()
-                detections = await self._inference.run(camera_id, frame)
-                if detections is None:
-                    # This camera still has a frame in flight; the newer frame is dropped
-                    # on purpose so the model stays with the frame it already accepted.
-                    await asyncio.sleep(0)
-                    continue
-                detections = resolve_ppe_conflicts(detections)
-                # Zone gate: a negative class only counts when its person stands inside a
-                # work zone and outside every ignore zone. A camera with no zone follows
-                # its own mode, so a grandfathered camera keeps alerting everywhere.
-                raw_detections = detections
-                detections = apply_zones(
-                    detections,
-                    entry.zones,
-                    frame.shape[1],
-                    frame.shape[0],
-                    entry.zone_mode,
-                    entry.zone_gate_mode,
+                # Read ahead: the camera keeps delivering frames while the model works on
+                # the previous one, and a frame that arrives while this camera is still
+                # busy is dropped and counted. Blocking the read on the model instead let
+                # the decoder buffer grow behind a slow model, so a preview drifted seconds
+                # behind the site while every camera looked "connected".
+                if entry.processing_task is not None:
+                    if not entry.processing_task.done():
+                        self._inference.note_dropped(camera_id)
+                        await asyncio.sleep(0)
+                        continue
+                    # A frame task that failed ends this camera exactly as a failure in the
+                    # loop used to: recorded as an error, not retried forever in the dark.
+                    failure = entry.processing_task.exception()
+                    if failure is not None:
+                        raise failure
+                entry.processing_task = asyncio.create_task(
+                    self._process_frame(entry, frame, now_mono)
                 )
-                await self._note_visibility(entry, raw_detections)
-                entry.last_inference_ms = (time.perf_counter() - inference_started) * 1000
-                display_detections = self._filter_detections_for_display(
-                    entry.enabled_classes, detections
-                )
-                entry.latest_counts = self._compute_counts(display_detections)
-
-                supported = getattr(detector, "supported_negative_rules", None)
-                if not isinstance(supported, frozenset):
-                    supported = None  # Explicit detector doubles may not have checkpoint metadata.
-                # Conflicts were resolved once above; every consumer below reuses that
-                # result instead of resolving the same frame again.
-                await self._check_view(entry, frame, detections, now_mono)
-                zones_confirmed = entry.health is None or not entry.health.view_changed
-                violations = (
-                    checker.check(
-                        camera_id,
-                        detections,
-                        enabled_classes=entry.enabled_classes,
-                        supported_negative_rules=supported,
-                        already_resolved=True,
-                    )
-                    if zones_confirmed
-                    else []
-                )
-                if violations:
-                    evidence = annotate_frame(frame, display_detections, [], already_resolved=True)
-                    try:
-                        await self._handle_violations(entry, violations, evidence)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:
-                        # A full disk, a locked DB or a rejected frame write is not a
-                        # reason to stop watching this camera for the rest of the
-                        # deployment: record it and keep processing frames.
-                        logger.error(
-                            "Camera %d violation handling failed (%s); continuing",
-                            camera_id,
-                            type(exc).__name__,
-                        )
-
-                show_alert = time.time() < entry.alert_sent_until
-                display_counts = self._compute_counts(display_detections)
-                annotated = annotate_frame(
-                    frame,
-                    display_detections,
-                    stats_lines=self._stats_lines(display_counts),
-                    show_alert_sent=show_alert,
-                    already_resolved=True,
-                )
-                # Letterbox, never stretch: the preview must keep the camera's geometry
-                # so a box drawn on it means the same thing as on the saved evidence.
-                preview = fit_letterbox(annotated, 640, 480)
-                _, jpeg = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 70])
-                entry.latest_frame = jpeg.tobytes()
-                previous_frame_at = entry.last_frame_at
-                entry.frame_seq += 1
-                entry.last_frame_at = time.monotonic()
-                if previous_frame_at:
-                    delta = entry.last_frame_at - previous_frame_at
-                    # exponential smoothing: one slow frame must not hide a dead camera
-                    entry.frame_interval_seconds = (
-                        delta
-                        if entry.frame_interval_seconds <= 0
-                        else 0.8 * entry.frame_interval_seconds + 0.2 * delta
-                    )
-                if not entry.first_frame_ready.is_set():
-                    entry.first_frame_ready.set()
-                    height, width = frame.shape[:2]
-                    logger.info(
-                        "Camera %d first processed frame ready (%dx%d)",
-                        camera_id,
-                        width,
-                        height,
-                    )
-
-                await self._broadcast(camera_id, entry.latest_counts)
-                entry.last_processing_ms = (time.perf_counter() - cycle_started) * 1000
-
-                now_ts = time.time()
-                if now_ts - entry.last_det_log >= 5:
-                    entry.last_det_log = now_ts
-                    sample = [
-                        (
-                            d.class_name,
-                            round(d.confidence, 2),
-                            d.source,
-                            (d.x1, d.y1, d.x2, d.y2),
-                        )
-                        for d in detections[:12]
-                    ]
-                    logger.info(
-                        "cam=%d dets=%s inference_ms=%.1f cycle_ms=%.1f",
-                        camera_id,
-                        sample,
-                        entry.last_inference_ms,
-                        entry.last_processing_ms,
-                    )
-
                 await asyncio.sleep(0)
-
         except asyncio.CancelledError:
             cancelled = True
         except Exception as exc:
@@ -1411,6 +1470,26 @@ class CameraManager:
             "alert_queue_depth": self._alert_queue.qsize(),
             "degraded": len(entries) > 0 and running == 0,
         }
+
+    def inference_stats(self) -> dict:
+        """The shared model's queue counters, plus per-camera model and wait time.
+
+        These are the numbers a site needs to answer "is the model keeping up?" without a
+        profiler: completed inferences, frames dropped because a camera was still busy,
+        and for each running camera the model time versus the wait for the model.
+        """
+        stats = self._inference.stats()
+        stats["cameras"] = {
+            str(cid): {
+                "model_ms": round(entry.last_inference_ms, 1),
+                "queue_wait_ms": round(entry.last_queue_wait_ms, 1),
+                "cycle_ms": round(entry.last_processing_ms, 1),
+                "frame_interval_ms": round(entry.frame_interval_seconds * 1000, 1),
+            }
+            for cid, entry in self._entries.items()
+            if self.is_running(cid)
+        }
+        return stats
 
     def counts_snapshot(self) -> dict[str, dict]:
         return {

@@ -182,9 +182,21 @@ export interface LiveCounts {
   no_goggles: number
   total: number
 }
+export interface ModelIdentity {
+  loaded: boolean
+  filename: string
+  path: string
+  sha256: string | null
+  size_bytes: number | null
+  backend: "torch" | "onnx" | null
+  classes: Record<string, string>
+  pin: { configured: boolean; sha256: string | null; enforced: boolean; matched: boolean | null }
+}
+
 export interface SystemMeta {
   scope: "industrial"
-  model: "ppe.pt"
+  model: string
+  model_identity?: ModelIdentity
   confidence: number
   negative_confidence?: number
   effective_negative_confidence?: number

@@ -112,11 +112,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         )
 
     from app.core.detector import PPEDetector
-    from app.core.model_policy import MODEL_FILENAME
 
-    logger.info("Loading the approved industrial PPE checkpoint (%s)...", MODEL_FILENAME)
-    # Fail closed if the exact artifact is absent or its class contract is invalid.
+    logger.info("Loading the industrial PPE checkpoint (%s)...", settings.PPE_MODEL_PATH)
+    # Fail closed if the artifact is absent, fails the SHA-256 pin, or its class contract
+    # is invalid. The identity below is what /api/v1/meta/system reports.
     app.state.detector = await asyncio.to_thread(PPEDetector)
+    identity = getattr(app.state.detector, "model_identity", None)
+    if isinstance(identity, dict):
+        logger.info(
+            "Serving checkpoint %s (%s, sha256=%s, pin=%s)",
+            identity["path"],
+            identity["backend"],
+            identity["sha256"],
+            "enforced" if identity["pin"]["enforced"] else "not configured",
+        )
 
     os.makedirs(settings.FRAMES_DIR, exist_ok=True)
 

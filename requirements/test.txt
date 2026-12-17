@@ -9,3 +9,8 @@ PyYAML>=6.0
 
 # Test fixture encoding only; not used as the deployment HLS decoder.
 imageio-ffmpeg>=0.6.0
+
+# The ONNX inference path is a supported option, so the suite loads a real ONNX
+# session through it: `onnx` builds the fixture graph, `onnxruntime` runs it.
+onnxruntime>=1.20.0
+onnx>=1.16.0

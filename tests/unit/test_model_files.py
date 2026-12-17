@@ -15,7 +15,12 @@ from app.core.detector import (
     validate_class_names,
     weight_fingerprint,
 )
-from app.core.model_policy import MODEL_FILENAME, REPO_ROOT, validate_model_path
+from app.core.model_policy import (
+    MODEL_FILENAME,
+    MODEL_POLICY_STATEMENT,
+    REPO_ROOT,
+    validate_model_path,
+)
 from app.core.ppe import CANONICAL_CLASS_NAMES
 
 
@@ -55,7 +60,7 @@ def test_symlink_to_unified_weight_is_rejected_as_unified(tmp_path):
     target.write_bytes(b"unified")
     path = tmp_path / MODEL_FILENAME
     path.symlink_to(target)
-    with pytest.raises(ValueError, match="unified weights are rejected"):
+    with pytest.raises(ValueError, match="containing .unified. is refused"):
         require_model_file(str(path))
 
 
@@ -69,12 +74,9 @@ def test_symlink_to_unified_weight_is_rejected_as_unified(tmp_path):
     ],
 )
 def test_unified_references_are_rejected_before_any_filesystem_access(value):
-    with pytest.raises(ValueError, match="unified weights are rejected") as error:
+    with pytest.raises(ValueError, match="containing .unified. is refused") as error:
         validate_model_path(value)
-    assert (
-        str(error.value)
-        == "Only approved weight Model/ppe.pt is allowed; unified weights are rejected."
-    )
+    assert str(error.value) == MODEL_POLICY_STATEMENT
 
 
 def test_only_a_checkpoint_suffix_is_accepted(tmp_path):
@@ -93,11 +95,13 @@ def test_fingerprint_is_sha256_of_actual_file(tmp_path):
     assert fingerprint["size_bytes"] == path.stat().st_size
 
 
-def test_recommended_pin_constant_matches_the_approved_artifact():
-    from app.core.model_policy import APPROVED_MODEL_SHA256
+def test_recommended_pin_constant_is_the_published_value():
+    """A published value only: nothing in app/ reads it, PPE_MODEL_SHA256 is enforced."""
+    from app.core.model_policy import RECOMMENDED_MODEL_SHA256
 
     assert (
-        APPROVED_MODEL_SHA256 == "15c758c669eeb557d9439bd18c5a3929680238122a95286210ca69e11af8218a"
+        RECOMMENDED_MODEL_SHA256
+        == "15c758c669eeb557d9439bd18c5a3929680238122a95286210ca69e11af8218a"
     )
 
 
@@ -107,7 +111,10 @@ def test_pin_match_accepts_the_approved_artifact(tmp_path, monkeypatch):
     path.write_bytes(payload)
     monkeypatch.setattr(settings, "PPE_MODEL_PATH", str(path))
     monkeypatch.setattr(settings, "PPE_MODEL_SHA256", hashlib.sha256(payload).hexdigest())
-    assert require_model_file() == path.resolve()
+    checkpoint = require_model_file()
+    assert checkpoint.path == path.resolve()
+    assert checkpoint.sha256 == hashlib.sha256(payload).hexdigest()
+    assert checkpoint.size_bytes == len(payload)
 
 
 def test_pin_mismatch_never_imports_inference_runtime(tmp_path, monkeypatch):

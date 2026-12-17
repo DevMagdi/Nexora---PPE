@@ -1,0 +1,132 @@
+"""Throughput behaviour the numbers in docs/THROUGHPUT.md depend on.
+
+Three things have to be true for that measurement to mean anything, and all three were
+false before: the reader keeps reading while the model works, the drop of a newer frame
+is counted somewhere an operator can see, and the time logged as "inference" is model
+time rather than the wait for a model another camera is holding.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+
+import numpy as np
+
+from app.camera.manager import CameraManager
+from app.core.inference_queue import InferenceQueue
+
+
+class SlowDetector:
+    """A detector that takes a fixed time per frame, like a real one on a small CPU."""
+
+    last_detect_ms = 0.0
+    supported_negative_rules = frozenset()
+
+    def __init__(self, delay: float) -> None:
+        self.delay = delay
+        self.calls = 0
+
+    def detect(self, frame):
+        self.calls += 1
+        started = time.perf_counter()
+        time.sleep(self.delay)
+        self.last_detect_ms = (time.perf_counter() - started) * 1000
+        return []
+
+
+class FastSource:
+    """Delivers frames as fast as it is asked, like a camera that is ahead of the model."""
+
+    exhausted = False
+    reconnect_allowed = False
+
+    def __init__(self) -> None:
+        self.frames = np.zeros((72, 128, 3), dtype=np.uint8)
+
+    async def connect(self) -> bool:
+        return True
+
+    async def read_frame(self):
+        await asyncio.sleep(0.001)
+        return self.frames
+
+    async def release(self) -> None:
+        return None
+
+    @property
+    def is_open(self) -> bool:
+        return True
+
+
+async def test_a_slow_model_drops_frames_instead_of_blocking_the_camera(monkeypatch):
+    """The drop path must fire from the production call site, not only from a test."""
+    detector = SlowDetector(delay=0.05)
+    manager = CameraManager(detector)  # type: ignore[arg-type]
+    monkeypatch.setattr(manager, "_build_source", lambda *_a, **_k: FastSource())
+    try:
+        assert await manager.start_camera(1, "rtsp", "rtsp://192.168.10.20/live")
+        await asyncio.sleep(0.5)
+
+        stats = manager.inference_stats()
+        entry = manager._entries[1]
+        # The camera kept reading while the model worked, so newer frames were dropped
+        # rather than queued behind a 50 ms inference.
+        assert stats["dropped"] > 0
+        assert stats["completed"] > 0
+        # And the frame it did process carries model time, not the wait for the model.
+        assert 40 <= entry.last_inference_ms <= 200
+        assert entry.last_queue_wait_ms < 100
+    finally:
+        await manager.stop()
+
+
+async def test_inference_stats_report_the_shared_queue_and_each_camera(monkeypatch):
+    detector = SlowDetector(delay=0.01)
+    manager = CameraManager(detector)  # type: ignore[arg-type]
+    monkeypatch.setattr(manager, "_build_source", lambda *_a, **_k: FastSource())
+    try:
+        for camera_id in (1, 2):
+            assert await manager.start_camera(camera_id, "rtsp", "rtsp://192.168.10.20/live")
+        await asyncio.sleep(0.3)
+
+        stats = manager.inference_stats()
+
+        assert set(stats) >= {"completed", "dropped", "in_flight", "max_workers", "cameras"}
+        assert stats["max_workers"] == 1  # one model, one worker, by construction
+        assert set(stats["cameras"]) == {"1", "2"}
+        assert all(
+            {"model_ms", "queue_wait_ms", "cycle_ms"} <= set(values)
+            for values in stats["cameras"].values()
+        )
+    finally:
+        await manager.stop()
+
+
+async def test_metrics_exposes_the_queue_counters(test_client):
+    """A site reads drops from /metrics instead of guessing why a preview is behind."""
+    manager = test_client._transport.app.state.camera_manager
+    manager.inference_stats.return_value = {
+        "completed": 120,
+        "dropped": 7,
+        "in_flight": 0,
+        "max_workers": 1,
+        "cameras": {},
+    }
+
+    body = (await test_client.get("/api/v1/metrics")).json()
+
+    assert body["inference"]["completed"] == 120
+    assert body["inference"]["dropped"] == 7
+
+
+async def test_note_dropped_counts_without_touching_the_model():
+    queue = InferenceQueue(lambda frame: frame)
+    try:
+        queue.note_dropped(1)
+        queue.note_dropped(1)
+
+        assert queue.stats()["dropped"] == 2
+        assert queue.stats()["completed"] == 0
+    finally:
+        queue.shutdown()

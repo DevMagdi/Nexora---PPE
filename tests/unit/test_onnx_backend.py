@@ -129,8 +129,11 @@ def test_backend_selection_follows_the_suffix_and_can_be_pinned(monkeypatch) -> 
     monkeypatch.setattr(settings, "PPE_MODEL_BACKEND", "torch")
     assert PPEDetector._select_backend(Path("/models/best_int8.onnx")) == "torch"
 
+    # A forced onnx backend on a PyTorch checkpoint is a configuration mistake: it used
+    # to load, fail inside onnxruntime, and answer with "install onnxruntime".
     monkeypatch.setattr(settings, "PPE_MODEL_BACKEND", "onnx")
-    assert PPEDetector._select_backend(Path("/models/ppe.pt")) == "onnx"
+    with pytest.raises(ValueError, match="needs an .onnx export"):
+        PPEDetector._select_backend(Path("/models/ppe.pt"))
 
 
 def test_onnx_class_order_defaults_to_the_trained_export() -> None:
