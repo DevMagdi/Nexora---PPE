@@ -58,6 +58,45 @@ but not that the evidence frame travels with it. For a proof run, attach a JPEG 
 PNG — Telegram sniffs the content) that stands in for the violation frame, and say in
 the report that it was a stand-in image.
 
+## The proof run (17 December 2026)
+
+Real bot, real chat, real device, Telegram's own answers.
+
+| | |
+| --- | --- |
+| Bot | `@Nextorappe_bot`, id `9263897263`, name `NexOra PPE Alerts` (`getMe`) |
+| Chat | private, id `1436213801`, `first_name` Memo, `@Memo9879` (`getChat`) |
+| Send | `sendPhoto`, HTTP 200, `ok: true` |
+| Telegram's record | `message_id 3`, chat `1436213801`, date `2026-12-17T13:00:06+02:00`, 4 photo sizes, 46,605 bytes, caption 231 characters |
+| Recipient | Mo pasted the message he received on his phone; it matches the text below |
+| Failure case | chat id `1000000000000` → HTTP 400 `Bad Request: chat not found`; `alert_log #2` `success=false` |
+
+The message that arrived:
+
+```
+🔧 اختبار قناة التنبيه — القناة تعمل ✅
+هذه ليست مخالفة حقيقية، ولا حاجة لاتخاذ أي إجراء.
+
+⚠️ مخالفة سلامة: بدون خوذة سلامة
+المصنع: مصنع اختبار
+الكاميرا: كاميرا 1 (اختبار)
+المنطقة: خط التعبئة
+الوقت: 17 ديسمبر 2026 — 1:00 م
+الثقة: 93%
+```
+
+The first attempt failed the same way for a different reason: the chat id given to the
+bot was its own username (`Nexorappe_bot`), and Telegram answered `400 chat not found`.
+A bot username is not a chat id, which is why `--discover-chat` exists.
+
+**What this does and does not say.** It says: this bot, with this token, delivered this
+alert with its evidence frame to this chat, and Telegram recorded the message; and when
+the chat cannot receive, the handler reports failure and the failure is written down.
+It does not say alerts are working end to end in production: production has no chat id
+configured until someone sets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` for the
+deployment, and no real violation frame has travelled this path yet — the frame in this
+run was a synthetic test image.
+
 ## What the evidence means
 
 | Field | Meaning |
