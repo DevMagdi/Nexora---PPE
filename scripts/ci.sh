@@ -361,8 +361,10 @@ async def main() -> int:
     try:
         async with engine.connect() as conn:
             rows = await conn.execute(
-                text("select table_name from information_schema.tables where table_schema = %(s)s"),
-                {"s": "public"},
+                text(
+                    "select table_name from information_schema.tables "
+                    "where table_schema = 'public'"
+                )
             )
             present = {row[0] for row in rows}
     finally:
