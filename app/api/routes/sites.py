@@ -16,7 +16,15 @@ router = APIRouter(prefix="/sites", tags=["industrial sites"])
 
 @router.get("", response_model=list[SiteResponse])
 async def list_sites(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    return (await db.execute(select(Site).order_by(Site.name))).scalars().all()
+    """The sites this account may see.
+
+    An account confined to one site used to receive every site on the installation, which told a
+    contractor the names of plants they have nothing to do with. Confinement applies here too.
+    """
+    query = select(Site).order_by(Site.name)
+    if user.site_id is not None:
+        query = query.where(Site.id == user.site_id)
+    return (await db.execute(query)).scalars().all()
 
 
 @router.post("", response_model=SiteResponse, status_code=201)

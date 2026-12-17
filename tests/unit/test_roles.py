@@ -111,3 +111,43 @@ async def test_an_hse_account_reads_reports_but_cannot_create_a_camera(
         headers=headers,
     )
     assert camera.status_code == 403
+
+
+@pytest.mark.anyio
+async def test_a_confined_account_is_not_told_about_other_plants(test_client, db_session) -> None:
+    """The site picker is a list of names, and a name is information."""
+    from app.core.auth import create_access_token
+    from app.db.models import Site, User
+
+    mine = Site(name="مصنعي", kind="factory")
+    other = Site(name="مصنع آخر", kind="factory")
+    db_session.add_all([mine, other])
+    await db_session.commit()
+    await db_session.refresh(mine)
+    await db_session.refresh(other)
+
+    contractor = User(
+        username="contractor2",
+        password_hash="x",
+        role="contractor",
+        is_active=True,
+        must_change_password=False,
+        site_id=mine.id,
+    )
+    db_session.add(contractor)
+    await db_session.commit()
+    await db_session.refresh(contractor)
+    headers = {
+        "Authorization": (
+            f"Bearer {create_access_token(str(contractor.id), token_version=contractor.token_version)}"
+        )
+    }
+
+    response = await test_client.get("/api/v1/sites", headers=headers)
+    assert response.status_code == 200, response.text
+    names = [row["name"] for row in response.json()]
+    assert names == ["مصنعي"]
+
+    # An unconfined account still sees both.
+    everything = await test_client.get("/api/v1/sites")
+    assert {row["name"] for row in everything.json()} == {"مصنعي", "مصنع آخر"}

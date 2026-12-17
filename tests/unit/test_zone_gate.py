@@ -138,7 +138,7 @@ def test_the_phone_message_says_the_box_could_not_be_tied_to_a_person():
         )
 
     loose = message(False)
-    assert "لم يُربط هذا الصندوق بأي شخص" in loose
+    assert "لم يُربط هذا المربع بأي شخص" in loose
     # And a violation whose person was found says nothing extra: the line is evidence, not
     # boilerplate that would train a supervisor to ignore it.
     assert "لم يُربط" not in message(True)

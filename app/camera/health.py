@@ -175,8 +175,8 @@ class HealthTracker:
                 severity=SEVERITY_WARNING,
                 message=(
                     "تغيّرت زاوية تصوير الكاميرا بشكل واضح، والمناطق المرسومة عليها لم تعد "
-                    "تصف المكان. أُوقفت احتساب المخالفات على هذه الكاميرا حتى يؤكد أحد "
-                    "الزوايا من جديد."
+                    "تصف المكان. أُوقف احتساب المخالفات على هذه الكاميرا حتى تُؤكَّد "
+                    "الزاوية من جديد."
                 ),
                 details={"changed_fraction": round(fraction, 3) if fraction is not None else None},
             )
@@ -325,7 +325,7 @@ class HealthTracker:
             found.append(f"لا يصل فيديو من الكاميرا منذ {format_duration(age)}.")
         if self.blind_to_persons:
             found.append(
-                "لا يُرصد أشخاص في هذه الكاميرا بينما تُرصد واقيات ومعدات؛ "
+                "لا يُرصد أشخاص في هذه الكاميرا في حين تُرصد واقيات ومعدات؛ "
                 "صمت التنبيهات هنا لا يعني سلامة الموقع."
             )
         if self.view_changed:
