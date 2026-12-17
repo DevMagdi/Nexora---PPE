@@ -84,7 +84,7 @@ export default function Topbar({
           variant="outline"
           size="icon"
           className="relative"
-          aria-label={`عرض التنبيهات، ${openAlerts(openEvents)}`}
+          aria-label={`عرض التنبيهات، ${openAlerts(openEvents ?? 0)}`}
           onClick={onEvents}
         >
           <Bell />
@@ -100,7 +100,12 @@ export default function Topbar({
               A second map here is how the top bar said «مشرف السلامة» over a list that said
               «مشرف الموقع». While it loads, the line says nothing rather than something wrong. */}
           <p className="mt-1 text-[10px] text-muted-foreground">
-            {catalogue.isSuccess ? roleLabel(normaliseRoles(catalogue.data), user.role) : ""}
+            {(() => {
+              // Blank rather than a Latin key when the catalogue cannot name this role: under a
+              // username, "admin" reads as an internal value that escaped, not as a job title.
+              const roles = normaliseRoles(catalogue.data)
+              return roles.some((role) => role.key === user.role) ? roleLabel(roles, user.role) : ""
+            })()}
           </p>
         </div>
         <Button variant="ghost" size="icon" onClick={onLogout} aria-label="تسجيل الخروج">
