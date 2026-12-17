@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.alerts.channels import delivery_state
+from app.alerts.channels import channel_label, delivery_state
 from app.alerts.reasons import HANDLER_FAILED
 from app.core.auth import require_capability
 from app.db.models import AlertLog, Camera, User, Violation
@@ -85,7 +85,16 @@ async def alert_failures(
         str(name): int(count) for name, count in (await db.execute(by_handler_query)).all()
     }
 
-    unattributed = sum(1 for log, _name in rows if log.violation_id is None)
+    # Counted over the window, like the header: a note that explains the unattributed rows must
+    # not disappear because the page happened to start below them.
+    unattributed_query = _confine(
+        _base(func.count(AlertLog.id)).where(
+            AlertLog.success.is_(False),
+            AlertLog.sent_at >= week_ago,
+            AlertLog.violation_id.is_(None),
+        )
+    )
+    unattributed = int(await db.scalar(unattributed_query) or 0)
 
     delivery = delivery_state()
     return AlertFailureSummary(
@@ -99,6 +108,7 @@ async def alert_failures(
             AlertFailure(
                 id=log.id,
                 handler_type=log.handler_type,
+                channel=channel_label(log.handler_type),
                 code=log.error_msg or HANDLER_FAILED,
                 detail=log.error_detail,
                 sent_at=log.sent_at,

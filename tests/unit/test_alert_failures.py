@@ -346,3 +346,98 @@ async def test_the_per_channel_counts_cover_the_window_not_the_page(
     body = response.json()
     assert len(body["recent"]) == 2
     assert body["by_handler"] == {"telegram": 5}
+
+
+def test_every_handler_type_the_code_can_emit_has_an_arabic_name():
+    """The screen renders the name the backend sends; an unnamed type is a Latin key on it.
+
+    The fixture-driven version of this test passed while three of seven types had no name, so
+    this one reads the types out of the source instead of listing the ones a fixture happens to
+    use: every `handler_type = "..."` and every `handler_type="..."` written into alert_log.
+    """
+    import re
+    from pathlib import Path
+
+    from app.alerts.channels import CHANNEL_LABELS
+
+    repo = Path(__file__).resolve().parents[2]
+    emitted: set[str] = set()
+    for path in list((repo / "app").rglob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        emitted.update(re.findall(r'handler_type\s*=\s*"([a-z_]+)"', text))
+
+    assert {"telegram", "whatsapp", "email", "webhook", "slack", "db", "queue"} <= emitted
+    missing = sorted(name for name in emitted if name not in CHANNEL_LABELS)
+    assert missing == [], f"handler types with no Arabic name: {missing}"
+    assert len({CHANNEL_LABELS[name] for name in emitted}) == len(emitted)
+
+
+@pytest.mark.anyio
+async def test_every_row_carries_the_name_of_its_handler(test_client, db_session) -> None:
+    _camera, violation = await _fixture_rows(db_session)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db_session.add_all(
+        [
+            AlertLog(
+                violation_id=violation.id,
+                handler_type="slack",
+                success=False,
+                error_msg="handler_failed",
+                error_detail="slack said no",
+                sent_at=now - timedelta(minutes=3),
+            ),
+            AlertLog(
+                violation_id=None,
+                handler_type="db",
+                success=False,
+                error_msg="violation_not_saved",
+                error_detail="Failed to persist violation row",
+                sent_at=now - timedelta(minutes=2),
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    response = await test_client.get("/api/v1/alerts/failures")
+    assert response.status_code == 200, response.text
+    rows = {row["handler_type"]: row for row in response.json()["recent"]}
+    # A Slack failure and a database failure are named, not left as "slack" and "db".
+    assert rows["slack"]["channel"] == "سلاك"
+    assert rows["db"]["channel"] == "قاعدة البيانات"
+
+
+@pytest.mark.anyio
+async def test_the_unattributed_count_covers_the_window_not_the_page(
+    test_client, db_session
+) -> None:
+    _camera, violation = await _fixture_rows(db_session)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    db_session.add_all(
+        [
+            AlertLog(
+                violation_id=None,
+                handler_type="queue",
+                success=False,
+                error_msg="alert_queue_full",
+                error_detail="Alert queue full; dispatch dropped",
+                sent_at=now - timedelta(days=2),
+            ),
+            AlertLog(
+                violation_id=violation.id,
+                handler_type="telegram",
+                success=False,
+                error_msg="chat_not_found",
+                error_detail="chat not found",
+                sent_at=now - timedelta(minutes=1),
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    response = await test_client.get("/api/v1/alerts/failures", params={"limit": 1})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    # The page starts below the unattributed row, and the note that explains those rows is
+    # still there because the count is the window's.
+    assert [row["handler_type"] for row in body["recent"]] == ["telegram"]
+    assert body["unattributed_count"] == 1

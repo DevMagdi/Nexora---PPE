@@ -96,10 +96,16 @@ export async function deleteCameraZone(id: number, zoneId: number): Promise<void
   await api.delete(`/cameras/${id}/zones/${zoneId}`)
 }
 /** Failed alerts with the reason the handler gave, and the last seven days counted. */
-/** The role catalogue the server owns, unwrapped from the {roles: [...]} it answers with. */
-export async function getRoles(): Promise<RoleOption[]> {
-  const { data } = await api.get<{ roles: RoleOption[] }>("/auth/roles")
-  return data.roles
+/**
+ * The role catalogue, exactly as the server sent it.
+ *
+ * Deliberately untyped beyond `unknown`: the route answers {roles: [...]}, and the screen's
+ * `catalogueIsBroken` / `normaliseRoles` are what judge the payload and say so on screen when it
+ * is not a list at all. Unwrapping here would hide that judgement - one branch did, and a 200
+ * carrying an object body silently became the fallback instead of a reported fault.
+ */
+export async function getRoles(): Promise<unknown> {
+  return (await api.get("/auth/roles")).data
 }
 
 export async function getAlertFailures(): Promise<AlertFailureSummary> {

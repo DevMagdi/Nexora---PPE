@@ -10,6 +10,9 @@ from pydantic import BaseModel
 class AlertFailure(BaseModel):
     id: int
     handler_type: str
+    # The Arabic name of that handler, from the one map the backend owns: a screen that had to
+    # translate the key itself kept a second opinion, and it drifted.
+    channel: str
     # The code the screen translates. Never the handler's English, never a raw key shown to a
     # person: an unknown code renders an honest Arabic sentence instead.
     code: str

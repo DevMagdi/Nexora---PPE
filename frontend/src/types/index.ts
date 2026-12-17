@@ -325,6 +325,8 @@ export interface ShiftReport {
 export interface AlertFailure {
   id: number
   handler_type: string
+  /** The Arabic name of that handler, sent by the backend that emits the type. */
+  channel: string
   // The code the screen translates, and the handler's own sentence for the tooltip.
   code: string
   detail: string | null

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query"
 import { TriangleAlert } from "lucide-react"
 import { getAlertFailures } from "@/lib/api"
-import { channelLabel, missedAlerts, missedLastWeek, shownOfTotal } from "@/lib/formatters"
+import { missedAlerts, missedLastWeek, shownOfTotal } from "@/lib/formatters"
 import { reasonLabel } from "@/alerts/reasons"
 
 /**
@@ -85,7 +85,8 @@ export default function AlertFailuresPanel({ canView }: { canView: boolean }) {
             {recent.slice(0, 5).map((row) => (
               <li key={row.id}>
                 <div className="flex flex-wrap items-center gap-x-2">
-                  <span className="font-medium">{channelLabel(row.handler_type)}</span>
+                  {/* The backend that emits the handler type also names it; the key is only the last resort. */}
+                  <span className="font-medium">{row.channel || row.handler_type}</span>
                   {row.camera && <span className="text-muted-foreground">{row.camera}</span>}
                 </div>
                 {/* Arabic for the code; the channel's own sentence is the tooltip, because it

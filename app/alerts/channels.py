@@ -19,13 +19,24 @@ logger = logging.getLogger(__name__)
 # configured channel is the one worth naming in a summary.
 CHANNELS: tuple[str, ...] = ("telegram", "whatsapp", "email", "webhook")
 
-# The Arabic name of each channel, for the sentence that tells a supervisor where alerts go.
+# The Arabic name of every value alert_log.handler_type can carry. A row the screen cannot name
+# is a row it renders as a Latin key under an Arabic sentence, so the backend that emits the key
+# also names it, and a new handler cannot arrive unnamed.
 CHANNEL_LABELS: dict[str, str] = {
     "telegram": "تلجرام",
     "whatsapp": "واتساب",
     "email": "البريد الإلكتروني",
     "webhook": "ويب هوك",
+    "slack": "سلاك",
+    # Not channels a person reads on a phone: they are where the alert was lost before a
+    # channel was reached, and they appear beside the same Arabic reasons as the rest.
+    "db": "قاعدة البيانات",
+    "queue": "طابور التنبيهات",
 }
+
+
+def channel_label(name: str) -> str:
+    return CHANNEL_LABELS.get(name, name)
 
 NO_CHANNEL_MESSAGE = (
     "لا توجد قناة تنبيه مهيّأة: التنبيهات لن تصل إلى أي شخص. "
@@ -171,6 +182,7 @@ __all__ = [
     "NO_CHANNEL_MESSAGE",
     "ChannelState",
     "assert_delivery_configured",
+    "channel_label",
     "channel_states",
     "channels_summary",
     "counted_channels",

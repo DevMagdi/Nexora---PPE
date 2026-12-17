@@ -64,7 +64,7 @@ export function missedLastWeek(count: number): string {
   // The verb comes before the number here, so the number cannot be prefixed to the noun: the
   // verb is chosen by the same count rule and the noun keeps its case. After كان the singular
   // noun is accusative - «كان تنبيهًا واحدًا», not «كان تنبيه واحد».
-  const verb = count >= 3 && count <= 10 ? "كانت" : "كان"
+  const verb = count === 2 ? "كانا" : count >= 3 && count <= 10 ? "كانت" : "كان"
   const noun = countLabel(count, {
     one: "تنبيهًا واحدًا",
     two: "تنبيهان",
@@ -85,23 +85,7 @@ export function shownOfTotal(shown: number, total: number): string {
   return `يُعرض ${noun} من ${total} في هذه القائمة؛ الأحدث أولًا.`
 }
 
-/**
- * The Arabic name of a channel, for a row a supervisor reads.
- *
- * The row rendered the raw key - lowercase `whatsapp` under a sentence that already wrote
- * «تلجرام» - so one screen named the same channel two ways in two scripts.
- */
-export function channelLabel(key: string): string {
-  const labels: Record<string, string> = {
-    telegram: "تلجرام",
-    whatsapp: "واتساب",
-    email: "البريد الإلكتروني",
-    webhook: "ويب هوك",
-  }
-  return labels[key] ?? key
-}
-
-/** The bell's own label: open alerts, counted, because it is read aloud by a screen reader. */
+/** The bell's own label: open alerts, counted, because a screen reader reads it aloud. */
 export function openAlerts(count: number): string {
   return countLabel(count, {
     one: "تنبيه واحد مفتوح",

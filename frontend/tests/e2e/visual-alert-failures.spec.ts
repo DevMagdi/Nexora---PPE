@@ -15,6 +15,7 @@ const FAILURES = {
     {
       id: 91,
       handler_type: "whatsapp",
+      channel: "واتساب",
       code: "no_template_for_language",
       detail: "24 hours passed and no approved template in this language",
       sent_at: "2026-12-17T06:12:00",
@@ -24,6 +25,7 @@ const FAILURES = {
     {
       id: 90,
       handler_type: "telegram",
+      channel: "تلجرام",
       code: "chat_not_found",
       detail: "chat not found",
       sent_at: "2026-12-17T05:40:00",
@@ -122,7 +124,8 @@ test("a confined account is told why a row with no site is in its list", async (
         recent: [
           {
             id: 92,
-            handler_type: "telegram",
+            handler_type: "queue",
+            channel: "طابور التنبيهات",
             code: "alert_queue_full",
             detail: "Alert queue full; dispatch dropped",
             sent_at: "2026-12-17T06:30:00",
@@ -137,6 +140,10 @@ test("a confined account is told why a row with no site is in its list", async (
   })
   await page.goto("/")
   await expect(page.getByText(/لا تحمل موقعًا، فتُعرض لكل حساب/)).toBeVisible()
+  // The row is a handler that can actually produce an unattributed failure, and its name comes
+  // from the backend: "queue" or "db" rendered raw is the defect this asserts against.
+  await expect(page.getByText("طابور التنبيهات", { exact: true })).toBeVisible()
+  await expect(page.getByText("queue", { exact: true })).toHaveCount(0)
   await page.waitForTimeout(300)
   await page.screenshot({ path: "/tmp/vis/alert-failures-unattributed.png", fullPage: false })
 })

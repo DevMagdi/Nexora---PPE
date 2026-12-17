@@ -179,7 +179,9 @@ test("image analysis displays only the returned industrial detections", async ({
 test("viewer has read-only navigation and truthful stopped-stream state", async ({ page }) => {
   await mockApi(page, { role: "viewer" })
   await page.goto("/")
-  await navigate(page, "إدارة الكاميرات")
+  // A viewer cannot manage cameras, so the nav does not promise management: the item says
+  // «الكاميرات». The check below is what the test is for - no control to add or edit.
+  await navigate(page, "الكاميرات")
   await expect(page.getByRole("button", { name: "إضافة كاميرا", exact: true })).toHaveCount(0)
   await expect(page.getByRole("button", { name: /تعديل بوابة/ })).toHaveCount(0)
   await navigate(page, "المراقبة المباشرة")
