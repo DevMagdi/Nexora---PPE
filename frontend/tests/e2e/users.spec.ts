@@ -461,11 +461,16 @@ test("a catalogue that answers with something other than a list is reported, not
   page,
 }) => {
   await openUsers(page, { catalogue: "<html>oops</html>" })
-  // The page still works on the three roles it knows, and says the answer was unreadable.
-  const legend = page.getByRole("region", { name: "الأدوار وما يسمح به كل دور" })
-  await expect(legend.getByText("مدير النظام", { exact: true })).toBeVisible()
+  // The screen says the answer was unreadable and offers no roles, rather than quietly serving
+  // a remembered list under a name the server does not use.
   await expect(page.getByText("تعذّر تحميل قائمة الأدوار")).toBeVisible()
+  const legend = page.getByRole("region", { name: "الأدوار وما يسمح به كل دور" })
+  await expect(legend.getByText("مدير النظام", { exact: true })).toHaveCount(0)
+  // The row keeps the role it already had, and the select offers nothing to change it to.
   await expect(page.getByLabel("دور shift.supervisor")).toHaveValue("supervisor")
+  await expect(page.getByLabel("دور shift.supervisor")).toBeDisabled()
+  // The stale name is nowhere on the screen: the server's name is the only one.
+  await expect(page.getByText("مشرف السلامة")).toHaveCount(0)
 })
 
 test("a confined account still reads as confined when the site list is unavailable", async ({

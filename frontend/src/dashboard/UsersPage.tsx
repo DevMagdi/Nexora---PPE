@@ -141,7 +141,9 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   const [notice, setNotice] = useState("")
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState("")
-  const chosenRole = role || createOptions[0]?.key || "viewer"
+  const catalogueReady = createOptions.length > 0
+  // No catalogue, no role to hand out: the form says why rather than guessing a default.
+  const chosenRole = role || createOptions[0]?.key || ""
   const catalogueIssue = catalogueFallbackReason(roles.error)
   // A 200 whose body is not a list of roles is a broken answer, not a missing route.
   const catalogueBroken = catalogueIsBroken(roles.data)
@@ -359,7 +361,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                       id={`role-${user.id}`}
                       label={`دور ${user.username}`}
                       value={user.role}
-                      disabled={actionPending}
+                      disabled={actionPending || !catalogueReady}
                       onChange={(next) => {
                         if (next === user.role) return
                         change.reset()
@@ -456,7 +458,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                       <Choice
                         label={`دور ${user.username}`}
                         value={user.role}
-                        disabled={actionPending}
+                        disabled={actionPending || !catalogueReady}
                         className="w-48"
                         onChange={(next) => {
                           if (next === user.role) return
@@ -563,10 +565,12 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
             </div>
           ))}
         </div>
-        {(catalogueIssue === "failed" || catalogueBroken) && (
+        {(catalogueIssue === "failed" ||
+          catalogueBroken ||
+          (roles.isSuccess && !catalogue.length)) && (
           <p className="mt-4 text-[10px] leading-relaxed text-muted-foreground">
-            تعذّر تحميل قائمة الأدوار من الخادم، فتُعرض الأدوار المعروفة. أعد تحميل الصفحة قبل تعديل
-            أي دور.
+            تعذّر تحميل قائمة الأدوار من الخادم، فلا تُعرض أدوار ولا يمكن تعديل أي دور حتى تُحمّل.
+            أعد تحميل الصفحة.
           </p>
         )}
       </section>
@@ -637,6 +641,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
               id="new-role"
               className="field"
               value={chosenRole}
+              disabled={!catalogueReady}
               onChange={(event) => setRole(event.target.value)}
             >
               {createOptions.map((option) => (
@@ -675,7 +680,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
             </p>
           </div>
           <InlineError error={create.error ? userErrorMessage(create.error) : null} />
-          <Button className="w-full" type="submit" disabled={create.isPending}>
+          <Button className="w-full" type="submit" disabled={create.isPending || !catalogueReady}>
             {create.isPending && <Loader2 />}إصدار الحساب
           </Button>
         </form>

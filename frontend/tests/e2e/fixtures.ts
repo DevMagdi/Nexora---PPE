@@ -162,6 +162,20 @@ export async function mockApi(
           negative_supported: !options.missingNegativeVest || rule.key !== "vest",
         })),
       })
+    // The role catalogue the real route serves. A spec that needs a broken one overrides this
+    // route; every other spec gets the six roles the server actually has, so a screen that
+    // reads the catalogue is exercised the way production runs it.
+    if (path === "/auth/roles" && method === "GET")
+      return json({
+        roles: [
+          { key: "admin", label_ar: "مدير النظام", assignable: false },
+          { key: "supervisor", label_ar: "مشرف الموقع", assignable: true },
+          { key: "hse", label_ar: "مسؤول السلامة (HSE)", assignable: true },
+          { key: "site_manager", label_ar: "مدير المصنع", assignable: true },
+          { key: "contractor", label_ar: "مقاول", assignable: true },
+          { key: "viewer", label_ar: "مشاهد", assignable: true },
+        ],
+      })
     if (path === "/sites" && method === "GET") return json(sites)
     if (path === "/sites" && method === "POST") {
       const site = { id: sites.length + 1, ...payload(), created_at: stamp }

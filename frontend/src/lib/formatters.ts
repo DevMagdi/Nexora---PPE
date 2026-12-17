@@ -95,14 +95,6 @@ export function openAlerts(count: number): string {
   })
 }
 
-export const ROLE_LABEL: Record<UserRole, string> = {
-  admin: "مدير النظام",
-  supervisor: "مشرف السلامة",
-  hse: "مسؤول السلامة (HSE)",
-  site_manager: "مدير المصنع",
-  contractor: "مقاول",
-  viewer: "مشاهد",
-}
 export const SITE_LABEL: Record<SiteKind, string> = {
   factory: "مصنع",
   construction: "موقع إنشاء",
