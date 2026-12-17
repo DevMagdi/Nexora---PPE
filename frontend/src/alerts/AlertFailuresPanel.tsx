@@ -18,7 +18,12 @@ export default function AlertFailuresPanel() {
   })
 
   if (failures.isError || !failures.data) return null
-  const { can_deliver: canDeliver, delivery_message: deliveryMessage, recent } = failures.data
+  const {
+    can_deliver: canDeliver,
+    delivery_message: deliveryMessage,
+    delivery_summary: deliverySummary,
+    recent,
+  } = failures.data
   const { last_7_days: lastWeek, previous_7_days: previousWeek } = failures.data
 
   // No configured channel is the worst state there is: nothing reaches anyone, and a calm screen
@@ -56,6 +61,11 @@ export default function AlertFailuresPanel() {
             القناة التي لا تُرسل لا تُنبّه أحدًا، فالصمت هنا ليس سلامة. راجع السبب أدناه وأصلح
             القناة.
           </p>
+          {/* Said next to the failures so a supervisor can tell a broken second channel from a
+              site where nothing reaches anyone at all. */}
+          {deliverySummary && (
+            <p className="mt-1 text-[11px] text-muted-foreground">{deliverySummary}</p>
+          )}
           {recent.length < lastWeek && (
             <p className="mt-1 text-[11px] text-muted-foreground">
               يُعرض {recent.length} من {lastWeek} في هذه القائمة؛ الأحدث أولًا.

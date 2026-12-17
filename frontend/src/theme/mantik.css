@@ -83,7 +83,7 @@
   --radius: 1.1rem;
   /* Print. A shift report is printed and handed to an inspector, so the sheet carries its
      own two colours instead of the dashboard palette, which is unreadable on paper. */
-  --print-paper: #FFFFFF;
+  --print-paper: #ffffff;
   --print-ink: #111111;
   --radius-control: 0.9rem;
   --radius-item: 0.8rem;

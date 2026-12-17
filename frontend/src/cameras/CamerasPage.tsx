@@ -58,18 +58,13 @@ function HealthNotice({
       ? [CONNECTION_LABEL[camera.connection_status] ?? ""]
       : []
   return (
-    <div
-      className={`mb-5 ${state === "blind" ? "notice notice-error" : "notice"}`}
-      role="status"
-    >
+    <div className={`mb-5 ${state === "blind" ? "notice notice-error" : "notice"}`} role="status">
       {state && state !== "ok" && <p className="text-xs font-medium">{HEALTH_LABEL[state]}</p>}
-      {reasons
-        .filter(Boolean)
-        .map((reason) => (
-          <p key={reason} className="mt-1.5 text-[11px] text-muted-foreground">
-            {reason}
-          </p>
-        ))}
+      {reasons.filter(Boolean).map((reason) => (
+        <p key={reason} className="mt-1.5 text-[11px] text-muted-foreground">
+          {reason}
+        </p>
+      ))}
       {/* The clock, when it is not a measured fact: an unread clock is not a clock
           that agrees, and the two must not look the same here. */}
       {clockNote && <p className="mt-1.5 text-[11px] text-muted-foreground">{clockNote}</p>}
@@ -329,9 +324,7 @@ export default function CamerasPage({
           />
         )}
       </Modal>
-      {zonesFor && (
-        <ZoneEditor camera={zonesFor} open onClose={() => setZonesFor(null)} />
-      )}
+      {zonesFor && <ZoneEditor camera={zonesFor} open onClose={() => setZonesFor(null)} />}
       <Modal
         open={target !== null}
         onClose={() => {

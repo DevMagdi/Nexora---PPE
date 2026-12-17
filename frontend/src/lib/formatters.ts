@@ -159,7 +159,6 @@ export function normalizeLiveCounts(raw: unknown): LiveCounts | null {
   ) as unknown as LiveCounts
 }
 
-
 /** Arabic counts its nouns: one camera, two cameras, three to ten, eleven and up. */
 export function cameraCount(count: number): string {
   const noun =

@@ -73,8 +73,7 @@ export default function ZoneEditor({
   })
 
   const setGate = useMutation({
-    mutationFn: (next: "anchored" | "unanchored" | "off") =>
-      setCameraZoneGateMode(camera.id, next),
+    mutationFn: (next: "anchored" | "unanchored" | "off") => setCameraZoneGateMode(camera.id, next),
     onSuccess: (_data, saved) => {
       setError(null)
       setLocalGate(saved)
@@ -136,11 +135,7 @@ export default function ZoneEditor({
       ),
     )
     if (points.length) {
-      drawPolygon(
-        points,
-        "#38bdf8",
-        points.length >= 3 ? "rgba(56,189,248,0.25)" : null,
-      )
+      drawPolygon(points, "#38bdf8", points.length >= 3 ? "rgba(56,189,248,0.25)" : null)
       points.forEach(([x, y]) => {
         context.beginPath()
         context.arc(x * CANVAS, y * CANVAS, 4, 0, Math.PI * 2)
@@ -173,8 +168,8 @@ export default function ZoneEditor({
             )}
             <canvas
               ref={canvasRef}
-            width={CANVAS}
-            height={CANVAS}
+              width={CANVAS}
+              height={CANVAS}
               className="relative cursor-crosshair rounded-xl border border-border"
               onClick={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect()
@@ -191,8 +186,8 @@ export default function ZoneEditor({
             </p>
           )}
           <p className="text-xs text-muted-foreground">
-            اضغط على الصورة لإضافة نقطة. ثلاث نقاط على الأقل. النقاط تُخزَّن نسبية للإطار فلا
-            تتأثر بتغيّر الدقة.
+            اضغط على الصورة لإضافة نقطة. ثلاث نقاط على الأقل. النقاط تُخزَّن نسبية للإطار فلا تتأثر
+            بتغيّر الدقة.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" onClick={() => setPoints([])}>
@@ -240,8 +235,12 @@ export default function ZoneEditor({
                 setGate.mutate(event.target.value as "anchored" | "unanchored" | "off")
               }
             >
-              <option value="anchored">مرتبط بالشخص — الافتراضي (لا يُحتسب إلا داخل المنطقة)</option>
-              <option value="unanchored">يُحتسب بلا شخص — يُنبَّه ويُذكر أن الشخص لم يُحدَّد</option>
+              <option value="anchored">
+                مرتبط بالشخص — الافتراضي (لا يُحتسب إلا داخل المنطقة)
+              </option>
+              <option value="unanchored">
+                يُحتسب بلا شخص — يُنبَّه ويُذكر أن الشخص لم يُحدَّد
+              </option>
               <option value="off">إيقاف المناطق لهذه الكاميرا — يُحتسب في الإطار كله</option>
             </select>
             <p className="text-[11px] text-muted-foreground">
@@ -268,8 +267,7 @@ export default function ZoneEditor({
                   className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs"
                 >
                   <span>
-                    {zone.name} ·{" "}
-                    {zone.kind === "work" ? "منطقة عمل" : "منطقة تجاهل"} ·{" "}
+                    {zone.name} · {zone.kind === "work" ? "منطقة عمل" : "منطقة تجاهل"} ·{" "}
                     {zone.polygon.length - 1} نقطة
                   </span>
                   <Button
@@ -302,8 +300,8 @@ export default function ZoneEditor({
               <span>
                 <span className="font-medium">صامتة حتى تُرسم منطقة عمل</span>
                 <span className="block text-muted-foreground">
-                  لا إنذارات إطلاقًا من هذه الكاميرا قبل رسم منطقة. هذا هو الوضع الافتراضي
-                  للكاميرات الجديدة، واختياره يعني أن الكاميرا تراقب ولا تنبّه.
+                  لا إنذارات إطلاقًا من هذه الكاميرا قبل رسم منطقة. هذا هو الوضع الافتراضي للكاميرات
+                  الجديدة، واختياره يعني أن الكاميرا تراقب ولا تنبّه.
                 </span>
               </span>
             </label>
@@ -319,9 +317,8 @@ export default function ZoneEditor({
               <span>
                 <span className="font-medium">الإطار كله عند غياب المنطقة</span>
                 <span className="block text-muted-foreground">
-                  تُحتسب الإنذارات في أي مكان بالصورة قبل رسم منطقة — وهو سلوك الكاميرات
-                  القديمة، ويُنتج إنذارات على الزائرين والمارة. بمجرد رسم منطقة عمل يعود
-                  الحساب داخلها فقط.
+                  تُحتسب الإنذارات في أي مكان بالصورة قبل رسم منطقة — وهو سلوك الكاميرات القديمة،
+                  ويُنتج إنذارات على الزائرين والمارة. بمجرد رسم منطقة عمل يعود الحساب داخلها فقط.
                 </span>
               </span>
             </label>

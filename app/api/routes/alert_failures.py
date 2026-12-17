@@ -72,6 +72,7 @@ async def alert_failures(
         can_deliver=delivery["can_deliver"],
         configured_channels=delivery["configured_channels"],
         delivery_message=delivery["message"],
+        delivery_summary=delivery["summary"],
         last_7_days=int(last_week or 0),
         previous_7_days=int(previous_week or 0),
         recent=[

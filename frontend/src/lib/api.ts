@@ -107,9 +107,7 @@ export async function getShifts() {
 
 /** One shift's report: violations, camera coverage, and the notes an inspector reads. */
 export async function getShiftReport(siteId: number, day: string, shift: string) {
-  return (
-    await api.get("/reports/shift", { params: { site_id: siteId, day, shift } })
-  ).data
+  return (await api.get("/reports/shift", { params: { site_id: siteId, day, shift } })).data
 }
 
 export type ZoneGateMode = "anchored" | "unanchored" | "off"

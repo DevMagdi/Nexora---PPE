@@ -19,6 +19,8 @@ describe("a failed alert is explained in Arabic", () => {
       "account_restricted",
       "handler_raised",
       "handler_failed",
+      "violation_not_saved",
+      "alert_queue_full",
     ]) {
       expect(hasReasonLabel(code)).toBe(true)
       const text = reasonLabel(code)

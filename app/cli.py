@@ -7,6 +7,7 @@ import sys
 
 from sqlalchemy import func, select
 
+from app.alerts.channels import assert_delivery_configured
 from app.core.auth import hash_password
 from app.core.password_policy import generate_password, validate_password
 from app.db.audit import add_audit_event
@@ -183,6 +184,9 @@ async def _run(args: argparse.Namespace) -> int:
 
 
 def main() -> int:
+    # Every entry point enforces the alert-channel rule, not only the web server: this CLI
+    # provisions accounts on a live installation that must be able to alert somebody.
+    assert_delivery_configured()
     args = _parser().parse_args()
     try:
         return asyncio.run(_run(args))

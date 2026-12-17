@@ -1,10 +1,4 @@
-export type UserRole =
-  | "admin"
-  | "supervisor"
-  | "hse"
-  | "site_manager"
-  | "contractor"
-  | "viewer"
+export type UserRole = "admin" | "supervisor" | "hse" | "site_manager" | "contractor" | "viewer"
 export type RangeKey = "24h" | "7d"
 export type TabKey =
   | "overview"
@@ -17,14 +11,7 @@ export type TabKey =
   | "users"
   | "alerts"
 export type SiteKind = "factory" | "construction" | "workshop" | "warehouse" | "industrial"
-export type CameraSourceType =
-  | "dvr"
-  | "rtsp"
-  | "rtsps"
-  | "http_mjpeg"
-  | "hls"
-  | "file"
-  | "usb"
+export type CameraSourceType = "dvr" | "rtsp" | "rtsps" | "http_mjpeg" | "hls" | "file" | "usb"
 export type ConnectionStatus =
   "starting" | "running" | "retrying" | "stopped" | "completed" | "error"
 export type RuleKey = "helmet" | "vest" | "gloves" | "boots" | "goggles"
@@ -337,6 +324,8 @@ export interface AlertFailureSummary {
   can_deliver: boolean
   configured_channels: string[]
   delivery_message: string | null
+  /** Where alerts do go, counted in Arabic: "قناة واحدة", "قناتان", "3 قنوات". */
+  delivery_summary: string | null
   last_7_days: number
   previous_7_days: number
   recent: AlertFailure[]

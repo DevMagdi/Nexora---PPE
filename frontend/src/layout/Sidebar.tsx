@@ -46,19 +46,19 @@ function Navigation({ tab, onNavigate, can, user, model }: Omit<Props, "open" | 
       </div>
       <nav aria-label="التنقل الرئيسي">
         <div className="nav-caption">غرفة العمليات</div>
-        {OPERATIONS.filter(
-          (item) => item.key !== "uploads" || can(user, "manage_cameras"),
-        ).map((item) => (
-          <button
-            key={item.key}
-            className="nav-item"
-            aria-current={tab === item.key ? "page" : undefined}
-            onClick={() => onNavigate(item.key)}
-          >
-            <item.icon />
-            <span>{tabLabel(item.key, can(user, "manage_cameras"))}</span>
-          </button>
-        ))}
+        {OPERATIONS.filter((item) => item.key !== "uploads" || can(user, "manage_cameras")).map(
+          (item) => (
+            <button
+              key={item.key}
+              className="nav-item"
+              aria-current={tab === item.key ? "page" : undefined}
+              onClick={() => onNavigate(item.key)}
+            >
+              <item.icon />
+              <span>{tabLabel(item.key, can(user, "manage_cameras"))}</span>
+            </button>
+          ),
+        )}
         <div className="nav-caption mt-7">المتابعة والإدارة</div>
         {MANAGEMENT.filter(
           (item) =>

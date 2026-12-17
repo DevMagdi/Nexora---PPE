@@ -13,6 +13,7 @@ import cv2
 from app.alerts.base import AlertHandler
 from app.alerts.dispatcher import AlertDispatcher
 from app.alerts.email_handler import EmailHandler
+from app.alerts.reasons import PERSIST_FAILED, QUEUE_FULL
 from app.alerts.telegram_handler import TelegramHandler, telegram_configured
 from app.alerts.webhook_handler import SlackWebhookHandler, WebhookHandler
 from app.alerts.whatsapp_handler import WhatsAppCloudHandler, whatsapp_configured
@@ -141,16 +142,26 @@ class CameraManager:
             handlers.append(TelegramHandler())
         if whatsapp_configured():
             handlers.append(WhatsAppCloudHandler())
-        if settings.SENDER_EMAIL and settings.RECEIVER_EMAIL and settings.EMAIL_PASSWORD:
+        # Stripped, and every half required: a single space in any of these fields used to build a
+        # handler that fails on every send, which is the same lie as a channel that is not there.
+        if all(
+            value.strip()
+            for value in (
+                settings.SENDER_EMAIL,
+                settings.RECEIVER_EMAIL,
+                settings.EMAIL_PASSWORD,
+                settings.SMTP_HOST,
+            )
+        ):
             handlers.append(EmailHandler())
-        if settings.SLACK_WEBHOOK_URL:
+        if settings.SLACK_WEBHOOK_URL.strip():
             handlers.append(
                 SlackWebhookHandler(
                     settings.SLACK_WEBHOOK_URL,
                     timeout=settings.WEBHOOK_TIMEOUT_SECONDS,
                 )
             )
-        if settings.WEBHOOK_URL:
+        if settings.WEBHOOK_URL.strip():
             handlers.append(
                 WebhookHandler(
                     settings.WEBHOOK_URL,
@@ -648,7 +659,8 @@ class CameraManager:
                 violation_id=violation_id,
                 handler_type="db",
                 success=violation_id is not None,
-                error_msg=None if violation_id is not None else "Failed to persist violation row",
+                # A code, like every other writer into this column: the screen translates it.
+                error_msg=None if violation_id is not None else PERSIST_FAILED,
             )
 
             await self._enqueue_alert(violation)
@@ -973,7 +985,7 @@ class CameraManager:
                 violation_id=getattr(violation, "violation_id", None),
                 handler_type="queue",
                 success=False,
-                error_msg="Alert queue full; dispatch dropped",
+                error_msg=QUEUE_FULL,
             )
 
     async def _alert_worker(self) -> None:

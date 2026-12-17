@@ -34,7 +34,9 @@ const BY_ROLE: Record<string, string[]> = {
   viewer: ["view_violations"],
 }
 
-export function capabilitiesOf(user: Pick<MeResponse, "role"> & { capabilities?: string[] }): string[] {
+export function capabilitiesOf(
+  user: Pick<MeResponse, "role"> & { capabilities?: string[] },
+): string[] {
   return user.capabilities && user.capabilities.length
     ? user.capabilities
     : (BY_ROLE[user.role] ?? ["view_violations"])

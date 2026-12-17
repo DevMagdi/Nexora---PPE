@@ -59,12 +59,11 @@ export default function CameraForm({
   const isDvr = kind === "dvr"
   const dvrUri = isDvr ? buildDvrUri(dvrVendor, uri, port, dvrChannel, dvrStream) : ""
   // What ships if the API call fails must still name every family an installer owns.
-  const dvrVendors =
-    meta?.dvr_vendors ?? [
-      { key: "hikvision", label: "Hikvision / HiLook / Ezviz", covers: "HiLook وEzviz" },
-      { key: "dahua", label: "Dahua / CP Plus / Grandstream", covers: "CP Plus وGrandstream" },
-      { key: "uniview", label: "Uniview (UNV)", covers: "UNV" },
-    ]
+  const dvrVendors = meta?.dvr_vendors ?? [
+    { key: "hikvision", label: "Hikvision / HiLook / Ezviz", covers: "HiLook وEzviz" },
+    { key: "dahua", label: "Dahua / CP Plus / Grandstream", covers: "CP Plus وGrandstream" },
+    { key: "uniview", label: "Uniview (UNV)", covers: "UNV" },
+  ]
   const http = kind === "http_mjpeg" || kind === "hls"
   const changedType = Boolean(camera && camera.source_type !== kind)
   const option = SOURCE_OPTIONS.find((item) => item.value === kind)!
@@ -329,8 +328,8 @@ export default function CameraForm({
               </span>
               {dvrStream === "sub" && (
                 <span className="notice notice-error mt-3 block" role="alert">
-                  البث الفرعي يصغّر الشخص إلى نحو ثلث حجمه، والكشف عن بعد يتدهور معه. لا
-                  تختره إلا للعرض.
+                  البث الفرعي يصغّر الشخص إلى نحو ثلث حجمه، والكشف عن بعد يتدهور معه. لا تختره إلا
+                  للعرض.
                 </span>
               )}
             </p>
@@ -361,8 +360,8 @@ export default function CameraForm({
                 min={1}
                 max={65535}
                 placeholder={
-                kind === "rtsp" || kind === "dvr" ? "554" : kind === "rtsps" ? "322" : "80 / 443"
-              }
+                  kind === "rtsp" || kind === "dvr" ? "554" : kind === "rtsps" ? "322" : "80 / 443"
+                }
                 value={port}
                 onChange={(e) => setPort(e.target.value)}
               />

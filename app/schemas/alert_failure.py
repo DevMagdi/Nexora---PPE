@@ -26,6 +26,8 @@ class AlertFailureSummary(BaseModel):
     can_deliver: bool = True
     configured_channels: list[str] = []
     delivery_message: str | None = None
+    # Where alerts do go, counted in Arabic: "قناة واحدة", "قناتان", "3 قنوات".
+    delivery_summary: str | None = None
     # Failures in the last seven days, and the same number in the seven before it, so a
     # channel that has just stopped working is visible as a change rather than a total.
     last_7_days: int

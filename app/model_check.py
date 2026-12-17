@@ -11,6 +11,7 @@ import argparse
 import json
 import sys
 
+from app.alerts.channels import assert_delivery_configured
 from app.core.model_policy import UNIFIED_REJECTION_MESSAGE
 
 
@@ -23,6 +24,7 @@ def _error_message(exc: BaseException) -> str:
 
 
 def main() -> int:
+    assert_delivery_configured()
     parser = argparse.ArgumentParser(
         description="Validate the single approved industrial PPE checkpoint (Model/ppe.pt)"
     )

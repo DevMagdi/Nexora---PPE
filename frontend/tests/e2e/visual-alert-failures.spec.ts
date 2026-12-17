@@ -7,6 +7,7 @@ const FAILURES = {
   can_deliver: true,
   configured_channels: ["telegram"],
   delivery_message: null,
+  delivery_summary: "التنبيهات تصل عبر قناة واحدة: تلجرام.",
   last_7_days: 3,
   previous_7_days: 1,
   recent: [
@@ -50,6 +51,9 @@ test("a failed alert is visible on the page a supervisor opens", async ({ page }
   await expect(page.getByText(/\d+ \/ \d+/)).toHaveCount(0)
   await expect(page.getByText(/من 1/)).toBeVisible()
   await expect(page.getByText("ساحة التحميل")).toBeVisible()
+  // The one configured channel is counted in Arabic and named, so a failure on the second
+  // channel is not mistaken for a site where nothing reaches anyone.
+  await expect(page.getByText("التنبيهات تصل عبر قناة واحدة: تلجرام.")).toBeVisible()
   await page.waitForTimeout(400)
   await page.screenshot({ path: "/tmp/vis/alert-failures.png", fullPage: false })
 })

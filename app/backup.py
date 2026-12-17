@@ -12,6 +12,7 @@ from pathlib import Path
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from app.alerts.channels import assert_delivery_configured
 from app.core.config import settings
 
 MAGIC = b"NEXORA1"
@@ -118,6 +119,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
+    assert_delivery_configured()
     args = _parser().parse_args()
     try:
         key = _key()

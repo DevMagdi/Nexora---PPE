@@ -62,7 +62,10 @@ test("the DVR form shows the URL it will open", async ({ page }) => {
   await page.goto("/")
   await page.getByText("إدارة الكاميرات").first().click()
   await page.waitForTimeout(500)
-  await page.getByRole("button", { name: /إضافة كاميرا/ }).first().click()
+  await page
+    .getByRole("button", { name: /إضافة كاميرا/ })
+    .first()
+    .click()
   await page.waitForTimeout(400)
   await page.locator("#camera-uri").fill("192.168.10.40")
   await page.locator("#camera-dvr-channel").fill("2")

@@ -28,6 +28,10 @@ RECIPIENT_UNREACHABLE = "recipient_unreachable"
 ACCOUNT_RESTRICTED = "account_restricted"
 HANDLER_RAISED = "handler_raised"
 HANDLER_FAILED = "handler_failed"
+# Not the channel's fault, and still a reason a person must be able to read: the violation row
+# itself failed to save, or the alert queue was full and the alert was dropped.
+PERSIST_FAILED = "violation_not_saved"
+QUEUE_FULL = "alert_queue_full"
 
 REASON_CODES: tuple[str, ...] = (
     NO_TEMPLATE_FOR_LANGUAGE,
@@ -45,6 +49,8 @@ REASON_CODES: tuple[str, ...] = (
     ACCOUNT_RESTRICTED,
     HANDLER_RAISED,
     HANDLER_FAILED,
+    PERSIST_FAILED,
+    QUEUE_FULL,
 )
 
 # Checked in order, first match wins. The phrases are what the handlers actually say; a reason
@@ -96,6 +102,8 @@ __all__ = [
     "NOT_CONFIGURED",
     "NO_TEMPLATE_FOR_LANGUAGE",
     "OUTSIDE_SERVICE_WINDOW",
+    "PERSIST_FAILED",
+    "QUEUE_FULL",
     "RATE_LIMITED",
     "REASON_CODES",
     "RECIPIENT_UNREACHABLE",

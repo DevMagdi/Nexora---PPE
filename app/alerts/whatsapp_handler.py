@@ -64,9 +64,11 @@ def configured_recipients(raw: str | None = None) -> list[str]:
 
 
 def whatsapp_configured() -> bool:
+    # Every half stripped and required: a blank token with a valid recipient is not a channel, and
+    # a predicate that says otherwise is the lie the startup check exists to prevent.
     return bool(
-        settings.WHATSAPP_CLOUD_TOKEN
-        and settings.WHATSAPP_PHONE_NUMBER_ID
+        settings.WHATSAPP_CLOUD_TOKEN.strip()
+        and settings.WHATSAPP_PHONE_NUMBER_ID.strip()
         and configured_recipients()
     )
 

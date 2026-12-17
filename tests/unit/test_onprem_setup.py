@@ -26,7 +26,13 @@ def test_setup_writes_literal_secrets_to_a_private_environment_file(tmp_path, mo
     monkeypatch.setattr(setup_onprem, "ENV_EXAMPLE", env_example)
     monkeypatch.setattr(setup_onprem, "_password", lambda: "T3st$#'PassExample")
 
-    password = setup_onprem.setup("Nexora.Customer.LAN.", ["rtsp://192.168.10."], "127.0.0.1")
+    password = setup_onprem.setup(
+        "Nexora.Customer.LAN.",
+        ["rtsp://192.168.10."],
+        "127.0.0.1",
+        telegram_bot_token="123456:AAH-test-token",
+        telegram_chat_id="-1001234567890",
+    )
 
     values = dotenv_values(env_file)
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600
@@ -58,7 +64,13 @@ def test_setup_will_not_overwrite_existing_environment_file(tmp_path, monkeypatc
     monkeypatch.setattr(setup_onprem, "ENV_EXAMPLE", example)
 
     with pytest.raises(FileExistsError):
-        setup_onprem.setup("nexora.example", ["rtsp://192.168.10."], "0.0.0.0")
+        setup_onprem.setup(
+            "nexora.example",
+            ["rtsp://192.168.10."],
+            "0.0.0.0",
+            telegram_bot_token="123456:AAH-test-token",
+            telegram_chat_id="-1001234567890",
+        )
 
     assert env_file.read_text(encoding="utf-8") == "KEEP=me\n"
 
@@ -75,7 +87,13 @@ def test_setup_will_not_overwrite_existing_environment_file(tmp_path, monkeypatc
 )
 def test_setup_rejects_unsafe_host_prefix_or_bind_address(host, prefixes, bind):
     with pytest.raises(ValueError):
-        setup_onprem.setup(host, prefixes, bind)
+        setup_onprem.setup(
+            host,
+            prefixes,
+            bind,
+            telegram_bot_token="123456:AAH-test-token",
+            telegram_chat_id="-1001234567890",
+        )
 
 
 @pytest.mark.parametrize(
@@ -96,3 +114,79 @@ def test_dotenv_literal_preserves_dollar_hash_and_quote_characters():
     secret = "cash$after#payment'quoted\\path"
     parsed = dotenv_values(stream=io.StringIO(f"TEST={setup_onprem._dotenv_literal(secret)}\n"))
     assert parsed["TEST"] == secret
+
+
+def _install_root(tmp_path, monkeypatch):
+    root = tmp_path / "install"
+    root.mkdir()
+    example = root / ".env.example"
+    example.write_text(
+        "APP_ENV=dev\nTELEGRAM_BOT_TOKEN=\nTELEGRAM_CHAT_ID=\nJWT_SECRET=\n"
+        "ALLOWED_HOSTS=\nCORS_ORIGINS=\nTRUSTED_PROXIES=\nALLOWED_VIDEO_DIR=\n"
+        "BACKUP_DIR=backups\nBACKUP_ENCRYPTION_KEY=\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(setup_onprem, "ROOT", root)
+    monkeypatch.setattr(setup_onprem, "ENV_FILE", root / ".env")
+    monkeypatch.setattr(setup_onprem, "ENV_EXAMPLE", example)
+    monkeypatch.setattr(setup_onprem, "_password", lambda: "T3st$#'PassExample")
+    return root
+
+
+def test_setup_refuses_to_install_a_production_site_that_cannot_alert_anybody(
+    tmp_path, monkeypatch
+):
+    """The installer writes APP_ENV=prod, and prod refuses to start without a channel.
+
+    Handing over a stack that will not boot is a call-out, so the installer refuses first and
+    names the two variables that fix it.
+    """
+    root = _install_root(tmp_path, monkeypatch)
+
+    with pytest.raises(ValueError) as excinfo:
+        setup_onprem.setup("nexora.site.lan", ["rtsp://192.168.10."], "0.0.0.0")
+
+    assert "TELEGRAM_BOT_TOKEN" in str(excinfo.value)
+    assert "TELEGRAM_CHAT_ID" in str(excinfo.value)
+    assert not (root / ".env").exists()
+
+
+def test_setup_refuses_half_a_channel_because_the_startup_check_refuses_it(tmp_path, monkeypatch):
+    _install_root(tmp_path, monkeypatch)
+
+    with pytest.raises(ValueError, match="together"):
+        setup_onprem.setup(
+            "nexora.site.lan",
+            ["rtsp://192.168.10."],
+            "0.0.0.0",
+            telegram_bot_token="123456:AAH-test-token",
+        )
+
+
+def test_the_installer_writes_the_channel_it_was_given_and_the_config_accepts_it(
+    tmp_path, monkeypatch
+):
+    root = _install_root(tmp_path, monkeypatch)
+
+    setup_onprem.setup(
+        "nexora.site.lan",
+        ["rtsp://192.168.10."],
+        "0.0.0.0",
+        telegram_bot_token=" 123456:AAH-test-token ",
+        telegram_chat_id=" -1001234567890 ",
+    )
+
+    values = dotenv_values(root / ".env")
+    # Stripped on the way in: a token with a stray space is the defect the startup check rejects.
+    assert values["TELEGRAM_BOT_TOKEN"] == "123456:AAH-test-token"
+    assert values["TELEGRAM_CHAT_ID"] == "-1001234567890"
+
+
+def test_an_installer_run_without_a_channel_can_only_proceed_when_it_says_so(tmp_path, monkeypatch):
+    root = _install_root(tmp_path, monkeypatch)
+
+    setup_onprem.setup("nexora.site.lan", ["rtsp://192.168.10."], "0.0.0.0", allow_no_channel=True)
+
+    values = dotenv_values(root / ".env")
+    assert values["APP_ENV"] == "prod"
+    assert not values["TELEGRAM_BOT_TOKEN"]

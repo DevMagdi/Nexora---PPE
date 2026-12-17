@@ -17,8 +17,6 @@ function today(): string {
   return `${now.getFullYear()}-${month}-${day}`
 }
 
-
-
 export default function ReportsPage({ sites }: { sites: Site[] }) {
   const [siteId, setSiteId] = useState<string>(sites[0] ? String(sites[0].id) : "")
   const [day, setDay] = useState<string>(today())
@@ -100,18 +98,15 @@ export default function ReportsPage({ sites }: { sites: Site[] }) {
           )}
         </div>
         <p className="mt-3 text-[11px] text-muted-foreground">
-          التقرير يعرض كل مخالفة بالمكان والوقت وصورة الدليل، ويعرض كذلك الكاميرات التي لم تكن
-          ترى في الوردية. النظام لا يتعرّف على هوية الأشخاص، ولا يدّعي ذلك في التقرير.
+          التقرير يعرض كل مخالفة بالمكان والوقت وصورة الدليل، ويعرض كذلك الكاميرات التي لم تكن ترى
+          في الوردية. النظام لا يتعرّف على هوية الأشخاص، ولا يدّعي ذلك في التقرير.
         </p>
       </section>
 
       {error && <p className="notice notice-error print:hidden">{error}</p>}
       {run.isPending && <Loading />}
       {!report && !run.isPending && !error && (
-        <Empty
-          title="لا تقرير بعد"
-          description="اختر الموقع واليوم والوردية ثم اعرض التقرير."
-        />
+        <Empty title="لا تقرير بعد" description="اختر الموقع واليوم والوردية ثم اعرض التقرير." />
       )}
       {run.isError && <ErrorPanel error={run.error} retry={() => run.mutate()} />}
 
@@ -121,17 +116,13 @@ export default function ReportsPage({ sites }: { sites: Site[] }) {
             <div className="eyebrow latin" dir="ltr">
               MANTIK / SHIFT REPORT
             </div>
-            <h2 className="mt-1 text-lg">
-              تقرير وردية — {report.site}
-            </h2>
+            <h2 className="mt-1 text-lg">تقرير وردية — {report.site}</h2>
             <div className="mt-3 grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">
               <p>{report.shift}</p>
               <p>{report.day_label}</p>
               <p>{report.window}</p>
               <p>أُنشئ: {report.generated_at}</p>
-              <p className="font-medium text-foreground">
-                {recordedViolations(report.total)}
-              </p>
+              <p className="font-medium text-foreground">{recordedViolations(report.total)}</p>
             </div>
           </header>
 
