@@ -21,6 +21,11 @@ class AlertFailure(BaseModel):
 
 
 class AlertFailureSummary(BaseModel):
+    # Whether an alert can reach a person at all. A calm dashboard on an installation with no
+    # configured channel is the failure this field exists to make impossible.
+    can_deliver: bool = True
+    configured_channels: list[str] = []
+    delivery_message: str | None = None
     # Failures in the last seven days, and the same number in the seven before it, so a
     # channel that has just stopped working is visible as a change rather than a total.
     last_7_days: int

@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.alerts.channels import delivery_state
 from app.alerts.reasons import HANDLER_FAILED
 from app.core.auth import require_capability
 from app.db.models import AlertLog, Camera, User, Violation
@@ -66,7 +67,11 @@ async def alert_failures(
     for log, _name in rows:
         by_handler[log.handler_type] = by_handler.get(log.handler_type, 0) + 1
 
+    delivery = delivery_state()
     return AlertFailureSummary(
+        can_deliver=delivery["can_deliver"],
+        configured_channels=delivery["configured_channels"],
+        delivery_message=delivery["message"],
         last_7_days=int(last_week or 0),
         previous_7_days=int(previous_week or 0),
         recent=[

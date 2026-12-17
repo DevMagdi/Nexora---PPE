@@ -4,6 +4,9 @@ test.use({ deviceScaleFactor: 2 })
 import { mockApi } from "./fixtures"
 
 const FAILURES = {
+  can_deliver: true,
+  configured_channels: ["telegram"],
+  delivery_message: null,
   last_7_days: 3,
   previous_7_days: 1,
   recent: [
@@ -49,4 +52,29 @@ test("a failed alert is visible on the page a supervisor opens", async ({ page }
   await expect(page.getByText("ساحة التحميل")).toBeVisible()
   await page.waitForTimeout(400)
   await page.screenshot({ path: "/tmp/vis/alert-failures.png", fullPage: false })
+})
+
+test("an installation that cannot alert anybody says so instead of looking calm", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await mockApi(page)
+  await page.route("**/api/v1/alerts/failures", async (route) => {
+    await route.fulfill({
+      json: {
+        can_deliver: false,
+        configured_channels: [],
+        delivery_message:
+          "لا توجد قناة تنبيه مهيّأة: التنبيهات لن تصل إلى أي شخص. اضبط بوت تلجرام (TELEGRAM_BOT_TOKEN وTELEGRAM_CHAT_ID) أو قناة أخرى قبل التشغيل.",
+        last_7_days: 0,
+        previous_7_days: 0,
+        recent: [],
+        by_handler: {},
+      },
+    })
+  })
+  await page.goto("/")
+  await expect(page.getByText("التنبيهات لا تصل إلى أي شخص")).toBeVisible()
+  await expect(page.getByText(/لا توجد قناة تنبيه مهيّأة/)).toBeVisible()
+  await page.screenshot({ path: "/tmp/vis/no-channel.png", fullPage: false })
 })

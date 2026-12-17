@@ -18,7 +18,25 @@ export default function AlertFailuresPanel() {
   })
 
   if (failures.isError || !failures.data) return null
-  const { last_7_days: lastWeek, previous_7_days: previousWeek, recent } = failures.data
+  const { can_deliver: canDeliver, delivery_message: deliveryMessage, recent } = failures.data
+  const { last_7_days: lastWeek, previous_7_days: previousWeek } = failures.data
+
+  // No configured channel is the worst state there is: nothing reaches anyone, and a calm screen
+  // would say the site is fine. It is stated first and on its own.
+  if (!canDeliver) {
+    return (
+      <section className="notice notice-error" role="alert">
+        <div className="flex items-start gap-3">
+          <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <div>
+            <p className="text-xs font-medium">التنبيهات لا تصل إلى أي شخص</p>
+            <p className="mt-1 text-[11px] text-muted-foreground">{deliveryMessage}</p>
+          </div>
+        </div>
+      </section>
+    )
+  }
+
   if (lastWeek === 0 && recent.length === 0) return null
 
   const worse = previousWeek === 0 ? lastWeek > 0 : lastWeek > previousWeek

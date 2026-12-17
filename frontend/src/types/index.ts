@@ -333,6 +333,10 @@ export interface AlertFailure {
 }
 
 export interface AlertFailureSummary {
+  // Whether an alert can reach a person at all, and what is missing when it cannot.
+  can_deliver: boolean
+  configured_channels: string[]
+  delivery_message: string | null
   last_7_days: number
   previous_7_days: number
   recent: AlertFailure[]

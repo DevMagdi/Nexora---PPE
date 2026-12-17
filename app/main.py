@@ -16,6 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from app.alerts.channels import assert_delivery_configured, delivery_state
 from app.core.auth import ensure_jwt_secret_strength, get_current_user_media
 from app.core.config import settings
 from app.core.logging import configure_root_logger, get_logger
@@ -88,6 +89,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Fail fast with a clear message instead of PyJWT's InsecureKeyLengthWarning
     # surfacing later at the first login/media request.
     ensure_jwt_secret_strength()
+
+    # A production installation that cannot alert anybody refuses to start: a plant that installs
+    # this and hears nothing assumes the site is safe. In development it is a loud warning.
+    delivery = delivery_state()
+    if not delivery["can_deliver"]:
+        logger.error(delivery["message"])
+    assert_delivery_configured()
 
     if settings.APP_ENV == "dev" and "JWT_SECRET" not in settings.model_fields_set:
         logger.warning(
