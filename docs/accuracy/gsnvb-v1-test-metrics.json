@@ -1,0 +1,339 @@
+{
+  "artifact": "ppe-detection-accuracy",
+  "artifact_version": 1,
+  "coverage": {
+    "ignored_by_the_product": [
+      "Mask",
+      "NO-Mask"
+    ],
+    "measured_in_this_split": [
+      "Hardhat",
+      "NO-Hardhat",
+      "NO-Safety Vest",
+      "Person",
+      "Safety Vest"
+    ],
+    "model_classes": [
+      "Gloves",
+      "Goggles",
+      "Hardhat",
+      "Mask",
+      "NO-Gloves",
+      "NO-Goggles",
+      "NO-Hardhat",
+      "NO-Mask",
+      "NO-Safety Boots",
+      "NO-Safety Vest",
+      "Person",
+      "Safety Boots",
+      "Safety Vest"
+    ],
+    "note": "A class absent from this list has no ground-truth box in this split, so nothing here says anything about it. No number in this artifact is a mean over a class that was not measured.",
+    "unmeasured_no_ground_truth": [
+      "Gloves",
+      "Goggles",
+      "NO-Gloves",
+      "NO-Goggles",
+      "NO-Safety Boots",
+      "Safety Boots"
+    ]
+  },
+  "dataset": {
+    "attribution": "Dataset as published on Roboflow Universe under CC BY 4.0. Images and annotations are used unchanged; this script only renames the dataset's classes to the model's class names and drops the classes it lists as excluded.",
+    "citation": "Ciaglia, F., Zuppichini, F. S., Guerrie, P., McQuade, M., Solawetz, J. (2022). Roboflow 100: A Rich, Multi-Domain Object Detection Benchmark. arXiv:2211.13523.",
+    "class_map": {
+      "hardhat": "Hardhat",
+      "helmet": "Hardhat",
+      "no-hardhat": "NO-Hardhat",
+      "no-helmet": "NO-Hardhat",
+      "no-safety vest": "NO-Safety Vest",
+      "no-vest": "NO-Safety Vest",
+      "person": "Person",
+      "safety vest": "Safety Vest",
+      "vest": "Safety Vest"
+    },
+    "excluded_classes": {
+      "bus": "not a PPE class",
+      "dump truck": "not a PPE class",
+      "excavator": "not a PPE class",
+      "fire hydrant": "not a PPE class",
+      "gloves": "no matching model class in the approved checkpoint's industrial vocabulary is scored here",
+      "ladder": "not a PPE class",
+      "machinery": "not a PPE class",
+      "mask": "the product ignores mask classes at display and rule level",
+      "mini-van": "not a PPE class",
+      "no-mask": "the product ignores mask classes at display and rule level",
+      "safety cone": "not a PPE class",
+      "sedan": "not a PPE class",
+      "semi": "not a PPE class",
+      "suv": "not a PPE class",
+      "trailer": "not a PPE class",
+      "truck": "not a PPE class",
+      "truck and trailer": "not a PPE class",
+      "van": "not a PPE class",
+      "vehicle": "not a PPE class",
+      "wheel loader": "not a PPE class"
+    },
+    "fingerprint_sha256": "83a4777d50ab5b0de9be7e0ff51d449b7f505f19136213f5ace130ceaa045991",
+    "ground_truth_boxes_by_class": {
+      "Hardhat": 195,
+      "NO-Hardhat": 24,
+      "NO-Safety Vest": 61,
+      "Person": 214,
+      "Safety Vest": 129
+    },
+    "ground_truth_boxes_excluded": {},
+    "ground_truth_boxes_excluded_total": 0,
+    "ground_truth_boxes_scored": 623,
+    "image_sizes": [
+      {
+        "height": 640,
+        "width": 640
+      }
+    ],
+    "images": 90,
+    "images_excluded": [],
+    "images_in_split": 90,
+    "images_scored": 90,
+    "licence": "CC BY 4.0",
+    "licence_statement_source": "data.yaml roboflow.license and README.dataset.txt, both shipped with the export",
+    "licence_url": "https://creativecommons.org/licenses/by/4.0/",
+    "name": "construction-safety-gsnvb",
+    "source_url": "https://universe.roboflow.com/roboflow-100/construction-safety-gsnvb/dataset/1",
+    "split": "test",
+    "title": "construction safety (Roboflow 100, GSNVB)",
+    "version": "1",
+    "workspace": "roboflow-100"
+  },
+  "environment": {
+    "numpy": "2.2.6",
+    "python": "3.10.12",
+    "script_sha256": "d7a2b6a5548e1eef0da116bb8e7cc35ee617d25fe3ba7ec48fa2781ba7a267d9",
+    "torch": "2.14.1+cpu",
+    "ultralytics": "8.4.245"
+  },
+  "method": {
+    "ap": "101-point interpolated average precision",
+    "detections_collected_at_confidence": 0.001,
+    "inference": "the product's own call: ultralytics YOLO at image size 640, NMS IoU 0.7, CPU",
+    "map": "mean of AP50 over the classes that have ground truth in this split",
+    "match_iou": 0.5,
+    "matching": "greedy per class in descending confidence, each ground-truth box used once",
+    "negative_threshold": 0.6,
+    "product_threshold": 0.5,
+    "size_bands": "Person box height in pixels of the frame handed to the model, upper bound exclusive"
+  },
+  "model": {
+    "approved_pin": "15c758c669eeb557d9439bd18c5a3929680238122a95286210ca69e11af8218a",
+    "backend": "ultralytics YOLO, CPU",
+    "class_names": [
+      "Gloves",
+      "Goggles",
+      "Hardhat",
+      "Mask",
+      "NO-Gloves",
+      "NO-Goggles",
+      "NO-Hardhat",
+      "NO-Mask",
+      "NO-Safety Boots",
+      "NO-Safety Vest",
+      "Person",
+      "Safety Boots",
+      "Safety Vest"
+    ],
+    "matches_approved_pin": true,
+    "path": "Model/ppe.pt",
+    "sha256": "15c758c669eeb557d9439bd18c5a3929680238122a95286210ca69e11af8218a"
+  },
+  "negative_classes_after_conflict_resolution": {
+    "NO-Hardhat": {
+      "detected_after_resolution": 9,
+      "ground_truth_boxes": 24,
+      "recall_after_resolution": 0.375,
+      "recall_after_resolution_ci95": [
+        0.2116,
+        0.5729
+      ]
+    },
+    "NO-Safety Vest": {
+      "detected_after_resolution": 37,
+      "ground_truth_boxes": 61,
+      "recall_after_resolution": 0.6066,
+      "recall_after_resolution_ci95": [
+        0.4812,
+        0.7193
+      ]
+    }
+  },
+  "negative_classes_at_alert_threshold": {
+    "NO-Hardhat": {
+      "confidence_floor": 0.6,
+      "detected_at_negative_threshold": 9,
+      "ground_truth_boxes": 24,
+      "recall_at_negative_threshold": 0.375,
+      "recall_at_negative_threshold_ci95": [
+        0.2116,
+        0.5729
+      ]
+    },
+    "NO-Safety Vest": {
+      "confidence_floor": 0.6,
+      "detected_at_negative_threshold": 37,
+      "ground_truth_boxes": 61,
+      "recall_at_negative_threshold": 0.6066,
+      "recall_at_negative_threshold_ci95": [
+        0.4812,
+        0.7193
+      ]
+    }
+  },
+  "overall": {
+    "classes_scored": [
+      "Hardhat",
+      "NO-Hardhat",
+      "NO-Safety Vest",
+      "Person",
+      "Safety Vest"
+    ],
+    "mAP50_all_detections": 0.7421,
+    "mAP50_at_product_threshold": 0.5558
+  },
+  "per_class": {
+    "Hardhat": {
+      "ap50_all_detections": 0.9293,
+      "ap50_at_product_threshold": 0.8975,
+      "detections_at_0_25": 229,
+      "detections_at_0_25_true_positives": 189,
+      "detections_at_threshold": 212,
+      "detections_collected": 498,
+      "false_negatives": 12,
+      "false_positives": 29,
+      "ground_truth_boxes": 195,
+      "max_confidence": 0.89,
+      "precision_at_threshold": 0.8632,
+      "recall_at_threshold": 0.9385,
+      "recall_at_threshold_ci95": [
+        0.8955,
+        0.9645
+      ],
+      "true_positives": 183
+    },
+    "NO-Hardhat": {
+      "ap50_all_detections": 0.7157,
+      "ap50_at_product_threshold": 0.4053,
+      "detections_at_0_25": 28,
+      "detections_at_0_25_true_positives": 18,
+      "detections_at_threshold": 16,
+      "detections_collected": 177,
+      "false_negatives": 13,
+      "false_positives": 5,
+      "ground_truth_boxes": 24,
+      "max_confidence": 0.8615,
+      "precision_at_threshold": 0.6875,
+      "recall_at_threshold": 0.4583,
+      "recall_at_threshold_ci95": [
+        0.2789,
+        0.6493
+      ],
+      "true_positives": 11
+    },
+    "NO-Safety Vest": {
+      "ap50_all_detections": 0.7235,
+      "ap50_at_product_threshold": 0.6362,
+      "detections_at_0_25": 67,
+      "detections_at_0_25_true_positives": 45,
+      "detections_at_threshold": 61,
+      "detections_collected": 353,
+      "false_negatives": 17,
+      "false_positives": 17,
+      "ground_truth_boxes": 61,
+      "max_confidence": 0.9149,
+      "precision_at_threshold": 0.7213,
+      "recall_at_threshold": 0.7213,
+      "recall_at_threshold_ci95": [
+        0.5983,
+        0.8181
+      ],
+      "true_positives": 44
+    },
+    "Person": {
+      "ap50_all_detections": 0.4623,
+      "ap50_at_product_threshold": 0.0,
+      "detections_at_0_25": 4,
+      "detections_at_0_25_true_positives": 3,
+      "detections_at_threshold": 0,
+      "detections_collected": 578,
+      "false_negatives": 214,
+      "false_positives": 0,
+      "ground_truth_boxes": 214,
+      "max_confidence": 0.4143,
+      "precision_at_threshold": null,
+      "recall_at_threshold": 0.0,
+      "recall_at_threshold_ci95": [
+        0.0,
+        0.0176
+      ],
+      "true_positives": 0
+    },
+    "Safety Vest": {
+      "ap50_all_detections": 0.8797,
+      "ap50_at_product_threshold": 0.8401,
+      "detections_at_0_25": 149,
+      "detections_at_0_25_true_positives": 120,
+      "detections_at_threshold": 137,
+      "detections_collected": 320,
+      "false_negatives": 11,
+      "false_positives": 19,
+      "ground_truth_boxes": 129,
+      "max_confidence": 0.931,
+      "precision_at_threshold": 0.8613,
+      "recall_at_threshold": 0.9147,
+      "recall_at_threshold_ci95": [
+        0.8538,
+        0.9517
+      ],
+      "true_positives": 118
+    }
+  },
+  "person_recall_by_size": {
+    "bands": [
+      {
+        "band": "40_to_80_px",
+        "detected": 0,
+        "ground_truth_boxes": 3,
+        "max_height_px": 80,
+        "min_height_px": 40,
+        "recall": 0.0,
+        "recall_ci95": [
+          0.0,
+          0.5615
+        ]
+      },
+      {
+        "band": "80_to_150_px",
+        "detected": 0,
+        "ground_truth_boxes": 6,
+        "max_height_px": 150,
+        "min_height_px": 80,
+        "recall": 0.0,
+        "recall_ci95": [
+          0.0,
+          0.3903
+        ]
+      },
+      {
+        "band": "150_px_and_above",
+        "detected": 0,
+        "ground_truth_boxes": 205,
+        "max_height_px": null,
+        "min_height_px": 150,
+        "recall": 0.0,
+        "recall_ci95": [
+          0.0,
+          0.0184
+        ]
+      }
+    ],
+    "ground_truth_boxes": 214
+  }
+}

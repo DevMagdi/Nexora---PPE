@@ -6,9 +6,16 @@ already own, over RTSP, from the **main** stream.
 
 Why the main stream is not a preference but a requirement: at 10 m a 6 mm lens puts a
 person at roughly 350 px on a 1080p main stream and roughly 131 px on the DVR's D-sub
-substream. Recall measured on this model falls with person size (0.54 above 150 px,
-0.27 between 80 and 150 px, 0.14 between 40 and 80 px), so ingesting the substream
+substream. Detection recall falls sharply with person size, so ingesting the substream
 silently moves every detection into the weak band while the dashboard looks healthy.
+
+Measured, with denominators, in docs/ACCURACY.md: on the CC BY 4.0 construction-site-safety
+v30 test split (82 images, 174 labelled person boxes) the approved checkpoint found 64 of
+106 people 150 px tall or more, and 6 of the 68 below 150 px (3 of 26 at 80-150 px, 2 of 22
+at 40-80 px). The same bands cannot be measured on the GSNVB benchmark, whose test split
+holds only 6 person boxes at 80-150 px and 3 at 40-80 px. Earlier versions of this comment
+quoted 0.54 / 0.27 / 0.14 with no dataset, method or denominator; those figures were not
+reproducible and are replaced by the ones above.
 
 Each vendor hides its two streams behind a different path. Nobody on site should have
 to know these; the configuration form asks for the DVR address and the channel number

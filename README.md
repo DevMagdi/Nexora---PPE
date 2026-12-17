@@ -2,7 +2,7 @@
 
 منصة محلية لمراقبة معدات الوقاية في **المصانع، مواقع الإنشاء، الورش الصناعية، المستودعات والمناطق الصناعية فقط**. واجهة عربية RTL بهوية MANTIK ثابتة: Navy + Gold.
 
-> **شرط التشغيل:** وفّر `Model/ppe.pt` المعتمد من مالك النموذج. هذا هو الاسم الوحيد المقبول: أي مسار أو اسم يحتوي `unified` أو `ppe_unified_best` يرفض الإقلاع برسالة `Only approved weight Model/ppe.pt is allowed; unified weights are rejected.` هذا الملف غير مرفق بالمستودع؛ غيابه يوقف تشغيل API والاستدلال بوضوح، دون تنزيل تلقائي أو وزن بديل. نجاح الاختبارات البرمجية لا يثبت دقة النموذج أو جاهزية موقع فعلي.
+> **شرط التشغيل:** وفّر `Model/ppe.pt` المعتمد من مالك النموذج. هذا هو الاسم الوحيد المقبول: أي مسار أو اسم يحتوي `unified` أو `ppe_unified_best` يرفض الإقلاع برسالة `Only approved weight Model/ppe.pt is allowed; unified weights are rejected.` هذا الملف غير موجود في شجرة العمل؛ غيابه يوقف تشغيل API والاستدلال بوضوح، دون تنزيل تلقائي أو وزن بديل. نجاح الاختبارات البرمجية لا يثبت دقة النموذج أو جاهزية موقع فعلي.
 
 ## الوظائف
 
@@ -183,6 +183,7 @@ scripts/ci.sh backend         # مرحلة واحدة
 - [دليل التشغيل الصناعي بالعربية](docs/INDUSTRIAL_GUIDE_AR.md)
 - [إعداد النشر والأمان والنسخ الاحتياطي](docs/ON_PREM_SECURITY_AR.md)
 - [تشخيص التشغيل المحلي](docs/LOCAL_RUN_TROUBLESHOOTING_AR.md)
+- [قياسات الدقة وما لا تقوله](docs/ACCURACY.md)
 - [تقرير هذا التحديث والتحقق وحدوده](docs/SOURCE_AND_THEME_UPDATE.md)
 - [ملفات هذا التحديث وأسبابها](docs/SOURCE_THEME_CHANGE_MANIFEST.md)
 - [تقرير الإصدار الصناعي السابق](docs/VALIDATION_REPORT.md)

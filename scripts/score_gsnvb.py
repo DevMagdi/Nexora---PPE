@@ -14,10 +14,20 @@ are the names the scoring assumes. If the dataset changes or the mapping drifts,
 fails loudly instead of producing a confident wrong number.
 
 Method for the score itself, so the number can be judged: detections come from the
-product's own decoder at the product threshold, matching is greedy per class at IoU 0.5,
-AP is 101-point interpolated, and mAP50 is the mean over classes that have ground truth.
-It is not ultralytics' val implementation, which is exactly why every number produced
-here must come from this one script.
+product's own decoder at the confidence given on the command line (0.50 by default, the
+product's DETECTION_CONFIDENCE), matching is greedy per class at IoU 0.5, AP is 101-point
+interpolated, and mAP50 is the mean over classes that have ground truth. It is not
+ultralytics' val implementation, which is exactly why every number produced here must
+come from this one script, and why the method string it prints is built from the values
+actually used rather than written by hand.
+
+Scope, stated because it is easy to miss: MODEL_CLASSES below is the seven-class
+vocabulary of the int8 ONNX export this script was written against. The approved
+thirteen-class checkpoint (Model/ppe.pt, the one the product runs) is measured by
+``scripts/measure_accuracy.py``, which reads a YOLO export's own data.yaml instead of
+assuming class ids. Running this script against the approved checkpoint would score the
+wrong class names, so it refuses to start when the checkpoint's classes are not the ones
+in MODEL_CLASSES.
 
 Usage:
     python scripts/score_gsnvb.py --images DIR --labels DIR --coco COCO_JSON \
@@ -37,15 +47,11 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.core.onnx_backend import decode, letterbox  # noqa: E402
 
-# What the scoring assumes the dataset's own annotations are called, by YOLO id. The
-# guard below proves the assumption against the COCO file on every run.
-EXPECTED_YOLO_NAMES = {
-    0: "person",
-    2: "helmet",
-    4: "no-helmet",
-    5: "no-vest",
-    6: "vest",
-}
+# The dataset's own class names this scoring knows how to name. Which YOLO id carries
+# which name is derived from the COCO file on every run and guarded below; no id number
+# is assumed, because an export renumbers its ids and a hardcoded table then names every
+# ground-truth box wrongly - which is the failure this file exists to prevent.
+KNOWN_DATASET_NAMES = {"person", "helmet", "no-helmet", "no-vest", "vest"}
 # Dataset class name -> the model's class name.
 MODEL_CLASS_FOR_DATASET = {
     "person": "Person",
@@ -64,6 +70,24 @@ MODEL_CLASSES = {
     6: "vest",
 }
 MATCH_IOU = 0.5
+
+
+def assert_output_layout(output) -> None:
+    """Fail loudly when the checkpoint's class count is not the one this scoring names.
+
+    ``decode`` reads class scores by index using MODEL_CLASSES. A checkpoint with a
+    different number of classes would be decoded with the wrong names and print a
+    confident wrong number, which is the failure this file exists to prevent, so the
+    layout is checked before a single box is decoded.
+    """
+    expected = 4 + len(MODEL_CLASSES)
+    if getattr(output, "ndim", 0) != 3 or output.shape[1] != expected:
+        raise SystemExit(
+            f"The checkpoint outputs {getattr(output, 'shape', None)}, not the [1, {expected}, anchors] "
+            f"layout that the {len(MODEL_CLASSES)} classes in MODEL_CLASSES need "
+            f"({sorted(MODEL_CLASSES.values())}). Use scripts/measure_accuracy.py for a checkpoint "
+            "with a different class map."
+        )
 
 
 def box_iou(first, second) -> float:
@@ -134,16 +158,34 @@ def derive_mapping(coco_path: Path, labels_dir: Path, iou_threshold: float):
     return mapping, residual
 
 
-def guard_mapping(mapping: dict[int, str]) -> None:
-    """Fail loudly if the dataset's names are not the names the scoring assumes."""
-    for yolo_id, expected in EXPECTED_YOLO_NAMES.items():
-        actual = mapping.get(yolo_id)
-        if actual != expected:
+def guard_mapping(mapping: dict[int, str], residual: dict) -> None:
+    """Fail loudly unless the derived mapping is unanimous and names known classes.
+
+    Two things can make a score meaningless: an id that matches several annotation names
+    (the derivation guessed), and a name this scoring does not know (the boxes would be
+    scored as the wrong class). Either aborts the run.
+    """
+    for yolo_id, tally in residual["votes"].items():
+        total = sum(tally.values())
+        winner = max(tally.values())
+        if winner != total:
             raise SystemExit(
-                f"Class mapping guard failed: YOLO id {yolo_id} is {actual!r} in this "
-                f"dataset, but the scoring assumes {expected!r}. Fix the mapping before "
-                f"any number from this script is used."
+                f"Class mapping guard failed: YOLO id {yolo_id} matched {len(tally)} different "
+                f"annotation names ({tally}). The derivation is ambiguous, so no number from this "
+                "run can be trusted."
             )
+    unknown = sorted({name for name in mapping.values() if name not in KNOWN_DATASET_NAMES})
+    if unknown:
+        raise SystemExit(
+            f"Class mapping guard failed: the dataset annotates {unknown}, which this scoring has "
+            "no class for. Map them or exclude those ids before scoring."
+        )
+    absent = sorted(KNOWN_DATASET_NAMES - set(mapping.values()))
+    if absent:
+        print(
+            f"notice: no YOLO id maps to {absent}; those classes score nothing here",
+            file=sys.stderr,
+        )
 
 
 def average_precision(records, class_name):
@@ -212,6 +254,7 @@ def collect(image_paths, labels_dir: Path, mapping, session, input_name, confide
             )
         blob, scale, left, top = letterbox(image)
         output = session.run(None, {input_name: blob})[0]
+        assert_output_layout(output)
         rows = decode(output, MODEL_CLASSES, confidence, scale, left, top, width, height)
         records.append(
             {
@@ -232,13 +275,13 @@ def main() -> None:
     parser.add_argument("--labels", required=True)
     parser.add_argument("--coco", required=True)
     parser.add_argument("--model", required=True)
-    parser.add_argument("--confidence", type=float, default=0.45)
+    parser.add_argument("--confidence", type=float, default=0.50, help="DETECTION_CONFIDENCE")
     parser.add_argument("--exclude", action="append", default=[])
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
 
     mapping, residual = derive_mapping(Path(args.coco), Path(args.labels), MATCH_IOU)
-    guard_mapping(mapping)
+    guard_mapping(mapping, residual)
 
     import onnxruntime as ort
 
@@ -262,7 +305,12 @@ def main() -> None:
         "mapping_residual": residual,
         "per_class_ap50": {key: round(value, 4) for key, value in sorted(scored.items())},
         "mAP50": round(sum(scored.values()) / len(scored), 4),
-        "method": "conf 0.45, IoU 0.5, 101-point interpolated AP, mean over classes with GT",
+        "confidence": args.confidence,
+        "match_iou": MATCH_IOU,
+        "method": (
+            f"conf {args.confidence:g}, IoU {MATCH_IOU:g}, 101-point interpolated AP, "
+            "mean over classes with GT"
+        ),
     }
     print(json.dumps(result, indent=None if args.json else 1))
 
