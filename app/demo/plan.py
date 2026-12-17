@@ -342,7 +342,7 @@ DEMO_CAMERAS: tuple[DemoCamera, ...] = (
         rules=("helmet", "vest", "gloves"),
         zones=(
             DemoZone(
-                name="DEMO-03 · ساحة التحميل",
+                name="رصيف التحميل",
                 kind="work",
                 polygon=((0.05, 0.30), (0.55, 0.28), (0.58, 0.90), (0.03, 0.92)),
             ),
@@ -355,7 +355,7 @@ DEMO_CAMERAS: tuple[DemoCamera, ...] = (
         rules=("helmet", "vest"),
         zones=(
             DemoZone(
-                name="DEMO-04 · بوابة المخزن",
+                name="منطقة الاستلام",
                 kind="work",
                 polygon=((0.20, 0.42), (0.80, 0.42), (0.84, 0.96), (0.16, 0.96)),
             ),

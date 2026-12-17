@@ -181,6 +181,20 @@ def test_the_cameras_are_named_the_way_a_plant_names_its_areas():
     assert any("مخزن" in name for name in names)
 
 
+def test_no_row_prints_the_same_name_as_both_the_camera_and_the_zone():
+    """A row reads "DEMO-04 · بوابة المخزن / المنطقة: بوابة المخزن" if the two collide.
+
+    This is the check that was missing when a global rename put the asset tag on a zone as
+    well as on the camera that shares its name: the drift tests compared the export with the
+    generator, so both agreed on a wrong name and the runbook named an area that did not
+    exist.
+    """
+    for camera in DEMO_CAMERAS:
+        for zone in camera.zones:
+            assert zone.name != camera.name, camera.name
+            assert not camera.name.startswith(zone.name), (camera.name, zone.name)
+
+
 def test_the_cameras_are_stopped_and_carry_no_credentials():
     """A seeded camera that is on would be launched at boot and fail in front of the client."""
     plan = build_plan(datetime(2026, 12, 17, 21, 18))

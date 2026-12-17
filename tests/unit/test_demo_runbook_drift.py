@@ -56,6 +56,14 @@ def test_the_runbook_names_the_sites_and_their_areas():
         assert head in text, f"the runbook no longer names {head}"
 
 
+def test_the_runbook_names_the_zones_the_tenant_actually_has():
+    """Both directions: an area the runbook names that does not exist is a document lying."""
+    text = _text()
+    for camera in DEMO_CAMERAS:
+        for zone in camera.zones:
+            assert zone.name in text, f"the runbook no longer names the area {zone.name}"
+
+
 def test_the_runbook_quotes_the_shifts_the_product_defines():
     text = _text()
     for shift in SHIFTS.values():

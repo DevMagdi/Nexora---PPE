@@ -1,7 +1,7 @@
 {
   "version": 1,
   "anchor": "2026-12-17T21:18:00",
-  "digest": "137ab5470d8d25ee0c71ffd1e72c82fb049d99eab71eeafc5546b05f6ee29f3d",
+  "digest": "d08919afca21217d0f9d825830612c14e732741a3ab78b24df9dd4524717080e",
   "marker": "بيانات تجريبية",
   "site_marker_suffix": " (بيانات تجريبية)",
   "location_marker_suffix": " · بيانات تجريبية",
@@ -64,7 +64,7 @@
       "rules": ["helmet", "vest", "gloves"],
       "zones": [
         {
-          "name": "DEMO-03 · ساحة التحميل",
+          "name": "رصيف التحميل",
           "kind": "work"
         }
       ]
@@ -76,7 +76,7 @@
       "rules": ["helmet", "vest"],
       "zones": [
         {
-          "name": "DEMO-04 · بوابة المخزن",
+          "name": "منطقة الاستلام",
           "kind": "work"
         }
       ]
