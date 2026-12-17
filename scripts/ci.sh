@@ -299,9 +299,16 @@ stage_deployed() {
   # deployment image, the deployment database, the deployment's credentials. The image's own
   # app service cannot run this step because docker-compose.yml binds the provisioned
   # checkpoint into it and CI has no checkpoint (see the notice below).
-  local network database_url
+  # The environment the stack actually gives the app, as Compose resolves it: env_file values
+  # merged in, interpolation done, quotes stripped. `docker run --env-file .env` is not the
+  # same thing - it passes the file's quoting through, and Settings then reads "'HS256'" and
+  # "'false'" and refuses to start.
+  local network
   network=$(docker inspect -f '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{"\n"}}{{end}}' "$db_container" | head -1)
-  database_url=$("$PYTHON" - <<'PY'
+  local deployed_env=()
+  while IFS= read -r assignment; do
+    [ -n "$assignment" ] && deployed_env+=(-e "$assignment")
+  done < <("$PYTHON" - <<'PY'
 import subprocess
 
 import yaml
@@ -309,16 +316,19 @@ import yaml
 config = yaml.safe_load(
     subprocess.run(["docker", "compose", "config"], check=True, capture_output=True, text=True).stdout
 )
-print(config["services"]["app"]["environment"]["DATABASE_URL"])
+for key, value in sorted(config["services"]["app"]["environment"].items()):
+    print(f"{key}={value}")
 PY
 ) || return 1
+  if [ "${#deployed_env[@]}" -eq 0 ]; then
+    err "docker compose config produced no environment for the app service"
+    return 1
+  fi
 
   log "deployed: the image applies its own migrations to the compose database"
   docker run --rm \
     --network "$network" \
-    --env-file .env \
-    -e APP_ENV=prod \
-    -e DATABASE_URL="$database_url" \
+    "${deployed_env[@]}" \
     --entrypoint python \
     "$IMAGE" -c '
 import asyncio
@@ -332,9 +342,7 @@ asyncio.run(init_db())
   log "deployed: the migrated schema is the one the product expects"
   docker run --rm \
     --network "$network" \
-    --env-file .env \
-    -e APP_ENV=prod \
-    -e DATABASE_URL="$database_url" \
+    "${deployed_env[@]}" \
     --entrypoint python \
     "$IMAGE" -c '
 import asyncio
