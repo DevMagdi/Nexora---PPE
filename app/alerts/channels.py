@@ -38,6 +38,7 @@ CHANNEL_LABELS: dict[str, str] = {
 def channel_label(name: str) -> str:
     return CHANNEL_LABELS.get(name, name)
 
+
 NO_CHANNEL_MESSAGE = (
     "لا توجد قناة تنبيه مهيّأة: التنبيهات لن تصل إلى أي شخص. "
     "اضبط بوت تلجرام (TELEGRAM_BOT_TOKEN وTELEGRAM_CHAT_ID) أو قناة أخرى قبل التشغيل. "

@@ -62,8 +62,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Downgrade is only safe once no account carries a role the old constraint rejects.
     op.execute(
-        "UPDATE users SET role = 'viewer' "
-        "WHERE role IN ('hse', 'site_manager', 'contractor')"
+        "UPDATE users SET role = 'viewer' WHERE role IN ('hse', 'site_manager', 'contractor')"
     )
     if op.get_bind().dialect.name == "sqlite":
         with op.batch_alter_table("users", recreate="always") as batch:

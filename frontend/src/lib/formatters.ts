@@ -1,4 +1,4 @@
-import type { LiveCounts, RuleKey, SiteKind, TabKey, UserRole } from "@/types"
+import type { LiveCounts, RuleKey, SiteKind, TabKey } from "@/types"
 
 export const LOCALE = "ar-EG-u-nu-latn"
 /**

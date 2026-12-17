@@ -44,8 +44,7 @@ def upgrade() -> None:
         encrypted = encrypt_credentials(username, password)
         bind.execute(
             sa.text(
-                "UPDATE cameras SET source_uri = :uri, source_credentials_enc = :enc "
-                "WHERE id = :id"
+                "UPDATE cameras SET source_uri = :uri, source_credentials_enc = :enc WHERE id = :id"
             ),
             {"uri": clean, "enc": encrypted, "id": camera_id},
         )
