@@ -184,8 +184,10 @@ export interface LiveCounts {
 }
 export interface ModelIdentity {
   loaded: boolean
-  filename: string
-  path: string
+  // Null when no detector is loaded: the API does not name a checkpoint it is not serving.
+  filename: string | null
+  path: string | null
+  configured_path?: string
   sha256: string | null
   size_bytes: number | null
   backend: "torch" | "onnx" | null
@@ -195,7 +197,8 @@ export interface ModelIdentity {
 
 export interface SystemMeta {
   scope: "industrial"
-  model: string
+  // The filename of the loaded checkpoint, or null when nothing is loaded.
+  model: string | null
   model_identity?: ModelIdentity
   confidence: number
   negative_confidence?: number

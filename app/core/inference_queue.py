@@ -73,6 +73,18 @@ class InferenceQueue:
         result, _ = await self.run_measured(camera_id, frame)
         return result
 
+    def _timed(self, frame: Any) -> tuple[Any, float]:
+        """Run the model and return its output with the time spent inside the call.
+
+        Stamped inside the worker thread, not around the await: timing outside the
+        executor also counted the time a frame sat in the executor queue behind another
+        camera, so a busy queue reported itself as a slow model and the wait collapsed to
+        zero. Measured here, the number is the call.
+        """
+        started = time.perf_counter()
+        result = self._detect(frame)
+        return result, (time.perf_counter() - started) * 1000
+
     async def run_measured(self, camera_id: Hashable, frame: Any) -> tuple[Any | None, float]:
         """Run one inference and return its output with the model time for that call.
 
@@ -85,13 +97,11 @@ class InferenceQueue:
                 self._count_drop_locked()
                 return None, 0.0
             self._busy.add(camera_id)
-        started = time.perf_counter()
         try:
-            result = await asyncio.get_running_loop().run_in_executor(
-                self._executor, self._detect, frame
+            result, run_ms = await asyncio.get_running_loop().run_in_executor(
+                self._executor, self._timed, frame
             )
         finally:
-            run_ms = (time.perf_counter() - started) * 1000
             with self._guard:
                 self._busy.discard(camera_id)
         with self._guard:

@@ -1,6 +1,6 @@
 {
   "label": "yolov8n fp32 ONNX, 1 vCPU",
-  "generated_at": "2026-12-17T21:41:12+00:00",
+  "generated_at": "2026-12-17T21:57:49+00:00",
   "command": "benchmark_inference.py --model /tmp/bench/yolov8n_fp32.onnx --backend onnx --onnx-classes person,helmet,no-helmet,vest,coco4,coco5,coco6,coco7,coco8,coco9,coco10,coco11,coco12,coco13,coco14,coco15,coco16,coco17,coco18,coco19,coco20,coco21,coco22,coco23,coco24,coco25,coco26,coco27,coco28,coco29,coco30,coco31,coco32,coco33,coco34,coco35,coco36,coco37,coco38,coco39,coco40,coco41,coco42,coco43,coco44,coco45,coco46,coco47,coco48,coco49,coco50,coco51,coco52,coco53,coco54,coco55,coco56,coco57,coco58,coco59,coco60,coco61,coco62,coco63,coco64,coco65,coco66,coco67,coco68,coco69,coco70,coco71,coco72,coco73,coco74,coco75,coco76,coco77,coco78,coco79 --cameras 1,2,4 --seconds 12 --warmup 2 --source-fps 25 --width 1280 --height 720 --batch-model /tmp/bench/yolov8n_dynamic.onnx --batch-sizes 1,2,4 --json-out docs/benchmarks/throughput_fp32.json --label yolov8n fp32 ONNX, 1 vCPU",
   "machine": {
     "cpu_model": "AMD EPYC 9655 96-Core Processor",
@@ -16,7 +16,7 @@
   "model": {
     "loaded": true,
     "filename": "yolov8n_fp32.onnx",
-    "path": "/tmp/bench/yolov8n_fp32.onnx",
+    "path": "yolov8n_fp32.onnx",
     "sha256": "d3e13aafbc6a58f81004ca2e51e2f1b894dc8ecc083046c0a6fc9feff0a0b45d",
     "size_bytes": 12824181,
     "backend": "onnx",
@@ -42,12 +42,12 @@
   },
   "latency": {
     "samples": 10,
-    "mean_ms": 53.9,
-    "p50_ms": 45.6,
-    "p95_ms": 125.1,
-    "min_ms": 43.6,
-    "max_ms": 125.1,
-    "one_over_mean_fps": 18.56
+    "mean_ms": 48.3,
+    "p50_ms": 46.1,
+    "p95_ms": 68.4,
+    "min_ms": 44.9,
+    "max_ms": 68.4,
+    "one_over_mean_fps": 20.69
   },
   "camera_runs": [
     {
@@ -68,10 +68,10 @@
         "max_workers": 1,
         "cameras": {
           "1": {
-            "model_ms": 48.9,
-            "queue_wait_ms": 0.2,
-            "cycle_ms": 52.4,
-            "frame_interval_ms": 82.9
+            "model_ms": 47.9,
+            "queue_wait_ms": 0.3,
+            "cycle_ms": 52.1,
+            "frame_interval_ms": 82.6
           }
         }
       }
@@ -81,30 +81,30 @@
       "source_fps_per_camera": 25.0,
       "seconds": 12.0,
       "per_camera_fps": {
-        "1": 10.17,
-        "2": 10.17
+        "1": 10.0,
+        "2": 10.0
       },
-      "aggregate_fps": 20.33,
-      "per_camera_fps_mean": 10.17,
-      "inferences_completed": 244,
-      "frames_dropped": 309,
+      "aggregate_fps": 20.0,
+      "per_camera_fps_mean": 10.0,
+      "inferences_completed": 240,
+      "frames_dropped": 316,
       "inference": {
-        "completed": 287,
-        "dropped": 366,
+        "completed": 283,
+        "dropped": 370,
         "in_flight": 2,
         "max_workers": 1,
         "cameras": {
           "1": {
-            "model_ms": 54.1,
-            "queue_wait_ms": 14.8,
-            "cycle_ms": 74.7,
-            "frame_interval_ms": 99.6
+            "model_ms": 46.0,
+            "queue_wait_ms": 18.7,
+            "cycle_ms": 70.7,
+            "frame_interval_ms": 99.9
           },
           "2": {
-            "model_ms": 47.8,
-            "queue_wait_ms": 25.2,
-            "cycle_ms": 79.9,
-            "frame_interval_ms": 100.0
+            "model_ms": 48.2,
+            "queue_wait_ms": 22.5,
+            "cycle_ms": 76.2,
+            "frame_interval_ms": 99.3
           }
         }
       }
@@ -114,44 +114,44 @@
       "source_fps_per_camera": 25.0,
       "seconds": 12.0,
       "per_camera_fps": {
-        "1": 5.0,
-        "2": 5.0,
-        "3": 5.0,
-        "4": 5.0
+        "1": 4.75,
+        "2": 4.75,
+        "3": 4.83,
+        "4": 4.75
       },
-      "aggregate_fps": 19.99,
-      "per_camera_fps_mean": 5.0,
-      "inferences_completed": 240,
-      "frames_dropped": 846,
+      "aggregate_fps": 19.08,
+      "per_camera_fps_mean": 4.77,
+      "inferences_completed": 229,
+      "frames_dropped": 856,
       "inference": {
-        "completed": 292,
-        "dropped": 1008,
-        "in_flight": 3,
+        "completed": 277,
+        "dropped": 1025,
+        "in_flight": 4,
         "max_workers": 1,
         "cameras": {
           "1": {
-            "model_ms": 47.9,
-            "queue_wait_ms": 140.8,
-            "cycle_ms": 194.8,
-            "frame_interval_ms": 197.1
+            "model_ms": 50.2,
+            "queue_wait_ms": 125.8,
+            "cycle_ms": 179.1,
+            "frame_interval_ms": 204.2
           },
           "2": {
-            "model_ms": 51.8,
-            "queue_wait_ms": 120.8,
-            "cycle_ms": 178.7,
-            "frame_interval_ms": 197.5
+            "model_ms": 51.2,
+            "queue_wait_ms": 130.9,
+            "cycle_ms": 188.6,
+            "frame_interval_ms": 204.0
           },
           "3": {
-            "model_ms": 48.7,
-            "queue_wait_ms": 139.7,
-            "cycle_ms": 194.5,
-            "frame_interval_ms": 196.7
+            "model_ms": 50.6,
+            "queue_wait_ms": 139.5,
+            "cycle_ms": 198.0,
+            "frame_interval_ms": 204.3
           },
           "4": {
-            "model_ms": 48.9,
-            "queue_wait_ms": 139.9,
-            "cycle_ms": 196.6,
-            "frame_interval_ms": 197.1
+            "model_ms": 50.9,
+            "queue_wait_ms": 140.8,
+            "cycle_ms": 197.9,
+            "frame_interval_ms": 204.4
           }
         }
       }
@@ -164,21 +164,21 @@
     "results": [
       {
         "batch_size": 1,
-        "run_ms_mean": 41.1,
-        "ms_per_frame": 41.1,
-        "frames_per_second": 24.35
+        "run_ms_mean": 43.7,
+        "ms_per_frame": 43.7,
+        "frames_per_second": 22.88
       },
       {
         "batch_size": 2,
-        "run_ms_mean": 82.6,
-        "ms_per_frame": 41.3,
-        "frames_per_second": 24.2
+        "run_ms_mean": 85.4,
+        "ms_per_frame": 42.7,
+        "frames_per_second": 23.43
       },
       {
         "batch_size": 4,
-        "run_ms_mean": 170.1,
-        "ms_per_frame": 42.5,
-        "frames_per_second": 23.52
+        "run_ms_mean": 171.5,
+        "ms_per_frame": 42.9,
+        "frames_per_second": 23.32
       }
     ]
   }

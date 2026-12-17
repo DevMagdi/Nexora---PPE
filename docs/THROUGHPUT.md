@@ -64,53 +64,69 @@ fp32 ONNX export - `docs/benchmarks/throughput_fp32.json`, model `yolov8n_fp32.o
 | Cameras | Per camera | Aggregate | Inferences completed | Frames dropped |
 | ---: | ---: | ---: | ---: | ---: |
 | 1 | 12.16 | 12.16 | 146 | 146 |
-| 2 | 10.17 | 20.33 | 244 | 309 |
-| 4 | 5.00 | 19.99 | 240 | 846 |
+| 2 | 10.00 | 20.00 | 240 | 316 |
+| 4 | 4.77 | 19.08 | 229 | 856 |
 
 int8 QDQ export - `docs/benchmarks/throughput_int8.json`, model `yolov8n_int8.onnx`:
 
 | Cameras | Per camera | Aggregate | Inferences completed | Frames dropped |
 | ---: | ---: | ---: | ---: | ---: |
 | 1 | 12.17 | 12.17 | 146 | 147 |
-| 2 | 6.46 | 12.92 | 155 | 409 |
-| 4 | 3.17 | 12.67 | 152 | 948 |
+| 2 | 6.38 | 12.75 | 153 | 406 |
+| 4 | 3.08 | 12.33 | 148 | 946 |
 
 Both tables are internally consistent: at one camera, 146 completions over 12.16 fps is
 12.0 s, and 146 completed plus 146 dropped is 292 frames over 12.0 s = 24.3 of the 25
 fps offered.
+
+Where the time goes, from the same artifacts (`inference.cameras`, model time and queue
+wait per camera). Model time is stamped inside the worker thread, so it is the call and
+not the wait for a free worker:
+
+| Cameras | fp32 model / wait | int8 model / wait |
+| ---: | --- | --- |
+| 1 | 47.9 ms / 0.3 ms | 73.0 ms / 0.2 ms |
+| 2 | 46.0 / 18.7 and 48.2 / 22.5 | 77.5 / 55.4 and 76.4 / 51.5 |
+| 4 | 50.2 / 125.8, 51.2 / 130.9, 50.6 / 139.5, 50.9 / 140.8 | 86.8 / 206.8, 79.3 / 224.0, 81.2 / 218.0, 82.3 / 210.4 |
+
+Four cameras do not make the model slower - it stays at ~50 ms (fp32) - they make each
+camera wait two to three times as long for its turn.
 
 Model-only latency through the same detector path (letterbox + session + decode + NMS),
 10 samples on one 1280x720 frame:
 
 | Export | Mean | p50 | p95 | Ceiling `1/latency` |
 | --- | ---: | ---: | ---: | ---: |
-| fp32 | 53.9 ms | 45.6 ms | 125.1 ms | 18.6 fps |
-| int8 QDQ | 74.5 ms | 71.7 ms | 101.6 ms | 13.4 fps |
+| fp32 | 48.3 ms | 46.1 ms | 68.4 ms | 20.7 fps |
+| int8 QDQ | 76.6 ms | 72.2 ms | 111.4 ms | 13.1 fps |
 
 Batching: one dynamic-batch session, N frames per `run()`, frames per second per frame.
-Each block below is from the artifact that names its own graph:
+Each block below is from the artifact that names its own graph. **These are
+`session.run` alone** - no letterbox, decode, NMS, annotation or JPEG - so they sit above
+the end-to-end figures above (fp32 batching is 22-23 fps against a 20.7 fps pipeline
+ceiling) and must not be read as achievable through the pipeline:
 
 | Batch size | fp32 (`yolov8n_dynamic.onnx`) | int8 (`yolov8n_dynamic_int8.onnx`) |
 | ---: | ---: | ---: |
-| 1 | 24.35 | 14.47 |
-| 2 | 24.20 | 14.33 |
-| 4 | 23.52 | 13.86 |
+| 1 | 22.88 | 14.02 |
+| 2 | 23.43 | 14.05 |
+| 4 | 23.32 | 13.99 |
 
 ## What the numbers say
 
 1. **One worker is one queue of work.** Aggregate throughput is flat in camera count
-   (12.2 → 20.3 → 20.0 fps fp32; 12.2 → 12.9 → 12.7 int8). Adding cameras does not add
+   (12.2 → 20.0 → 19.1 fps fp32; 12.2 → 12.8 → 12.3 int8). Adding cameras does not add
    capacity; it divides it. Four cameras get about a quarter of what one camera gets.
 2. **At one camera the offered rate caps the result, not the model.** With 25 fps offered
-   and ~54 ms per frame, roughly every second frame is dropped, which is why one camera
-   measures 12.2 fps and not 18.6: the camera only offers a frame every 40 ms.
-3. **On this CPU the int8 export is slower than fp32** (74.5 ms vs 53.9 ms per frame).
+   and ~48 ms per frame, roughly every second frame is dropped, which is why one camera
+   measures 12.2 fps and not 20.7: the camera only offers a frame every 40 ms.
+3. **On this CPU the int8 export is slower than fp32** (76.6 ms vs 48.3 ms per frame).
    The code called int8 "the deployment target"; that is only true on a CPU whose kernels
    are faster at int8. Measure the export you intend to serve.
-4. **Batching is not the fix here.** Frames per second per frame were 24.35 / 24.20 /
-   23.52 (fp32) and 14.47 / 14.33 / 13.86 (int8) at batch 1 / 2 / 4: no gain, and a small
-   loss at batch 4. One core is already saturated by one frame, so a batch only makes
-   each call longer.
+4. **Batching is not the fix here.** Frames per second per frame were 22.88 / 23.43 /
+   23.32 (fp32) and 14.02 / 14.05 / 13.99 (int8) at batch 1 / 2 / 4, measured on the
+   session alone: no gain. One core is already saturated by one frame, so a batch only
+   makes each call longer.
 5. **More workers would not be the fix either, for the same reason**: the model object is
    serialised by one lock, and on one core there is nothing to overlap. The measured
    ceiling is `1 / per-frame latency`, so the levers that actually move it are a cheaper
@@ -129,8 +145,11 @@ Each block below is from the artifact that names its own graph:
   (`inference`) and as `mantik_inference_completed` / `mantik_inference_dropped` on
   `/api/v1/metrics/prometheus`.
 - Model time and the wait for the model are recorded separately
-  (`entry.last_inference_ms`, `entry.last_queue_wait_ms`); the old single number logged
-  the wait as inference time.
+  (`entry.last_inference_ms`, `entry.last_queue_wait_ms`), with model time stamped inside
+  the worker thread so a frame queued behind another camera is not charged to the model;
+  the old single number logged the wait as inference time. The table above shows the two
+  moving apart as they should: the model stays at ~50 ms while the wait grows to ~140 ms
+  at four cameras.
 
 ## Limits of this measurement
 

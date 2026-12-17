@@ -182,3 +182,49 @@ async def test_a_failed_frame_is_recorded_even_when_the_source_goes_quiet(monkey
         assert manager._entries[1].processing_failure is not None
     finally:
         await manager.stop()
+
+
+async def test_model_time_is_the_call_not_the_wait_for_a_free_worker():
+    """Under contention the number must stay the model's, or a busy queue reads as a slow model."""
+
+    def detect(frame):
+        time.sleep(0.05)
+        return []
+
+    queue = InferenceQueue(detect)
+    try:
+        first = asyncio.create_task(queue.run_measured(1, 1))
+        await asyncio.sleep(0.01)  # camera 1 owns the worker
+        second = asyncio.create_task(queue.run_measured(2, 2))
+        await asyncio.sleep(0.01)  # camera 2 is queued behind it
+
+        _, first_ms = await first
+        _, second_ms = await second
+
+        # Both report the 50 ms call. Timing outside the executor made camera 2 report
+        # ~100 ms (its wait plus the call) and the wait collapse to zero.
+        assert 40 <= first_ms <= 90
+        assert 40 <= second_ms <= 90
+    finally:
+        queue.shutdown()
+
+
+async def test_contention_shows_up_as_queue_wait_not_as_model_time(monkeypatch):
+    detector = SlowDetector(delay=0.05)
+    manager = CameraManager(detector)  # type: ignore[arg-type]
+    monkeypatch.setattr(manager, "_build_source", lambda *_a, **_k: FastSource())
+    try:
+        for camera_id in (1, 2, 3, 4):
+            assert await manager.start_camera(camera_id, "rtsp", "rtsp://192.168.10.20/live")
+        await asyncio.sleep(0.6)
+
+        cameras = manager.inference_stats()["cameras"]
+        model_times = [values["model_ms"] for values in cameras.values()]
+        waits = [values["queue_wait_ms"] for values in cameras.values()]
+
+        # Every camera reports the model, not the queue: ~50 ms each.
+        assert all(40 <= value <= 120 for value in model_times), model_times
+        # And the waiting is where the waiting is counted.
+        assert max(waits) > 0, waits
+    finally:
+        await manager.stop()
