@@ -19,7 +19,7 @@ const FAILURES = {
       detail: "24 hours passed and no approved template in this language",
       sent_at: "2026-12-17T06:12:00",
       violation_id: 1043,
-      camera: "ساحة التحميل",
+      camera: "كاميرا 4: ساحة التحميل",
     },
     {
       id: 90,
@@ -28,7 +28,7 @@ const FAILURES = {
       detail: "chat not found",
       sent_at: "2026-12-17T05:40:00",
       violation_id: 1042,
-      camera: "بوابة خط التعبئة",
+      camera: "كاميرا 2: بوابة خط التعبئة",
     },
   ],
   by_handler: { whatsapp: 2, telegram: 1 },
@@ -54,7 +54,7 @@ test("a failed alert is visible on the page a supervisor opens", async ({ page }
   // so the running-of-total card joins them with a word instead.
   await expect(page.getByText(/\d+ \/ \d+/)).toHaveCount(0)
   await expect(page.getByText(/من 1/)).toBeVisible()
-  await expect(page.getByText("ساحة التحميل")).toBeVisible()
+  await expect(page.getByText("كاميرا 4: ساحة التحميل")).toBeVisible()
   // The one configured channel is counted in Arabic and named, so a failure on the second
   // channel is not mistaken for a site where nothing reaches anyone.
   await expect(page.getByText("التنبيهات تصل عبر قناة واحدة: تلجرام.")).toBeVisible()

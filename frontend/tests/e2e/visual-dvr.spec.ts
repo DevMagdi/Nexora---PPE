@@ -8,7 +8,7 @@ const stamp = "2026-12-17T00:10:00Z"
 
 const CAMERA = {
   id: 1,
-  name: "بوابة خط التعبئة",
+  name: "كاميرا 2: بوابة خط التعبئة",
   source_type: "dvr",
   source_uri: "rtsp://192.168.10.40:554/…",
   site_id: 1,
@@ -83,7 +83,7 @@ test("a camera whose clock was never read says so instead of looking clean", asy
         {
           ...CAMERA,
           id: 2,
-          name: "ساحة التحميل",
+          name: "كاميرا 4: ساحة التحميل",
           zones_stale: false,
           health: {
             ...CAMERA.health,
