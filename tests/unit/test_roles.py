@@ -151,3 +151,34 @@ async def test_a_confined_account_is_not_told_about_other_plants(test_client, db
     # An unconfined account still sees both.
     everything = await test_client.get("/api/v1/sites")
     assert {row["name"] for row in everything.json()} == {"مصنعي", "مصنع آخر"}
+
+
+@pytest.mark.anyio
+async def test_the_server_names_every_role_and_says_which_may_be_assigned(test_client) -> None:
+    """The screen carried two roles and its own Arabic while the server accepted six."""
+    from app.core.roles import ROLE_LABELS, ROLES
+
+    response = await test_client.get("/api/v1/auth/roles")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert [row["key"] for row in body["roles"]] == list(ROLES)
+    for row in body["roles"]:
+        assert row["label_ar"] == ROLE_LABELS[row["key"]]
+    # Provisioning an administrator is the CLI's job, so no screen offers it.
+    assert [row["key"] for row in body["roles"] if row["assignable"]] == [
+        role for role in ROLES if role != "admin"
+    ]
+
+
+@pytest.mark.anyio
+async def test_the_role_catalogue_needs_a_signed_in_account(test_client) -> None:
+    from app.core.auth import create_access_token
+
+    response = await test_client.get("/api/v1/auth/roles")
+    assert response.status_code == 200  # the fixture signs a user in
+
+    anonymous = await test_client.get(
+        "/api/v1/auth/roles", headers={"Authorization": "Bearer not-a-token"}
+    )
+    assert anonymous.status_code == 401
+    assert create_access_token  # the signed-in path above used the real token

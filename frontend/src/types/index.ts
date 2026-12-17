@@ -1,3 +1,10 @@
+export interface RoleOption {
+  key: UserRole
+  label_ar: string
+  /** False for admin: provisioning an administrator is the CLI's job, not a screen's. */
+  assignable: boolean
+}
+
 export type UserRole = "admin" | "supervisor" | "hse" | "site_manager" | "contractor" | "viewer"
 export type RangeKey = "24h" | "7d"
 export type TabKey =

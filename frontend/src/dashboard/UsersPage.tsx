@@ -1,19 +1,34 @@
 import { useState } from "react"
-import { useMutation } from "@tanstack/react-query"
+import { useMutation, useQuery } from "@tanstack/react-query"
 import { KeyRound, Loader2, Plus, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ErrorPanel, InlineError, Loading } from "@/components/Feedback"
 import Modal from "@/components/Modal"
 import { useUsers } from "@/hooks/useNexora"
-import { createUser, resetUserPassword, updateUser } from "@/lib/api"
+import { createUser, getRoles, resetUserPassword, updateUser } from "@/lib/api"
 import { ROLE_LABEL, formatDate } from "@/lib/formatters"
-import type { IssuedAccount, UserAccount } from "@/types"
+import type { IssuedAccount, RoleOption, UserAccount, UserRole } from "@/types"
+
+/**
+ * The server names its roles; this list is only for the moment before it answers.
+ *
+ * It used to be the whole truth, and it disagreed with the server twice: it offered two of six
+ * roles, and it called a supervisor «مشرف السلامة» while the server and the rest of the product
+ * call that job «مشرف الموقع». A fallback that is wrong for a moment beats two opinions that
+ * are wrong forever, and the catalogue replaces it as soon as the request lands.
+ */
+const FALLBACK_ROLES: RoleOption[] = [
+  { key: "supervisor", label_ar: "مشرف الموقع", assignable: true },
+  { key: "viewer", label_ar: "مشاهد", assignable: true },
+]
 
 export default function UsersPage({ refresh }: { refresh: () => Promise<void> }) {
   const query = useUsers()
+  const roles = useQuery({ queryKey: ["roles"], queryFn: getRoles, staleTime: 5 * 60_000 })
+  const assignable = (roles.data ?? FALLBACK_ROLES).filter((option) => option.assignable)
   const [open, setOpen] = useState(false)
   const [username, setUsername] = useState("")
-  const [role, setRole] = useState<"supervisor" | "viewer">("viewer")
+  const [role, setRole] = useState<UserRole>("viewer")
   const [issued, setIssued] = useState<IssuedAccount | null>(null)
   const [reset, setReset] = useState<UserAccount | null>(null)
   const create = useMutation({
@@ -98,12 +113,15 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                         onChange={(e) =>
                           update.mutate({
                             id: user.id,
-                            role: e.target.value as "supervisor" | "viewer",
+                            role: e.target.value as UserRole,
                           })
                         }
                       >
-                        <option value="supervisor">{ROLE_LABEL.supervisor}</option>
-                        <option value="viewer">{ROLE_LABEL.viewer}</option>
+                        {assignable.map((option) => (
+                          <option key={option.key} value={option.key}>
+                            {option.label_ar}
+                          </option>
+                        ))}
                       </select>
                     )}
                   </td>
@@ -196,8 +214,11 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
               value={role}
               onChange={(e) => setRole(e.target.value as typeof role)}
             >
-              <option value="viewer">مشاهد</option>
-              <option value="supervisor">مشرف السلامة</option>
+              {assignable.map((option) => (
+                <option key={option.key} value={option.key}>
+                  {option.label_ar}
+                </option>
+              ))}
             </select>
           </div>
           <InlineError error={create.error} />

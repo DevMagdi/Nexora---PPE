@@ -97,6 +97,11 @@ export async function deleteCameraZone(id: number, zoneId: number): Promise<void
   await api.delete(`/cameras/${id}/zones/${zoneId}`)
 }
 /** Failed alerts with the reason the handler gave, and the last seven days counted. */
+export async function getRoles() {
+  const { data } = await api.get<{ roles: RoleOption[] }>("/auth/roles")
+  return data.roles
+}
+
 export async function getAlertFailures(): Promise<AlertFailureSummary> {
   return (await api.get("/alerts/failures")).data
 }
