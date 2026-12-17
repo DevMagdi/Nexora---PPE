@@ -82,6 +82,9 @@ class _CameraEntry:
     # The frame this camera is currently putting through the model. The reader keeps
     # reading while it runs and drops newer frames instead of queueing them.
     processing_task: asyncio.Task | None = None
+    # Set by the frame task's done-callback, so a failure is visible even when the source
+    # stops delivering at the same moment and the reader never looks at the task again.
+    processing_failure: BaseException | None = None
     # Smoothed interval between processed frames, used for the staleness threshold.
     frame_interval_seconds: float = 0.0
     # Camera health: whether it is broadcasting, whether it was moved, whether its clock
@@ -1027,6 +1030,26 @@ class CameraManager:
             finally:
                 self._alert_queue.task_done()
 
+    def _on_frame_task_done(self, entry: _CameraEntry, task: asyncio.Task) -> None:
+        """Record a frame task that failed, whether or not another frame ever arrives.
+
+        The reader also re-raises the failure on the next frame, which ends the camera the
+        way it always did. This callback covers the other case: the source stops at the
+        same moment, no next frame comes, and the failure would otherwise stay invisible.
+        """
+        if task.cancelled():
+            return
+        failure = task.exception()
+        if failure is None:
+            return
+        entry.processing_failure = failure
+        if self._states.get(entry.camera_id, ("", None))[0] != "error":
+            self._states[entry.camera_id] = (
+                "error",
+                "توقّفت معالجة الكاميرا؛ راجع المصدر وسجل التشغيل الآمن.",
+            )
+        logger.error("Camera %d processing failed (%s)", entry.camera_id, type(failure).__name__)
+
     async def _process_frame(self, entry: _CameraEntry, frame, now_mono: float) -> None:
         """Inference and everything downstream of it, for one frame.
 
@@ -1040,16 +1063,15 @@ class CameraManager:
         cycle_started = time.perf_counter()
         try:
             inference_started = time.perf_counter()
-            detections = await self._inference.run(camera_id, frame)
+            detections, model_ms = await self._inference.run_measured(camera_id, frame)
             waited_ms = (time.perf_counter() - inference_started) * 1000
             if detections is None:
                 # The queue refused the frame: this camera already had one in flight.
                 return
-            model_ms = getattr(detector, "last_detect_ms", None)
-            entry.last_inference_ms = (
-                float(model_ms) if isinstance(model_ms, int | float) else waited_ms
-            )
-            entry.last_queue_wait_ms = max(0.0, waited_ms - entry.last_inference_ms)
+            # Model time comes back with this call's result, so a camera cannot be charged
+            # for the frame the worker moved on to.
+            entry.last_inference_ms = model_ms
+            entry.last_queue_wait_ms = max(0.0, waited_ms - model_ms)
             # Zone gate: a negative class only counts when its person stands inside a
             # work zone and outside every ignore zone. A camera with no zone follows
             # its own mode, so a grandfathered camera keeps alerting everywhere.
@@ -1287,11 +1309,14 @@ class CameraManager:
                         continue
                     # A frame task that failed ends this camera exactly as a failure in the
                     # loop used to: recorded as an error, not retried forever in the dark.
-                    failure = entry.processing_task.exception()
+                    failure = entry.processing_failure or entry.processing_task.exception()
                     if failure is not None:
                         raise failure
                 entry.processing_task = asyncio.create_task(
                     self._process_frame(entry, frame, now_mono)
+                )
+                entry.processing_task.add_done_callback(
+                    lambda task, entry=entry: self._on_frame_task_done(entry, task)
                 )
                 await asyncio.sleep(0)
         except asyncio.CancelledError:
@@ -1301,7 +1326,8 @@ class CameraManager:
                 "error",
                 "توقّفت معالجة الكاميرا؛ راجع المصدر وسجل التشغيل الآمن.",
             )
-            logger.error("Camera %d processing failed (%s)", camera_id, type(exc).__name__)
+            if entry.processing_failure is not exc:
+                logger.error("Camera %d processing failed (%s)", camera_id, type(exc).__name__)
         finally:
             checker.reset(camera_id)
             with contextlib.suppress(Exception):

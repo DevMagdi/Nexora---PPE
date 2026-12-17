@@ -13,7 +13,6 @@ from app.core.detector import (
     PPEDetector,
     require_model_file,
     validate_class_names,
-    weight_fingerprint,
 )
 from app.core.model_policy import (
     MODEL_FILENAME,
@@ -87,12 +86,15 @@ def test_only_a_checkpoint_suffix_is_accepted(tmp_path):
         validate_model_path(str(tmp_path / "ppe.pt.txt"))
 
 
-def test_fingerprint_is_sha256_of_actual_file(tmp_path):
+def test_the_checkpoint_carries_the_hash_of_the_actual_file(tmp_path):
     path = tmp_path / MODEL_FILENAME
     path.write_bytes(b"approved-artifact-fixture")
-    fingerprint = weight_fingerprint(path)
-    assert fingerprint["sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
-    assert fingerprint["size_bytes"] == path.stat().st_size
+
+    checkpoint = require_model_file(str(path))
+
+    assert checkpoint.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
+    assert checkpoint.size_bytes == path.stat().st_size
+    assert checkpoint.filename == MODEL_FILENAME
 
 
 def test_recommended_pin_constant_is_the_published_value():
@@ -285,7 +287,7 @@ def test_fingerprint_names_the_file_that_was_actually_loaded(tmp_path):
     checkpoint = tmp_path / "best_int8.onnx"
     checkpoint.write_bytes(b"int8-export-fixture")
 
-    fingerprint = weight_fingerprint(checkpoint)
+    loaded = require_model_file(str(checkpoint))
 
-    assert fingerprint["filename"] == "best_int8.onnx"
-    assert fingerprint["size_bytes"] == checkpoint.stat().st_size
+    assert loaded.filename == "best_int8.onnx"
+    assert loaded.size_bytes == checkpoint.stat().st_size

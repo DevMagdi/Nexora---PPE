@@ -130,3 +130,55 @@ async def test_note_dropped_counts_without_touching_the_model():
         assert queue.stats()["completed"] == 0
     finally:
         queue.shutdown()
+
+
+class SilentSource:
+    """Delivers two frames, then stops: the case where no next frame ever arrives."""
+
+    exhausted = False
+    reconnect_allowed = False
+
+    def __init__(self) -> None:
+        self.frames = np.zeros((72, 128, 3), dtype=np.uint8)
+        self.reads = 0
+        self.stopped = asyncio.Event()
+
+    async def connect(self) -> bool:
+        return True
+
+    async def read_frame(self):
+        self.reads += 1
+        if self.reads > 2:
+            await self.stopped.wait()  # the source goes quiet, no error, no frame
+        return self.frames
+
+    async def release(self) -> None:
+        self.stopped.set()
+
+    @property
+    def is_open(self) -> bool:
+        return True
+
+
+class FailingDetector:
+    last_detect_ms = 0.0
+
+    def detect(self, frame):
+        raise RuntimeError("model exploded")
+
+
+async def test_a_failed_frame_is_recorded_even_when_the_source_goes_quiet(monkeypatch):
+    """No next frame means no reader check; the done-callback still records the failure."""
+    manager = CameraManager(FailingDetector())  # type: ignore[arg-type]
+    monkeypatch.setattr(manager, "_build_source", lambda *_a, **_k: SilentSource())
+    try:
+        await manager._launch_camera(1, "rtsp", "rtsp://192.168.10.20/live")
+        for _ in range(50):
+            await asyncio.sleep(0.01)
+            if manager.get_connection_status(1) == "error":
+                break
+
+        assert manager.get_connection_status(1) == "error"
+        assert manager._entries[1].processing_failure is not None
+    finally:
+        await manager.stop()

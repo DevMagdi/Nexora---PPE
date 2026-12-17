@@ -65,8 +65,15 @@ checkpoint, so `helmet` becomes `Hardhat` and `no-vest` becomes `NO-Safety Vest`
 loader still requires Person, Hardhat, NO-Hardhat and Safety Vest, and still applies
 `PPE_MODEL_SHA256`. If a checkpoint names its classes differently,
 `PPE_MODEL_CLASS_MAP` maps them (`head_helmet:Hardhat,no_head_helmet:NO-Hardhat`)
-instead of a code change. Measured throughput for this path is in
-[`docs/THROUGHPUT.md`](../docs/THROUGHPUT.md).
+instead of a code change.
+
+The number of names must match the graph. The loader compares `PPE_ONNX_CLASSES` with
+the output's class columns at startup and refuses to start when they disagree, naming
+both numbers: a 13-column export listed with 7 names used to drop every box from column
+7 onward with no log line and no error, so a `no-gloves` violation simply never
+happened. Measured throughput for this path is in
+[`docs/THROUGHPUT.md`](../docs/THROUGHPUT.md); note that int8 measured slower than fp32
+on the reference CPU, so measure the export you intend to serve.
 
 The full contract is in [`docs/PPE_WEIGHT_POLICY.md`](../docs/PPE_WEIGHT_POLICY.md).
 Run `python -m app.model_check` before starting the pilot. The command validates the

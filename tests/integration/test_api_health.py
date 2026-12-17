@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 
 async def test_health_is_minimal_and_public(test_client, anon_client):
     response = await anon_client.get("/api/v1/health")
@@ -45,13 +43,16 @@ async def test_meta_ppe_classes(test_client):
     assert data["scope"] == "industrial"
     assert set(data["allowed"]) == {"helmet", "vest", "gloves", "boots", "goggles"}
     model = await test_client.get("/api/v1/meta/system")
-    # The filename reported is the configured checkpoint, not a constant: with no real
-    # detector behind the fixture the identity says so instead of claiming a hash.
+    # With no real detector behind the fixture nothing is loaded, and the response says
+    # that instead of naming a checkpoint: `model` is null, the configured path has its
+    # own field, and no hash is claimed.
     from app.core.config import settings
 
-    assert model.json()["model"] == Path(settings.PPE_MODEL_PATH).name
-    assert model.json()["model_identity"]["loaded"] is False
-    assert model.json()["model_identity"]["sha256"] is None
+    assert model.json()["model"] is None
+    identity = model.json()["model_identity"]
+    assert identity["loaded"] is False
+    assert identity["sha256"] is None
+    assert identity["configured_path"] == settings.PPE_MODEL_PATH
     assert model.json()["confidence"] == 0.5
 
 

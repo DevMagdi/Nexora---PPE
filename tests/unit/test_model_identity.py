@@ -98,3 +98,24 @@ def test_pin_mismatch_names_the_file_and_both_hashes(checkpoint, monkeypatch):
 def test_identity_is_absent_on_a_detector_double():
     """A double has no fingerprint; the route must not invent one for it."""
     assert not isinstance(getattr(MagicMock(), "model_identity", None), dict)
+
+
+def test_identity_is_a_copy_not_the_detectors_own_state(checkpoint):
+    """A route that edited the response must not rewrite what the detector reports."""
+    from app.core.model_status import identity
+
+    detector = PPEDetector()
+    reported = identity(detector)
+    reported["filename"] = "tampered.onnx"
+    reported["classes"].clear()
+
+    assert detector.model_identity["filename"] == "best.pt"
+    assert detector.model_identity["classes"]
+
+
+def test_a_checkpoint_outside_the_repository_is_named_not_located(checkpoint):
+    """The API names the file; it does not disclose the server's filesystem layout."""
+    identity = PPEDetector().model_identity
+
+    assert identity["path"] == "best.pt"  # the fixture lives in a tmp dir, not the repo
+    assert "/" not in identity["path"]

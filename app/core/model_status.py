@@ -9,7 +9,7 @@ built one) is reported as such instead of being guessed at.
 
 from __future__ import annotations
 
-from pathlib import Path
+import copy
 from typing import Any
 
 from app.core.config import settings
@@ -25,13 +25,18 @@ def identity(detector: Any) -> dict:
     """
     reported = getattr(detector, "model_identity", None)
     if isinstance(reported, dict):
-        return reported
-    configured = Path(str(settings.PPE_MODEL_PATH))
+        # A copy: a caller that edited the response must not rewrite what the detector
+        # reports about itself.
+        return copy.deepcopy(reported)
     pin = settings.PPE_MODEL_SHA256.strip().lower()
+    # `filename` stays null when nothing is loaded: the same field must not mean "loaded
+    # from this file" in one case and "configured to use this file" in the other. The
+    # configured path has its own field.
     return {
         "loaded": False,
-        "filename": configured.name,
-        "path": str(settings.PPE_MODEL_PATH),
+        "filename": None,
+        "configured_path": str(settings.PPE_MODEL_PATH),
+        "path": None,
         "sha256": None,
         "size_bytes": None,
         "backend": None,

@@ -2,8 +2,9 @@
 
 This file exists because the repository had no FPS number anywhere, and because the
 question "four cameras look frozen on CPU" deserves a measurement rather than an
-adjective. Everything below was produced by `scripts/benchmark_inference.py` on the
-machine described here; the raw JSON it wrote is next to this file.
+adjective. Every number below is copied from the two JSON files in `docs/benchmarks/`,
+which record the machine, the graph, its SHA-256 and the exact command that produced
+them. `scripts/benchmark_inference.py` produced them.
 
 ## What was measured, and on what
 
@@ -15,7 +16,7 @@ machine described here; the raw JSON it wrote is next to this file.
 | Runtimes | onnxruntime 1.32.0, OpenCV 5.1.0, numpy 2.4.6 |
 | Frame size | 1280x720 (a camera sub-stream) |
 | Offered per camera | 25 fps |
-| Measured window | 12 s after a 2 s warm-up, per camera count |
+| Measured window | 12 s after a 2 s warm-up; **every column below covers that window** |
 | Path measured | `CameraManager` → `InferenceQueue` (1 worker) → `PPEDetector.detect` → annotation → JPEG preview |
 
 The **checkpoint is not this repository's approved PPE export**: that artifact is not in
@@ -26,9 +27,26 @@ a synthetic 80-entry list so the loader's vocabulary check is satisfied; the det
 this box's; the ratios between camera counts, and the per-frame latency that lets you
 recompute capacity for your own checkpoint, are what transfer.
 
-Reproduce (the models are the ultralytics `yolov8n.pt` asset exported with
-`YOLO("yolov8n.pt").export(format="onnx", imgsz=640, opset=17)`; the int8 file is that
-graph quantized with `onnxruntime.quantization.quantize_static`, QDQ, per-channel):
+## How to reproduce
+
+The two graphs are the ultralytics `yolov8n.pt` asset exported to ONNX (opset 17), then
+the same graph quantized to int8. Exporting needs `ultralytics` (torch), which is in
+`requirements/base.txt` but deliberately **not** in `requirements/test.txt` or
+`requirements/onnx.txt`; installing it is a separate step:
+
+```bash
+python -m pip install -r requirements/base.txt          # ultralytics + torch, for the export
+python - <<'PY'
+from ultralytics import YOLO
+YOLO("yolov8n.pt").export(format="onnx", imgsz=640, opset=17, dynamic=False)  # -> yolov8n.onnx
+YOLO("yolov8n.pt").export(format="onnx", imgsz=640, opset=17, dynamic=True)   # -> dynamic batch
+PY
+# int8: onnxruntime.quantization.quantize_static(..., quant_format=QDQ, per_channel=True)
+```
+
+Then, with the serving dependencies installed (`requirements/onnx.txt`), each table is
+one command; the batching block loads the dynamic-batch graph named by `--batch-model`,
+and the JSON records which file and SHA-256 that was:
 
 ```bash
 python scripts/benchmark_inference.py \
@@ -41,51 +59,63 @@ python scripts/benchmark_inference.py \
 
 ## Result: frames per second, end to end
 
-fp32 ONNX export (`docs/benchmarks/throughput_fp32.json`):
+fp32 ONNX export - `docs/benchmarks/throughput_fp32.json`, model `yolov8n_fp32.onnx`:
 
 | Cameras | Per camera | Aggregate | Inferences completed | Frames dropped |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 12.17 | 12.17 | 171 | 171 |
-| 2 | 9.62 | 19.25 | 272 | 392 |
-| 4 | 4.77 | 19.08 | 278 | 1027 |
+| 1 | 12.16 | 12.16 | 146 | 146 |
+| 2 | 10.17 | 20.33 | 244 | 309 |
+| 4 | 5.00 | 19.99 | 240 | 846 |
 
-int8 QDQ export (`docs/benchmarks/throughput_int8.json`):
+int8 QDQ export - `docs/benchmarks/throughput_int8.json`, model `yolov8n_int8.onnx`:
 
 | Cameras | Per camera | Aggregate | Inferences completed | Frames dropped |
 | ---: | ---: | ---: | ---: | ---: |
-| 1 | 12.00 | 12.00 | 168 | 173 |
-| 2 | 6.08 | 12.17 | 173 | 488 |
-| 4 | 2.98 | 11.92 | 177 | 1153 |
+| 1 | 12.17 | 12.17 | 146 | 147 |
+| 2 | 6.46 | 12.92 | 155 | 409 |
+| 4 | 3.17 | 12.67 | 152 | 948 |
+
+Both tables are internally consistent: at one camera, 146 completions over 12.16 fps is
+12.0 s, and 146 completed plus 146 dropped is 292 frames over 12.0 s = 24.3 of the 25
+fps offered.
 
 Model-only latency through the same detector path (letterbox + session + decode + NMS),
 10 samples on one 1280x720 frame:
 
 | Export | Mean | p50 | p95 | Ceiling `1/latency` |
 | --- | ---: | ---: | ---: | ---: |
-| fp32 | 51.9 ms | 49.5 ms | 71.3 ms | 19.3 fps |
-| int8 QDQ | 78.2 ms | 75.2 ms | 105.1 ms | 12.8 fps |
+| fp32 | 53.9 ms | 45.6 ms | 125.1 ms | 18.6 fps |
+| int8 QDQ | 74.5 ms | 71.7 ms | 101.6 ms | 13.4 fps |
+
+Batching: one dynamic-batch session, N frames per `run()`, frames per second per frame.
+Each block below is from the artifact that names its own graph:
+
+| Batch size | fp32 (`yolov8n_dynamic.onnx`) | int8 (`yolov8n_dynamic_int8.onnx`) |
+| ---: | ---: | ---: |
+| 1 | 24.35 | 14.47 |
+| 2 | 24.20 | 14.33 |
+| 4 | 23.52 | 13.86 |
 
 ## What the numbers say
 
 1. **One worker is one queue of work.** Aggregate throughput is flat in camera count
-   (12.2 → 19.3 → 19.1 fps fp32; 12.0 → 12.2 → 11.9 int8). Adding cameras does not add
-   capacity; it divides it. Per camera, four cameras get about a quarter of what one gets.
+   (12.2 → 20.3 → 20.0 fps fp32; 12.2 → 12.9 → 12.7 int8). Adding cameras does not add
+   capacity; it divides it. Four cameras get about a quarter of what one camera gets.
 2. **At one camera the offered rate caps the result, not the model.** With 25 fps offered
-   and ~52 ms per frame, every second frame is dropped, which is why one camera measures
-   12.2 fps and not 19.3: the camera only offers a frame every 40 ms.
-3. **On this CPU the int8 export is slower than fp32** (78.2 ms vs 51.9 ms per frame). The
-   docs described int8 as "the deployment target"; that is only true on a CPU whose
-   kernels are faster at int8. Measure the export you intend to serve.
-4. **Batching is not the fix here.** With a dynamic-batch export, frames per second by
-   batch size were 22.5 / 22.1 / 22.3 (fp32) and 14.1 / 13.8 / 12.3 (int8) for batch
-   1 / 2 / 4: no gain, and a loss at batch 4. One core is already saturated by one frame,
-   so a batch only makes each call longer.
+   and ~54 ms per frame, roughly every second frame is dropped, which is why one camera
+   measures 12.2 fps and not 18.6: the camera only offers a frame every 40 ms.
+3. **On this CPU the int8 export is slower than fp32** (74.5 ms vs 53.9 ms per frame).
+   The code called int8 "the deployment target"; that is only true on a CPU whose kernels
+   are faster at int8. Measure the export you intend to serve.
+4. **Batching is not the fix here.** Frames per second per frame were 24.35 / 24.20 /
+   23.52 (fp32) and 14.47 / 14.33 / 13.86 (int8) at batch 1 / 2 / 4: no gain, and a small
+   loss at batch 4. One core is already saturated by one frame, so a batch only makes
+   each call longer.
 5. **More workers would not be the fix either, for the same reason**: the model object is
    serialised by one lock, and on one core there is nothing to overlap. The measured
    ceiling is `1 / per-frame latency`, so the levers that actually move it are a cheaper
-   checkpoint, a smaller input size, or more cores (and on more cores the ONNX session
-   already uses them; re-measure with this script on the site's box before promising a
-   number).
+   checkpoint, a smaller input size, or more cores (on more cores the ONNX session already
+   uses them; re-measure with this script on the site's box before promising a number).
 
 ## What changed in the code because of this
 

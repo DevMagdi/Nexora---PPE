@@ -79,7 +79,7 @@ async def metrics_prometheus(
         "# TYPE mantik_alert_queue_depth gauge",
         f"mantik_alert_queue_depth {snapshot['alert_queue_depth']}",
     ]
-    inference = manager.inference_stats() if hasattr(manager, "inference_stats") else {}
+    inference = manager.inference_stats()
     if inference:
         lines += [
             "# HELP mantik_inference_completed Inferences the shared model finished",

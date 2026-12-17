@@ -4,7 +4,6 @@ import math
 import threading
 import time
 from dataclasses import dataclass
-from pathlib import Path
 
 import numpy as np
 
@@ -98,14 +97,6 @@ def require_model_file(model_path: str | None = None) -> Checkpoint:
     return Checkpoint(path=path, sha256=actual, size_bytes=size_bytes)
 
 
-def weight_fingerprint(path: str | Path) -> dict[str, object]:
-    return {
-        "filename": Path(path).name,
-        "size_bytes": Path(path).stat().st_size,
-        "sha256": sha256_file(path),
-    }
-
-
 def validate_class_names(names: dict[int, str] | list[str]) -> dict[int, str]:
     items = names.items() if isinstance(names, dict) else enumerate(names)
     canonical: dict[int, str] = {}
@@ -157,10 +148,6 @@ class PPEDetector:
     # Set by __init__; the class default keeps `detect()` total for the tests and for
     # callers that build the object without going through the constructor.
     backend: str = "torch"
-    # Wall time of the last `detect()` call, model only. Only one inference runs at a
-    # time (one queue worker plus the lock), so a single value is accurate and it lets a
-    # caller separate model time from the wait for the model.
-    last_detect_ms: float = 0.0
 
     def __init__(self) -> None:
         # require_model_file resolves PPE_MODEL_PATH, rejects any unified reference,
@@ -176,6 +163,11 @@ class PPEDetector:
         # The pin the process was held to, if any. Recorded so /meta/system can report
         # that the running weights are the pinned ones instead of leaving it in a log.
         self.pin_sha256 = settings.PPE_MODEL_SHA256.strip().lower()
+        # Wall time of this detector's last `detect()` call, model only. An instance
+        # attribute, not a class one: two detectors must not read each other's timing.
+        # The per-camera number the manager reports comes from the queue, which measures
+        # the call it made, so this is a diagnostic and not a shared channel.
+        self.last_detect_ms = 0.0
         self.backend = self._select_backend(path)
         if self.backend == "onnx":
             self._init_onnx(path)
@@ -209,7 +201,12 @@ class PPEDetector:
         return resolve_backend(settings.PPE_MODEL_BACKEND, path)
 
     def _init_onnx(self, path) -> None:  # noqa: ANN001 - Path
-        """Load the int8 ONNX export through onnxruntime (no torch, no ultralytics)."""
+        """Load an ONNX export through onnxruntime (no torch, no ultralytics).
+
+        int8 is not assumed to be faster: on the reference CPU in docs/THROUGHPUT.md the
+        int8 export measured slower than fp32 (74.5 ms vs 53.9 ms per frame), so which
+        export to serve is a measurement, not a default.
+        """
         try:
             import onnxruntime as ort
         except ImportError as exc:
@@ -309,12 +306,18 @@ class PPEDetector:
         }
 
     def _display_path(self) -> str:
+        """How the checkpoint is named in the API: repo-relative, else the filename.
+
+        An absolute path would put the server's filesystem layout into an authenticated
+        response, which the previous constant never did. The filename is what an operator
+        needs to confirm a swap; the configured path is already in the server's env.
+        """
         from app.core.model_policy import REPO_ROOT
 
         try:
             return self.checkpoint_path.relative_to(REPO_ROOT).as_posix()
         except ValueError:
-            return str(self.checkpoint_path)
+            return self.checkpoint_path.name
 
     def detect(self, frame: np.ndarray) -> list[Detection]:
         if (

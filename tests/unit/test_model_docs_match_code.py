@@ -79,3 +79,33 @@ def test_the_throughput_artifact_records_hardware_and_camera_counts():
     assert "scripts/benchmark_inference.py" in throughput
     for artifact in ("throughput_fp32.json", "throughput_int8.json"):
         assert (ROOT / "docs" / "benchmarks" / artifact).is_file()
+
+
+def test_no_document_still_states_the_old_filename_rule():
+    """Every document that named ppe.pt as the only file has been corrected."""
+    stale = [
+        "اسم ملف مقبول واحد",
+        "الملف المقبول الوحيد",
+        "the only accepted file",
+        "one accepted filename",
+        "بنفس اسم الملف",
+    ]
+    for path in (ROOT / "docs").rglob("*.md"):
+        text = path.read_text(encoding="utf-8")
+        for phrase in stale:
+            assert phrase not in text, f"{path.relative_to(ROOT)} still says {phrase!r}"
+
+
+def test_no_document_names_the_constant_that_is_not_read_at_runtime():
+    """APPROVED_MODEL_SHA256 was renamed; a document pointing at it points at nothing."""
+    documents = [*(ROOT / "docs").rglob("*.md"), ROOT / "README.md", ROOT / "Model" / "README.md"]
+    for path in documents:
+        assert "APPROVED_MODEL_SHA256" not in path.read_text(encoding="utf-8"), path
+
+
+def test_the_onnx_class_map_width_rule_is_documented_where_an_operator_reads_it():
+    for document in (MODEL_README, POLICY):
+        assert "PPE_ONNX_CLASSES" in document
+        # The refusal at startup, so the first encounter is not a stack trace.
+        assert "عدد الأسماء يجب أن يطابق" in document or "number of names must match" in document
+    assert "PPE_MODEL_CLASS_MAP" in POLICY

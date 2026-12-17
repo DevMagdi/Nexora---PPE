@@ -56,7 +56,11 @@ async def test_meta_system_reports_the_identity_without_a_detector(test_client):
     identity = body["model_identity"]
     assert identity["loaded"] is False
     assert identity["sha256"] is None
-    assert identity["filename"] == body["model"]
+    # Nothing is loaded, so the filename is null rather than the configured default: the
+    # field has one meaning. The configured path is reported separately.
+    assert identity["filename"] is None
+    assert body["model"] is None
+    assert identity["configured_path"] == settings.PPE_MODEL_PATH
 
 
 async def test_meta_system_identity_requires_auth(anon_client):

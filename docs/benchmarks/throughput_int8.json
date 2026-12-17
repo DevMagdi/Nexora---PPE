@@ -1,7 +1,7 @@
 {
   "label": "yolov8n int8 QDQ, 1 vCPU",
-  "generated_at": "2026-12-17T21:23:23+00:00",
-  "command": "benchmark_inference.py --model /tmp/bench/yolov8n_int8.onnx --backend onnx --onnx-classes person,helmet,no-helmet,vest,coco4,coco5,coco6,coco7,coco8,coco9,coco10,coco11,coco12,coco13,coco14,coco15,coco16,coco17,coco18,coco19,coco20,coco21,coco22,coco23,coco24,coco25,coco26,coco27,coco28,coco29,coco30,coco31,coco32,coco33,coco34,coco35,coco36,coco37,coco38,coco39,coco40,coco41,coco42,coco43,coco44,coco45,coco46,coco47,coco48,coco49,coco50,coco51,coco52,coco53,coco54,coco55,coco56,coco57,coco58,coco59,coco60,coco61,coco62,coco63,coco64,coco65,coco66,coco67,coco68,coco69,coco70,coco71,coco72,coco73,coco74,coco75,coco76,coco77,coco78,coco79 --cameras 1,2,4 --seconds 12 --warmup 2 --source-fps 25 --width 1280 --height 720 --batch-model /tmp/bench/yolov8n_dynamic.onnx --batch-sizes 1,2,4 --json-out /tmp/bench/throughput_int8.json --label yolov8n int8 QDQ, 1 vCPU",
+  "generated_at": "2026-12-17T21:42:02+00:00",
+  "command": "benchmark_inference.py --model /tmp/bench/yolov8n_int8.onnx --backend onnx --onnx-classes person,helmet,no-helmet,vest,coco4,coco5,coco6,coco7,coco8,coco9,coco10,coco11,coco12,coco13,coco14,coco15,coco16,coco17,coco18,coco19,coco20,coco21,coco22,coco23,coco24,coco25,coco26,coco27,coco28,coco29,coco30,coco31,coco32,coco33,coco34,coco35,coco36,coco37,coco38,coco39,coco40,coco41,coco42,coco43,coco44,coco45,coco46,coco47,coco48,coco49,coco50,coco51,coco52,coco53,coco54,coco55,coco56,coco57,coco58,coco59,coco60,coco61,coco62,coco63,coco64,coco65,coco66,coco67,coco68,coco69,coco70,coco71,coco72,coco73,coco74,coco75,coco76,coco77,coco78,coco79 --cameras 1,2,4 --seconds 12 --warmup 2 --source-fps 25 --width 1280 --height 720 --batch-model /tmp/bench/yolov8n_dynamic_int8.onnx --batch-sizes 1,2,4 --json-out docs/benchmarks/throughput_int8.json --label yolov8n int8 QDQ, 1 vCPU",
   "machine": {
     "cpu_model": "AMD EPYC 9655 96-Core Processor",
     "logical_cpus": 1,
@@ -42,12 +42,12 @@
   },
   "latency": {
     "samples": 10,
-    "mean_ms": 78.2,
-    "p50_ms": 75.2,
-    "p95_ms": 105.1,
-    "min_ms": 73.7,
-    "max_ms": 105.1,
-    "one_over_mean_fps": 12.79
+    "mean_ms": 74.5,
+    "p50_ms": 71.7,
+    "p95_ms": 101.6,
+    "min_ms": 69.1,
+    "max_ms": 101.6,
+    "one_over_mean_fps": 13.42
   },
   "camera_runs": [
     {
@@ -55,23 +55,23 @@
       "source_fps_per_camera": 25.0,
       "seconds": 12.0,
       "per_camera_fps": {
-        "1": 12.0
+        "1": 12.17
       },
-      "aggregate_fps": 12.0,
-      "per_camera_fps_mean": 12.0,
-      "inferences_completed": 168,
-      "frames_dropped": 173,
+      "aggregate_fps": 12.17,
+      "per_camera_fps_mean": 12.17,
+      "inferences_completed": 146,
+      "frames_dropped": 147,
       "inference": {
-        "completed": 168,
-        "dropped": 173,
-        "in_flight": 1,
+        "completed": 171,
+        "dropped": 172,
+        "in_flight": 0,
         "max_workers": 1,
         "cameras": {
           "1": {
-            "model_ms": 79.3,
+            "model_ms": 72.0,
             "queue_wait_ms": 0.2,
-            "cycle_ms": 82.9,
-            "frame_interval_ms": 83.1
+            "cycle_ms": 75.5,
+            "frame_interval_ms": 82.1
           }
         }
       }
@@ -81,30 +81,30 @@
       "source_fps_per_camera": 25.0,
       "seconds": 12.0,
       "per_camera_fps": {
-        "1": 6.08,
-        "2": 6.08
+        "1": 6.5,
+        "2": 6.42
       },
-      "aggregate_fps": 12.17,
-      "per_camera_fps_mean": 6.08,
-      "inferences_completed": 173,
-      "frames_dropped": 488,
+      "aggregate_fps": 12.92,
+      "per_camera_fps_mean": 6.46,
+      "inferences_completed": 155,
+      "frames_dropped": 409,
       "inference": {
-        "completed": 173,
-        "dropped": 488,
+        "completed": 184,
+        "dropped": 481,
         "in_flight": 2,
         "max_workers": 1,
         "cameras": {
           "1": {
-            "model_ms": 74.6,
-            "queue_wait_ms": 66.0,
-            "cycle_ms": 147.9,
-            "frame_interval_ms": 162.3
+            "model_ms": 78.7,
+            "queue_wait_ms": 59.0,
+            "cycle_ms": 145.3,
+            "frame_interval_ms": 155.5
           },
           "2": {
-            "model_ms": 79.1,
-            "queue_wait_ms": 59.9,
-            "cycle_ms": 146.5,
-            "frame_interval_ms": 162.6
+            "model_ms": 77.3,
+            "queue_wait_ms": 65.4,
+            "cycle_ms": 147.5,
+            "frame_interval_ms": 154.6
           }
         }
       }
@@ -114,67 +114,72 @@
       "source_fps_per_camera": 25.0,
       "seconds": 12.0,
       "per_camera_fps": {
-        "1": 3.0,
-        "2": 3.0,
-        "3": 3.0,
-        "4": 2.92
+        "1": 3.17,
+        "2": 3.17,
+        "3": 3.17,
+        "4": 3.17
       },
-      "aggregate_fps": 11.92,
-      "per_camera_fps_mean": 2.98,
-      "inferences_completed": 177,
-      "frames_dropped": 1153,
+      "aggregate_fps": 12.67,
+      "per_camera_fps_mean": 3.17,
+      "inferences_completed": 152,
+      "frames_dropped": 948,
       "inference": {
-        "completed": 177,
-        "dropped": 1153,
-        "in_flight": 3,
+        "completed": 187,
+        "dropped": 1152,
+        "in_flight": 4,
         "max_workers": 1,
         "cameras": {
           "1": {
-            "model_ms": 84.4,
-            "queue_wait_ms": 223.7,
-            "cycle_ms": 313.6,
-            "frame_interval_ms": 333.5
+            "model_ms": 75.7,
+            "queue_wait_ms": 195.4,
+            "cycle_ms": 274.2,
+            "frame_interval_ms": 310.7
           },
           "2": {
-            "model_ms": 81.3,
-            "queue_wait_ms": 220.8,
-            "cycle_ms": 307.6,
-            "frame_interval_ms": 333.7
+            "model_ms": 77.4,
+            "queue_wait_ms": 221.2,
+            "cycle_ms": 303.4,
+            "frame_interval_ms": 310.9
           },
           "3": {
-            "model_ms": 86.9,
-            "queue_wait_ms": 216.7,
-            "cycle_ms": 309.9,
-            "frame_interval_ms": 334.6
+            "model_ms": 76.7,
+            "queue_wait_ms": 213.6,
+            "cycle_ms": 296.1,
+            "frame_interval_ms": 311.2
           },
           "4": {
-            "model_ms": 82.7,
-            "queue_wait_ms": 229.5,
-            "cycle_ms": 319.9,
-            "frame_interval_ms": 333.9
+            "model_ms": 76.5,
+            "queue_wait_ms": 206.6,
+            "cycle_ms": 288.5,
+            "frame_interval_ms": 311.2
           }
         }
       }
     }
   ],
-  "batching": [
-    {
-      "batch_size": 1,
-      "run_ms_mean": 44.4,
-      "ms_per_frame": 44.4,
-      "frames_per_second": 22.54
-    },
-    {
-      "batch_size": 2,
-      "run_ms_mean": 90.6,
-      "ms_per_frame": 45.3,
-      "frames_per_second": 22.07
-    },
-    {
-      "batch_size": 4,
-      "run_ms_mean": 179.6,
-      "ms_per_frame": 44.9,
-      "frames_per_second": 22.28
-    }
-  ]
+  "batching": {
+    "model_path": "/tmp/bench/yolov8n_dynamic_int8.onnx",
+    "model_filename": "yolov8n_dynamic_int8.onnx",
+    "model_sha256": "ede1c025673cb6a5c854994fdd44155b5e2cbd29f92ea37560b5854444a86ed8",
+    "results": [
+      {
+        "batch_size": 1,
+        "run_ms_mean": 69.1,
+        "ms_per_frame": 69.1,
+        "frames_per_second": 14.47
+      },
+      {
+        "batch_size": 2,
+        "run_ms_mean": 139.5,
+        "ms_per_frame": 69.8,
+        "frames_per_second": 14.33
+      },
+      {
+        "batch_size": 4,
+        "run_ms_mean": 288.6,
+        "ms_per_frame": 72.2,
+        "frames_per_second": 13.86
+      }
+    ]
+  }
 }

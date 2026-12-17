@@ -180,8 +180,6 @@ async def measure_cameras(
 
     manager = CameraManager(detector)
     manager._build_source = lambda *_a, **_k: SyntheticCamera(frame, source_fps)  # type: ignore[method-assign]
-    completed_before = manager._inference.completed
-    dropped_before = manager._inference.dropped
     try:
         for camera_id in range(1, cameras + 1):
             await manager.start_camera(
@@ -189,7 +187,12 @@ async def measure_cameras(
             )
         await asyncio.sleep(warmup_seconds)
 
+        # Every counter below is snapshotted after the warm-up, so the fps columns and the
+        # inference/drop columns describe the same measured window. Taking them before the
+        # warm-up made the two sets of columns disagree with each other.
         baseline = {cid: entry.frame_seq for cid, entry in manager._entries.items()}
+        completed_before = manager._inference.completed
+        dropped_before = manager._inference.dropped
         started = time.perf_counter()
         await asyncio.sleep(seconds)
         elapsed = time.perf_counter() - started
@@ -213,10 +216,15 @@ async def measure_cameras(
         await manager.stop()
 
 
-def measure_batches(
-    model_path: str, sizes: list[int], frame: np.ndarray, repeats: int
-) -> list[dict]:
-    """What a batched worker would buy: one session, N frames per `run()`."""
+def measure_batches(model_path: str, sizes: list[int], frame: np.ndarray, repeats: int) -> dict:
+    """What a batched worker would buy: one session, N frames per `run()`.
+
+    The graph this loaded is recorded with the numbers. Without it a run could pair an
+    fp32 camera table with an int8 batching table and nothing in the artifact would say
+    so - which is exactly what happened once.
+    """
+    import hashlib
+
     import onnxruntime as ort
 
     from app.core.onnx_backend import letterbox
@@ -242,7 +250,12 @@ def measure_batches(
                 "frames_per_second": round(1000 / (total / size), 2),
             }
         )
-    return results
+    return {
+        "model_path": str(model_path),
+        "model_filename": Path(model_path).name,
+        "model_sha256": hashlib.sha256(Path(model_path).read_bytes()).hexdigest(),
+        "results": results,
+    }
 
 
 async def main_async(args: argparse.Namespace) -> int:
@@ -284,7 +297,7 @@ async def main_async(args: argparse.Namespace) -> int:
     batching = (
         measure_batches(args.batch_model, [int(v) for v in args.batch_sizes.split(",")], frame, 5)
         if args.batch_model
-        else []
+        else None
     )
 
     report = {

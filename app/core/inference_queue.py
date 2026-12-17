@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from collections.abc import Callable, Hashable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
@@ -47,7 +48,11 @@ class InferenceQueue:
     def note_dropped(self, camera_id: Hashable) -> None:
         """Record a frame the caller discarded because this camera was still busy."""
         with self._guard:
-            self.dropped += 1
+            self._count_drop_locked()
+
+    def _count_drop_locked(self) -> None:
+        """The one place the counter moves; callers hold the lock or are inside it."""
+        self.dropped += 1
 
     def stats(self) -> dict[str, int]:
         """Counters a site can watch: completed inferences and dropped frames."""
@@ -65,21 +70,33 @@ class InferenceQueue:
         Returns the detector output, or ``None`` when this camera still has a frame
         in flight and the new frame was dropped.
         """
+        result, _ = await self.run_measured(camera_id, frame)
+        return result
+
+    async def run_measured(self, camera_id: Hashable, frame: Any) -> tuple[Any | None, float]:
+        """Run one inference and return its output with the model time for that call.
+
+        The duration travels with the result instead of being read back from the detector
+        afterwards: by then the worker may already be running another camera's frame, and
+        the caller would attribute that frame's time to this one.
+        """
         with self._guard:
             if camera_id in self._busy:
-                self.dropped += 1
-                return None
+                self._count_drop_locked()
+                return None, 0.0
             self._busy.add(camera_id)
+        started = time.perf_counter()
         try:
             result = await asyncio.get_running_loop().run_in_executor(
                 self._executor, self._detect, frame
             )
         finally:
+            run_ms = (time.perf_counter() - started) * 1000
             with self._guard:
                 self._busy.discard(camera_id)
         with self._guard:
             self.completed += 1
-        return result
+        return result, run_ms
 
     def shutdown(self) -> None:
         self._executor.shutdown(wait=False)
