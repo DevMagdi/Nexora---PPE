@@ -1,0 +1,6 @@
+# The test set plus the PostgreSQL drivers the deployment actually uses
+# (requirements/prod.txt), so scripts/ci.sh postgres migrates and tests a real
+# PostgreSQL instead of the SQLite the rest of the suite runs on.
+-r test.txt
+asyncpg>=0.29.0
+psycopg2-binary>=2.9.9

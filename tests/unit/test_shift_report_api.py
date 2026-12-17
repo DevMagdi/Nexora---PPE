@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import UTC, date, timedelta
 
-import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Camera, CameraHealthEvent, Site, User
@@ -34,7 +33,6 @@ async def _camera(db_session: AsyncSession, site: Site, name: str = "CAM-001") -
     return camera
 
 
-@pytest.mark.anyio
 async def test_the_report_covers_the_shift_and_names_the_camera_that_was_blind(
     test_client, db_session
 ) -> None:
@@ -86,7 +84,6 @@ async def test_the_report_covers_the_shift_and_names_the_camera_that_was_blind(
     assert "مصنع العاشر" in body["text"]
 
 
-@pytest.mark.anyio
 async def test_a_violation_outside_the_shift_is_not_in_the_report(test_client, db_session) -> None:
     from app.db.models import Violation
 
@@ -113,7 +110,6 @@ async def test_a_violation_outside_the_shift_is_not_in_the_report(test_client, d
     assert response.json()["total"] == 0
 
 
-@pytest.mark.anyio
 async def test_an_unknown_shift_is_refused_with_the_ones_that_exist(
     test_client, db_session
 ) -> None:
@@ -125,7 +121,6 @@ async def test_an_unknown_shift_is_refused_with_the_ones_that_exist(
     assert "morning" in response.text
 
 
-@pytest.mark.anyio
 async def test_an_account_confined_to_one_site_cannot_read_another(test_client, db_session) -> None:
     mine = await _site(db_session, "مصنعي")
     other = await _site(db_session, "مصنع آخر")
@@ -158,7 +153,6 @@ async def test_an_account_confined_to_one_site_cannot_read_another(test_client, 
     assert denied.status_code == 404
 
 
-@pytest.mark.anyio
 async def test_the_shift_list_comes_from_the_server(test_client) -> None:
     response = await test_client.get("/api/v1/reports/shifts")
     assert response.status_code == 200

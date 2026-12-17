@@ -7,7 +7,6 @@ the API is a real door onto it and that a bad polygon cannot get in.
 
 from __future__ import annotations
 
-import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import Camera
@@ -33,7 +32,6 @@ async def _camera(db_session: AsyncSession, zone_mode: str = "silent") -> Camera
     return camera
 
 
-@pytest.mark.anyio
 async def test_a_work_zone_can_be_created_and_listed(test_client, db_session) -> None:
     camera = await _camera(db_session)
 
@@ -50,7 +48,6 @@ async def test_a_work_zone_can_be_created_and_listed(test_client, db_session) ->
     assert [zone["id"] for zone in listed.json()] == [body["id"]]
 
 
-@pytest.mark.anyio
 async def test_a_polygon_that_is_not_an_area_is_refused(test_client, db_session) -> None:
     camera = await _camera(db_session)
 
@@ -67,7 +64,6 @@ async def test_a_polygon_that_is_not_an_area_is_refused(test_client, db_session)
     assert out_of_frame.status_code == 422
 
 
-@pytest.mark.anyio
 async def test_an_unknown_zone_kind_is_refused(test_client, db_session) -> None:
     camera = await _camera(db_session)
     bad = await test_client.post(
@@ -77,7 +73,6 @@ async def test_an_unknown_zone_kind_is_refused(test_client, db_session) -> None:
     assert bad.status_code == 422
 
 
-@pytest.mark.anyio
 async def test_a_zone_can_be_deleted(test_client, db_session) -> None:
     camera = await _camera(db_session)
     created = await test_client.post(f"/api/v1/cameras/{camera.id}/zones", json=WORK_ZONE)
@@ -90,7 +85,6 @@ async def test_a_zone_can_be_deleted(test_client, db_session) -> None:
     assert listed.json() == []
 
 
-@pytest.mark.anyio
 async def test_zone_mode_is_switchable_and_validated(test_client, db_session) -> None:
     camera = await _camera(db_session, zone_mode="silent")
 

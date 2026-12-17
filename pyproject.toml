@@ -2,7 +2,9 @@
 name = "Mantik"
 version = "4.0.0"
 description = "Industrial PPE monitoring for factories, construction sites, workshops and warehouses"
-requires-python = ">=3.11"
+# 3.11 exactly: CI pins 3.11, docker/Dockerfile pins 3.11, and scripts/ci.sh refuses
+# another interpreter rather than testing a different one than the site runs.
+requires-python = ">=3.11,<3.12"
 
 [tool.ruff]
 line-length = 100

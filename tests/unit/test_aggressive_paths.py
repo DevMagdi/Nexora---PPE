@@ -69,7 +69,6 @@ async def _user(db: AsyncSession, username: str, role: str, site_id: int | None 
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.anyio
 async def test_the_shift_boundary_is_half_open_on_both_ends(test_client, db_session) -> None:
     site = await _site(db_session, "مصنع")
     camera = await _camera(db_session, site)
@@ -104,7 +103,6 @@ async def test_the_shift_boundary_is_half_open_on_both_ends(test_client, db_sess
     assert inside_start < inside_end
 
 
-@pytest.mark.anyio
 async def test_the_failure_list_refuses_a_limit_it_cannot_honour(test_client, db_session) -> None:
     site = await _site(db_session, "مصنع")
     for limit, expected in (("1", 200), ("200", 200), ("0", 422), ("201", 422), ("-3", 422)):
@@ -113,7 +111,6 @@ async def test_the_failure_list_refuses_a_limit_it_cannot_honour(test_client, db
     assert site.id
 
 
-@pytest.mark.anyio
 async def test_malformed_input_is_refused_rather_than_guessed(test_client, db_session) -> None:
     site = await _site(db_session, "مصنع")
     for query in (
@@ -132,7 +129,6 @@ async def test_malformed_input_is_refused_rather_than_guessed(test_client, db_se
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.anyio
 async def test_the_matrix_and_the_routes_agree_on_who_resolves(test_client, db_session) -> None:
     """The API used to check role names while the matrix said something else."""
     site = await _site(db_session, "مصنع")
@@ -162,7 +158,6 @@ async def test_the_matrix_and_the_routes_agree_on_who_resolves(test_client, db_s
     assert denied.status_code == 403
 
 
-@pytest.mark.anyio
 async def test_a_permission_taken_away_mid_flow_stops_the_next_call(
     test_client, db_session
 ) -> None:
@@ -186,7 +181,6 @@ async def test_a_permission_taken_away_mid_flow_stops_the_next_call(
     assert second.status_code in (401, 403)
 
 
-@pytest.mark.anyio
 async def test_an_expired_session_is_refused(test_client, db_session) -> None:
     site = await _site(db_session, "مصنع")
     hse = await _user(db_session, "hse11", "hse", site.id)
@@ -203,7 +197,6 @@ async def test_an_expired_session_is_refused(test_client, db_session) -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.anyio
 async def test_resolving_the_same_violation_twice_at_once_resolves_it_once(
     test_client, db_session
 ) -> None:
@@ -238,7 +231,6 @@ async def test_resolving_the_same_violation_twice_at_once_resolves_it_once(
     assert violation.resolved_at == first_resolved_at
 
 
-@pytest.mark.anyio
 async def test_many_reports_at_once_all_answer_the_same_shift(test_client, db_session) -> None:
     site = await _site(db_session, "مصنع")
     camera = await _camera(db_session, site)
@@ -306,7 +298,6 @@ async def concurrent_client(tmp_path):
     await engine.dispose()
 
 
-@pytest.mark.anyio
 async def test_the_gate_fired_twice_at_once_lands_in_one_of_the_two_states(
     concurrent_client,
 ) -> None:
@@ -334,7 +325,6 @@ async def test_the_gate_fired_twice_at_once_lands_in_one_of_the_two_states(
         }
 
 
-@pytest.mark.anyio
 async def test_concurrent_failures_keep_their_own_reason(
     test_client, db_session, monkeypatch
 ) -> None:

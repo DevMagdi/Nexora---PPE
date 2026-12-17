@@ -4,22 +4,16 @@ Keep changes within factories, construction sites, industrial workshops, warehou
 
 Report reproducible issues in [this repository](https://github.com/DevMagdi/Nexora---PPE/issues). Do not include real credentials, model artifacts, site databases or identifying evidence images in public reports.
 
-Before submitting a pull request:
+Before submitting a pull request, run the pipeline. It is defined once, in `scripts/ci.sh`, and
+CI calls the same stages instead of restating the commands:
 
 ```bash
-python -m pip install -r requirements/test.txt
-ruff check app migrations scripts tests
-ruff format --check app migrations scripts tests
-pytest -q --cov=app --cov-fail-under=75
-cd frontend
-npm ci
-npm run lint
-npm run format:check
-npm test
-npm run build
-npx playwright install --with-deps chromium
-npm run test:e2e
+scripts/ci.sh              # backend, postgres, frontend and docker, in the order CI runs them
+scripts/ci.sh backend      # one stage
 ```
+
+The `postgres` stage needs `TEST_DATABASE_URL` pointing at an empty PostgreSQL database; it
+applies the migrations from scratch and runs the suite against them.
 
 Add regression tests for behavior changes. Browser fixtures and synthetic detectors must remain test-only and must never be reported as genuine-model accuracy. Explain schema migrations, data deletion, model-contract changes and deployment limitations in the PR. The industrial CI workflow repeats these checks.
 

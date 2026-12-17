@@ -71,13 +71,31 @@ def test_real_environment_template_generates_a_valid_industrial_configuration(
 
 
 def test_ci_has_backend_and_real_browser_gates_without_deployment_weights():
+    """The gates live in scripts/ci.sh and the workflow only calls the stages.
+
+    Both files are read: a job that stops calling its stage fails here, and so does a gate
+    deleted from the script. The workflow used to restate every command, which is how the two
+    copies drifted apart.
+    """
     workflow = yaml.safe_load((ROOT / ".github/workflows/industrial-ci.yml").read_text())
-    backend = "\n".join(step.get("run", "") for step in workflow["jobs"]["backend"]["steps"])
-    browser = "\n".join(step.get("run", "") for step in workflow["jobs"]["frontend"]["steps"])
-    assert "requirements/test.txt" in backend and "--cov-fail-under=75" in backend
-    assert "npm run build" in browser and "npm run test:e2e" in browser
-    assert "playwright install --with-deps chromium" in browser
-    assert "ppe_unified_best" not in backend  # no download/substitution in CI
+    pipeline = (ROOT / "scripts/ci.sh").read_text()
+
+    def runs(job: str) -> str:
+        return "\n".join(step.get("run", "") for step in workflow["jobs"][job]["steps"])
+
+    assert "scripts/ci.sh backend" in runs("backend")
+    assert "scripts/ci.sh postgres" in runs("postgres")
+    assert "scripts/ci.sh frontend" in runs("frontend")
+    assert "scripts/ci.sh docker" in runs("docker")
+    # No command is restated in the workflow: it names stages, not checks.
+    assert "pytest" not in runs("backend")
+    assert "npm run" not in runs("frontend")
+
+    assert "requirements/test.txt" in pipeline
+    assert "--cov-fail-under=75" in pipeline
+    assert "npm run build" in pipeline and "npm run test:e2e" in pipeline
+    assert "playwright install --with-deps chromium" in pipeline
+    assert "ppe_unified_best" not in pipeline  # no download/substitution in CI
 
 
 def test_http_only_production_install_has_no_dummy_rtsp_or_usb_capability(tmp_path, monkeypatch):

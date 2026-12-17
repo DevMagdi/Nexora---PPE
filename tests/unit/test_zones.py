@@ -136,7 +136,6 @@ def test_camera_mode_resolution() -> None:
         camera_mode([], "sometimes")
 
 
-@pytest.mark.anyio
 async def test_start_camera_forwards_zones_to_the_worker(monkeypatch) -> None:
     """The API passed zones in, and the worker never saw them: the zone was accepted,
     stored, and ignored. This pins the hand-off, which no unit test of apply_zones can."""

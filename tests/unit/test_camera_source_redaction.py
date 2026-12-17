@@ -7,7 +7,6 @@ camera is.
 
 from __future__ import annotations
 
-import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import create_access_token
@@ -43,7 +42,6 @@ def _headers(user: User) -> dict[str, str]:
     }
 
 
-@pytest.mark.anyio
 async def test_no_role_is_shown_credentials_in_a_camera_address(test_client, db_session) -> None:
     camera = await _camera_with_embedded_credentials(db_session)
 
@@ -58,7 +56,6 @@ async def test_no_role_is_shown_credentials_in_a_camera_address(test_client, db_
     assert camera.id
 
 
-@pytest.mark.anyio
 async def test_a_read_only_account_gets_the_same_redacted_address(test_client, db_session) -> None:
     await _camera_with_embedded_credentials(db_session)
     site = (await db_session.execute(select_site())).scalars().first()

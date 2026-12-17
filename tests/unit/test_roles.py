@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from app.core import roles
 
 
@@ -44,7 +42,6 @@ def test_every_role_has_a_label_a_person_recognises():
     assert all(roles.ROLE_LABELS[role].strip() for role in roles.ROLES)
 
 
-@pytest.mark.anyio
 async def test_a_contractor_account_without_a_site_is_refused(test_client, db_session) -> None:
     from app.db.models import Site
 
@@ -69,7 +66,6 @@ async def test_a_contractor_account_without_a_site_is_refused(test_client, db_se
     assert created.json()["site_id"] == site.id
 
 
-@pytest.mark.anyio
 async def test_an_hse_account_reads_reports_but_cannot_create_a_camera(
     test_client, db_session
 ) -> None:
@@ -113,7 +109,6 @@ async def test_an_hse_account_reads_reports_but_cannot_create_a_camera(
     assert camera.status_code == 403
 
 
-@pytest.mark.anyio
 async def test_a_confined_account_is_not_told_about_other_plants(test_client, db_session) -> None:
     """The site picker is a list of names, and a name is information."""
     from app.core.auth import create_access_token
@@ -153,7 +148,6 @@ async def test_a_confined_account_is_not_told_about_other_plants(test_client, db
     assert {row["name"] for row in everything.json()} == {"مصنعي", "مصنع آخر"}
 
 
-@pytest.mark.anyio
 async def test_the_server_names_every_role_and_says_which_may_be_assigned(test_client) -> None:
     """The screen carried two roles and its own Arabic while the server accepted six."""
     from app.core.roles import ROLE_LABELS, ROLES
@@ -170,7 +164,6 @@ async def test_the_server_names_every_role_and_says_which_may_be_assigned(test_c
     ]
 
 
-@pytest.mark.anyio
 async def test_the_role_catalogue_needs_a_signed_in_account(test_client) -> None:
     from app.core.auth import create_access_token
 
