@@ -7,6 +7,7 @@ import Modal from "@/components/Modal"
 import CameraForm from "@/cameras/CameraForm"
 import ZoneEditor from "@/cameras/ZoneEditor"
 import { CONNECTION_LABEL, SOURCE_LABEL, sourceIsBusy } from "@/cameras/sources"
+import { badgeState, badgeTone } from "@/cameras/health"
 import { getErrorMessage } from "@/lib/utils"
 import { confirmCameraView, deleteCamera, startCamera, stopCamera } from "@/lib/api"
 import { RULE_LABEL, cameraCount } from "@/lib/formatters"
@@ -17,6 +18,69 @@ const HEALTH_LABEL: Record<CameraHealthState, string> = {
   degraded: "تحتاج مراجعة",
   blind: "لا تبث فيديو",
   off: "متوقفة",
+}
+
+/** The badge takes the worse of the health snapshot and the connection state. */
+function HealthBadge({ camera }: { camera: Camera }) {
+  const state = badgeState(camera)
+  const label =
+    state && state !== "ok"
+      ? HEALTH_LABEL[state]
+      : (CONNECTION_LABEL[camera.connection_status] ?? (camera.is_running ? "متصلة" : "متوقفة"))
+  return (
+    <span className={`badge absolute start-4 top-4 ${badgeTone(camera, state)}`}>
+      <span className="status-dot" />
+      {label}
+    </span>
+  )
+}
+
+/** What the camera says about itself, in the same place the reasons are read. */
+function HealthNotice({
+  camera,
+  canOperate,
+  confirming,
+  onConfirmView,
+}: {
+  camera: Camera
+  canOperate: boolean
+  confirming: boolean
+  onConfirmView: (id: number) => void
+}) {
+  const state = badgeState(camera)
+  if (state === null || state === "ok") return null
+  // A camera the API is retrying has no health reason of its own, so the connection
+  // message stands in rather than leaving a heading with nothing under it.
+  const reasons = camera.health?.reasons.length
+    ? camera.health.reasons
+    : [CONNECTION_LABEL[camera.connection_status] ?? ""]
+  return (
+    <div
+      className={`mb-5 ${state === "blind" ? "notice notice-error" : "notice"}`}
+      role="status"
+    >
+      <p className="text-xs font-medium">{HEALTH_LABEL[state]}</p>
+      {reasons
+        .filter(Boolean)
+        .map((reason) => (
+          <p key={reason} className="mt-1.5 text-[11px] text-muted-foreground">
+            {reason}
+          </p>
+        ))}
+      {camera.zones_stale && canOperate && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="mt-3"
+          disabled={confirming}
+          onClick={() => onConfirmView(camera.id)}
+        >
+          {confirming && <Loader2 />}
+          الزوايا صحيحة — تأكيد
+        </Button>
+      )}
+    </div>
+  )
 }
 
 export default function CamerasPage({
@@ -123,23 +187,7 @@ export default function CamerasPage({
             <article key={camera.id} className="panel panel-hover overflow-hidden">
               <div className="camera-preview">
                 <Cctv />
-                <span
-                  className={`badge absolute start-4 top-4 ${
-                    camera.health?.state === "blind" || camera.connection_status === "error"
-                      ? "badge-danger"
-                      : camera.health?.state === "degraded"
-                        ? "badge-warning"
-                        : camera.is_running
-                          ? "badge-success"
-                          : ""
-                  }`}
-                >
-                  <span className="status-dot" />
-                  {camera.health && camera.health.state !== "ok"
-                    ? HEALTH_LABEL[camera.health.state]
-                    : (CONNECTION_LABEL[camera.connection_status] ??
-                      (camera.is_running ? "متصلة" : "متوقفة"))}
-                </span>
+                <HealthBadge camera={camera} />
                 <span className="latin absolute bottom-4 end-4 text-[9px] text-muted-foreground">
                   CAM-{String(camera.id).padStart(3, "0")}
                 </span>
@@ -176,31 +224,12 @@ export default function CamerasPage({
                     {camera.last_error}
                   </p>
                 )}
-                {camera.health && camera.health.state !== "ok" && (
-                  <div
-                    className={`mb-5 ${camera.health.state === "blind" ? "notice notice-error" : "notice"}`}
-                    role="status"
-                  >
-                    <p className="text-xs font-medium">{HEALTH_LABEL[camera.health.state]}</p>
-                    {camera.health.reasons.map((reason) => (
-                      <p key={reason} className="mt-1.5 text-[11px] text-muted-foreground">
-                        {reason}
-                      </p>
-                    ))}
-                    {camera.zones_stale && canOperate && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="mt-3"
-                        disabled={confirmView.isPending}
-                        onClick={() => confirmView.mutate(camera.id)}
-                      >
-                        {confirmView.isPending && <Loader2 />}
-                        الزوايا صحيحة — تأكيد
-                      </Button>
-                    )}
-                  </div>
-                )}
+                <HealthNotice
+                  camera={camera}
+                  canOperate={canOperate}
+                  confirming={confirmView.isPending}
+                  onConfirmView={(id) => confirmView.mutate(id)}
+                />
                 {camera.source_type === "usb" && (
                   <p className="source-help mb-5">
                     USB محلي — تطوير وتجربة فقط، غير مسموح للإنتاج.

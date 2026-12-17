@@ -674,9 +674,7 @@ def test_the_health_reasons_quote_the_numbers_the_camera_actually_measured():
 
     # A different stream produces different numbers, which is only possible if the
     # sentence reads the value instead of carrying one.
-    other = HealthTracker(
-        2, stale_seconds=20, min_width=960, min_height=540, drift_warn_seconds=60
-    )
+    other = HealthTracker(2, stale_seconds=20, min_width=960, min_height=540, drift_warn_seconds=60)
     other.note_frame(0.0, 704, 480)
     other_reasons = " ".join(other.snapshot(0.5)["reasons"])
     assert "704×480" in other_reasons and "640×360" not in other_reasons
@@ -691,3 +689,73 @@ def test_a_blind_camera_states_how_long_it_has_been_silent():
     reasons = " ".join(tracker.snapshot(200.0)["reasons"])
     # 200 seconds is 3 دقائق و20 ثانية, from the measured age.
     assert "3 دقائق و20 ثانية" in reasons
+
+
+# ---------------------------------------------------------------------------
+# One staleness threshold: health and the running check read the same number
+# ---------------------------------------------------------------------------
+
+
+class _NoDetector:
+    def detect(self, frame) -> list:
+        return []
+
+
+def _entry_with_cadence(interval: float):
+    from app.camera.manager import CameraManager, _CameraEntry
+
+    entry = _CameraEntry(camera_id=1, source=None)
+    entry.frame_interval_seconds = interval
+    entry.health = HealthTracker(
+        1,
+        stale_seconds=settings.CAMERA_FRAME_STALE_SECONDS,
+        min_width=960,
+        min_height=540,
+        drift_warn_seconds=60,
+    )
+    CameraManager._sync_health_threshold(entry)
+    return entry, CameraManager
+
+
+def test_there_is_only_one_staleness_threshold():
+    """Two thresholds with different scales were the whole defect; the second is gone."""
+    assert not hasattr(settings, "CAMERA_HEALTH_STALE_SECONDS")
+
+
+@pytest.mark.parametrize("interval", [0.0, 4.0, 20.0, 45.0])
+def test_a_camera_never_reads_ok_past_its_own_running_threshold(interval):
+    entry, manager = _entry_with_cadence(interval)
+    threshold = manager._stale_after(entry)
+    assert entry.health.stale_seconds == threshold
+    entry.health.note_frame(1000.0, 1920, 1080)
+    # The transition happens exactly where the running check gives up on the camera.
+    assert entry.health.state(1000.0 + threshold - 0.1) == "ok"
+    assert entry.health.state(1000.0 + threshold + 0.1) == "blind"
+
+
+def test_a_slow_camera_is_not_called_blind_while_it_is_still_on_time():
+    entry, manager = _entry_with_cadence(20.0)
+    entry.health.note_frame(1000.0, 1920, 1080)
+    # A frame every 20 seconds is on time. The old fixed 20-second health threshold called
+    # that blind while the running check still called the camera running.
+    assert manager._stale_after(entry) == 60.0
+    assert entry.health.state(1025.0) == "ok"
+
+
+def test_the_api_snapshot_judges_silence_with_the_running_threshold():
+    import time as _time
+
+    from app.camera.manager import CameraManager, _CameraEntry
+
+    manager = CameraManager(_NoDetector())
+    entry = _CameraEntry(camera_id=9, source=None)
+    entry.frame_interval_seconds = 20.0
+    entry.health = HealthTracker(
+        9, stale_seconds=20, min_width=960, min_height=540, drift_warn_seconds=60
+    )
+    manager._entries[9] = entry
+
+    entry.health.note_frame(_time.monotonic() - 25.0, 1920, 1080)
+    assert manager.camera_health(9)["state"] == "ok"
+    entry.health.note_frame(_time.monotonic() - 65.0, 1920, 1080)
+    assert manager.camera_health(9)["state"] == "blind"

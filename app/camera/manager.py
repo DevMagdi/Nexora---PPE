@@ -431,7 +431,9 @@ class CameraManager:
                 probe_uri=probe_uri or source_uri,
                 health=HealthTracker(
                     camera_id,
-                    stale_seconds=settings.CAMERA_HEALTH_STALE_SECONDS,
+                    # The floor only: every read below syncs this to the same per-camera
+                    # number is_running uses, so the two cannot disagree.
+                    stale_seconds=settings.CAMERA_FRAME_STALE_SECONDS,
                     min_width=settings.STREAM_MIN_WIDTH,
                     min_height=settings.STREAM_MIN_HEIGHT,
                     drift_warn_seconds=settings.CLOCK_DRIFT_WARN_SECONDS,
@@ -687,9 +689,26 @@ class CameraManager:
         payload = encode_thumbnail(entry.view_thumb)
         entry.view_ref = entry.view_thumb
         entry.view_baseline_frames = 0
-        entry.view_check_at = time.monotonic()
+        # Check the very next frame instead of waiting a full interval. The reference was
+        # taken from a view that has already settled, so a camera that is pointed
+        # somewhere else is caught now rather than up to 30 seconds from now, which is
+        # what left a fresh camera unprotected for the first minute after it opened.
+        entry.view_check_at = 0.0
         await self._save_view_reference(entry.camera_id, payload)
         logger.info("Camera %d view reference stored", entry.camera_id)
+
+    @staticmethod
+    def _note_frames_resumed(entry: _CameraEntry) -> None:
+        """Frames are arriving again: check the view on this frame, not a tick later.
+
+        A camera that was knocked loose while its stream was down is exactly the case
+        this guard exists for, and waiting for the next interval left it unprotected for
+        up to a minute after every reconnect. The interval between checks is unchanged:
+        shortening it buys false flags from forklifts, lamp banks and sunrise, and every
+        false flag stops violations counting until a person confirms the view.
+        """
+        entry.view_check_at = 0.0
+        entry.view_change_streak = 0
 
     @staticmethod
     async def _save_view_reference(camera_id: int, payload: bytes) -> None:
@@ -731,7 +750,9 @@ class CameraManager:
         payload = encode_thumbnail(entry.view_thumb)
         entry.view_ref = entry.view_thumb
         entry.view_change_streak = 0
-        entry.view_check_at = time.monotonic()
+        # Same reasoning as the first baseline: the reference is the current view, so the
+        # next frame can be judged immediately.
+        entry.view_check_at = 0.0
         events = entry.health.confirm_view()
         await self._save_view_reference(camera_id, payload)
         await self._announce_health(entry, events)
@@ -742,6 +763,7 @@ class CameraManager:
         entry = self._entries.get(camera_id)
         if entry is None or entry.health is None:
             return None
+        self._sync_health_threshold(entry)
         return entry.health.snapshot(time.monotonic())
 
     async def _announce_health(self, entry: _CameraEntry, events: list[HealthEvent]) -> None:
@@ -786,6 +808,7 @@ class CameraManager:
                 try:
                     if entry.health is None:
                         continue
+                    self._sync_health_threshold(entry)
                     events = entry.health.check(now)
                     if events:
                         await self._announce_health(entry, events)
@@ -1008,6 +1031,7 @@ class CameraManager:
                     or entry.reconnect_attempts
                     or entry.recovery_attempts
                 ):
+                    self._note_frames_resumed(entry)
                     if entry.consecutive_read_failures:
                         logger.info(
                             "Camera %d recovered frame input after %d failed read(s)",
@@ -1305,6 +1329,18 @@ class CameraManager:
         if interval <= 0:
             return base
         return min(settings.CAMERA_FRAME_STALE_CAP_SECONDS, max(base, 3 * interval))
+
+    @staticmethod
+    def _sync_health_threshold(entry: _CameraEntry) -> None:
+        """Health judges silence with the same number the running check uses.
+
+        Health kept its own fixed threshold while is_running followed the camera's own
+        cadence, so the two disagreed in both directions: a window where the API said
+        retrying and the badge said ok, and a slow camera called blind while it was still
+        delivering frames on time. One number, read from one place.
+        """
+        if entry.health is not None:
+            entry.health.stale_seconds = CameraManager._stale_after(entry)
 
     def active_count(self) -> int:
         return sum(1 for cid in self._entries if self.is_running(cid))

@@ -239,8 +239,16 @@ class Settings(BaseSettings):
     # Camera health. A camera that goes blind must say so instead of leaving a calm
     # dashboard behind, so the manager checks every camera on this cadence.
     CAMERA_HEALTH_INTERVAL_SECONDS: float = Field(default=15.0, gt=0, le=300)
-    # No frame for this long is reported as "not broadcasting", not as a healthy camera.
-    CAMERA_HEALTH_STALE_SECONDS: float = Field(default=20.0, gt=0, le=3600)
+    # There is deliberately one staleness threshold, not two. Health used to keep its own
+    # fixed one (CAMERA_HEALTH_STALE_SECONDS=20s) while the running check followed each
+    # camera's own cadence, so the two disagreed in both directions: a 5-20 second window
+    # where the API called a camera retrying and its badge still said ok, and a slow
+    # camera declared blind at 20s while it was still delivering a frame every 20s.
+    # Health now reads the same per-camera number the running check uses:
+    # max(CAMERA_FRAME_STALE_SECONDS, 3 x the camera's frame interval), capped by
+    # CAMERA_FRAME_STALE_CAP_SECONDS. A deployment that set the old variable sets
+    # CAMERA_FRAME_STALE_SECONDS instead; the old name is gone rather than left behind as
+    # a variable that does nothing.
     # A work zone is only meaningful if the camera still points where it did. The guard
     # compares the live view with a stored reference; a material change flags the zones
     # for confirmation instead of scoring against stale geometry.
