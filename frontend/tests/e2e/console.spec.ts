@@ -256,7 +256,12 @@ test("live stream controls display returned frames and stop without fabricating 
   await expect(page.getByRole("heading", { name: "مصدر المراقبة متوقف" })).toBeVisible()
   await page.getByRole("button", { name: "تشغيل المصدر" }).click()
   await expect(page.getByRole("img", { name: "بث مباشر من بوابة خط الإنتاج" })).toBeVisible()
-  await expect(page.getByText("مباشر", { exact: true })).toBeVisible()
+  // The badge is per camera, so the page-wide text would match one per running camera. Scoped to
+  // the panel of the camera this test started.
+  const livePanel = page
+    .locator("section.panel")
+    .filter({ has: page.getByRole("heading", { name: "بوابة خط الإنتاج" }) })
+  await expect(livePanel.getByText("مباشر", { exact: true })).toBeVisible()
   await page.getByRole("button", { name: "إيقاف البث" }).click()
   await expect(page.getByRole("heading", { name: "مصدر المراقبة متوقف" })).toBeVisible()
   await expect(page.getByRole("img", { name: /بث مباشر/ })).toHaveCount(0)
@@ -316,7 +321,13 @@ test("missing negative Vest is display-only without hiding positive vest detecti
   const vest = page.getByRole("checkbox", { name: /سترة عاكسة/ })
   await expect(vest).toBeEnabled()
   await expect(vest).toBeChecked()
-  await expect(page.getByText("عرض فقط", { exact: true })).toBeVisible()
+  // The label belongs to the vest's own row, not to the page: four classes are display-only on
+  // this screen, so a page-wide getByText matches four spans and Playwright refuses it. Scoping to
+  // the row keeps the assertion about which class carries the label, which is the point of the test.
+  const vestRow = page
+    .locator("label")
+    .filter({ has: page.getByRole("checkbox", { name: /سترة عاكسة/ }) })
+  await expect(vestRow.getByText("عرض فقط", { exact: true })).toBeVisible()
   await page
     .getByLabel("اختر صورة من موقع العمل")
     .setInputFiles({ name: "vest.png", mimeType: "image/png", buffer: IMAGE })
@@ -328,6 +339,10 @@ test("missing negative Vest is display-only without hiding positive vest detecti
   await expect(page.locator(".badge").filter({ hasText: "91%" })).toContainText("سترة عاكسة")
   await navigate(page, "إدارة الكاميرات")
   await page.getByRole("button", { name: "إضافة كاميرا", exact: true }).click()
-  await expect(page.getByRole("dialog").getByRole("checkbox", { name: /سترة عاكسة/ })).toBeEnabled()
-  await expect(page.getByRole("dialog").getByText("عرض فقط", { exact: true })).toBeVisible()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog.getByRole("checkbox", { name: /سترة عاكسة/ })).toBeEnabled()
+  const dialogVestRow = dialog
+    .locator("label")
+    .filter({ has: page.getByRole("checkbox", { name: /سترة عاكسة/ }) })
+  await expect(dialogVestRow.getByText("عرض فقط", { exact: true })).toBeVisible()
 })
