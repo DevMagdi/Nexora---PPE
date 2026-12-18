@@ -41,6 +41,8 @@ export function AlertFailureNotice({ summary }: { summary: AlertFailureSummary }
   } = summary
   const { last_7_days: lastWeek, previous_7_days: previousWeek } = summary
   const gate = summary.zone_gate ?? []
+  const suppressed = summary.suppressed ?? []
+  const suppressedByReason = summary.suppressed_by_reason ?? {}
 
   // No configured channel is the worst state there is: nothing reaches anyone, and a calm screen
   // would say the site is fine. It is stated first and on its own.
@@ -59,8 +61,8 @@ export function AlertFailureNotice({ summary }: { summary: AlertFailureSummary }
   }
 
   const hasFailures = lastWeek > 0 || recent.length > 0
-  // Nothing was lost and nothing was gated: there is no panel to show.
-  if (!hasFailures && gate.length === 0) return null
+  // Nothing was lost, nothing was gated and nothing was held back: no panel to show.
+  if (!hasFailures && gate.length === 0 && suppressed.length === 0) return null
 
   const worse = previousWeek === 0 ? lastWeek > 0 : lastWeek > previousWeek
 
@@ -126,6 +128,39 @@ export function AlertFailureNotice({ summary }: { summary: AlertFailureSummary }
               </p>
               <ul className="mt-2 space-y-1 text-[11px]">
                 {gate.map((row) => (
+                  <li key={row.camera} className="flex flex-wrap items-baseline gap-x-3">
+                    <span className="font-medium">{row.camera}</span>
+                    <span className="text-muted-foreground">
+                      آخر ساعة <span className="latin text-foreground">{num(row.last_hour)}</span>
+                    </span>
+                    <span className="text-muted-foreground">
+                      آخر 24 ساعة <span className="latin text-foreground">{num(row.last_day)}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {suppressed.length > 0 && (
+            <div
+              className={
+                hasFailures || gate.length > 0 ? "mt-3 border-t border-border pt-3" : undefined
+              }
+            >
+              <p className="text-xs font-medium">تنبيهات حقيقية لم تُرسل بقرار من قواعد التكرار</p>
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                رصدها النظام كمخالفة، لكن الـcooldown أو الـrearm منعا إرسالها. ليست تنبيهات
+                مُسلَّمة، وليست أعطالًا في القناة: قرار ألا نقول، مكتوب هنا بدل أن يبدو ليلًا هادئًا.
+                {(suppressedByReason.cooldown ?? 0) + (suppressedByReason.rearm ?? 0) > 0 && (
+                  <>
+                    {" "}
+                    آخر 24 ساعة: {num(suppressedByReason.cooldown ?? 0)} بسبب الـcooldown و
+                    {num(suppressedByReason.rearm ?? 0)} بسبب الـrearm.
+                  </>
+                )}
+              </p>
+              <ul className="mt-2 space-y-1 text-[11px]">
+                {suppressed.map((row) => (
                   <li key={row.camera} className="flex flex-wrap items-baseline gap-x-3">
                     <span className="font-medium">{row.camera}</span>
                     <span className="text-muted-foreground">

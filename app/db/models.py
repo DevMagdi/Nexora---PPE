@@ -300,3 +300,37 @@ class ZoneGateDrop(Base):
     dropped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     camera: Mapped[Camera] = relationship("Camera")
+
+
+class AlertSuppression(Base):
+    """Alerts the repeat rules held back, counted per camera, rule, reason and minute.
+
+    A cooldown or a rearm window is a decision not to tell anyone, and until now nothing
+    recorded it: a supervisor looking at a quiet night could not tell "nothing happened" from
+    "we decided not to tell you". A suppressed alert is not a delivered one and is never
+    counted as one; this table is the separate, honest count.
+    """
+
+    __tablename__ = "alert_suppressions"
+    __table_args__ = (
+        UniqueConstraint(
+            "camera_id",
+            "rule",
+            "reason",
+            "bucket",
+            name="uq_alert_suppressions_camera_rule_reason_bucket",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    camera_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The PPE rule the alert was for, in the product's own vocabulary: helmet, vest, gloves...
+    rule: Mapped[str] = mapped_column(String(50), nullable=False)
+    # Why it was held back: "cooldown" or "rearm".
+    reason: Mapped[str] = mapped_column(String(20), nullable=False)
+    bucket: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    suppressed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    camera: Mapped[Camera] = relationship("Camera")

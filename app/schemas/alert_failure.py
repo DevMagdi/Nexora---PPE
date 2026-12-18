@@ -45,6 +45,20 @@ class AlertFailureSummary(BaseModel):
     # failure of geometry. It belongs on this panel because an operator looking for missing
     # alerts has to be able to tell "the camera sees nothing" from "the zone covers nothing".
     zone_gate: list[ZoneGateDrops] = []
+    # Per camera, alerts the cooldown or the rearm window held back. Not a failure of delivery
+    # and not a delivered alert: a decision not to tell anyone, which a quiet screen must not
+    # be able to hide. Counted separately from every delivered total.
+    suppressed: list[SuppressedAlerts] = []
+    # Suppressed alerts by reason in the last day: which rule held them back.
+    suppressed_by_reason: dict[str, int] = {}
+
+
+class SuppressedAlerts(BaseModel):
+    """Alerts one camera's repeat rules held back, counted rather than silent."""
+
+    camera: str
+    last_hour: int
+    last_day: int
 
 
 class ZoneGateDrops(BaseModel):

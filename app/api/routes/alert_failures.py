@@ -16,11 +16,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.alerts.channels import channel_label, delivery_state
 from app.alerts.reasons import HANDLER_FAILED
 from app.api.deps import apply_site_scope
+from app.alerts.suppression import suppression_counts, suppression_reasons
 from app.camera.zone_gate import zone_gate_counts
 from app.core.auth import require_capability
 from app.db.models import AlertLog, Camera, User, Violation
 from app.db.session import get_db
-from app.schemas.alert_failure import AlertFailure, AlertFailureSummary, ZoneGateDrops
+from app.schemas.alert_failure import (
+    AlertFailure,
+    AlertFailureSummary,
+    SuppressedAlerts,
+    ZoneGateDrops,
+)
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
 
@@ -76,6 +82,20 @@ async def alert_failures(
         for camera in cameras
         if gate_counts.get(camera.id, {}).get("last_day", 0)
     ]
+
+    # Alerts the repeat rules held back, per camera: a decision, not a delivery.
+    camera_ids = [camera.id for camera in cameras]
+    held_counts = await suppression_counts(db, camera_ids)
+    suppressed = [
+        SuppressedAlerts(
+            camera=camera.name,
+            last_hour=held_counts.get(camera.id, {}).get("last_hour", 0),
+            last_day=held_counts.get(camera.id, {}).get("last_day", 0),
+        )
+        for camera in cameras
+        if held_counts.get(camera.id, {}).get("last_day", 0)
+    ]
+    suppressed_by_reason = await suppression_reasons(db, camera_ids)
 
     last_week = await db.scalar(_count(week_ago))
     previous_week = await db.scalar(_count(two_weeks_ago, week_ago))
@@ -134,5 +154,7 @@ async def alert_failures(
         ],
         by_handler=by_handler,
         zone_gate=zone_gate,
+        suppressed=suppressed,
+        suppressed_by_reason=suppressed_by_reason,
         unattributed_count=unattributed,
     )
