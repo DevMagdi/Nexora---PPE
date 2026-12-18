@@ -36,7 +36,7 @@ from app.core.inference_queue import InferenceQueue
 from app.core.logging import get_logger
 from app.core.ppe import canonical_class_name, display_classes, sanitize_enabled_classes
 from app.core.violation_checker import ViolationChecker, apply_persist_floor
-from app.core.zones import Zone, apply_zones, normalize_polygon, owning_person
+from app.core.zones import Zone, apply_zones, dropped_by_gate, normalize_polygon, owning_person
 from app.db.repository import record_alert_log, record_health_event, save_violation
 
 logger = get_logger(__name__)
@@ -98,6 +98,10 @@ class _CameraEntry:
     view_ref: object | None = None
     view_thumb: object | None = None
     view_check_at: float = 0.0
+    # PPE detections the zone gate discarded since the last database write, and when that
+    # write last happened. The count is what makes a badly drawn zone visible on screen.
+    gate_drop_buffer: int = 0
+    gate_drop_flushed_at: float = 0.0
     view_baseline_frames: int = 0
     view_change_streak: int = 0
     clock_probe_at: float = 0.0
@@ -730,6 +734,51 @@ class CameraManager:
     # Camera health: blind, moved, or lying about the time
     # ------------------------------------------------------------------
 
+    async def _record_zone_gate_drops(self, entry: _CameraEntry, dropped: int) -> None:
+        """Count the alerts the zone gate threw away, per camera and per minute.
+
+        Written at most every five seconds so a camera at two frames a second does not turn
+        into a database writer. Never raises: a counting failure must not stop the frame loop,
+        and the number is diagnostic, not an alert.
+        """
+        entry.gate_drop_buffer += dropped
+        now = time.monotonic()
+        if now - entry.gate_drop_flushed_at < 5.0:
+            return
+        pending, entry.gate_drop_buffer = entry.gate_drop_buffer, 0
+        entry.gate_drop_flushed_at = now
+        if pending <= 0:
+            return
+        bucket = datetime.now(UTC).replace(second=0, microsecond=0, tzinfo=None)
+        try:
+            from sqlalchemy import select
+
+            from app.db.models import ZoneGateDrop
+            from app.db.session import AsyncSessionLocal
+
+            async with AsyncSessionLocal() as session:
+                row = (
+                    await session.execute(
+                        select(ZoneGateDrop).where(
+                            ZoneGateDrop.camera_id == entry.camera_id,
+                            ZoneGateDrop.bucket == bucket,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if row is None:
+                    session.add(
+                        ZoneGateDrop(camera_id=entry.camera_id, bucket=bucket, dropped=pending)
+                    )
+                else:
+                    row.dropped = row.dropped + pending
+                await session.commit()
+        except Exception as exc:
+            logger.warning(
+                "Camera %d zone-gate drop count not saved (%s); continuing",
+                entry.camera_id,
+                type(exc).__name__,
+            )
+
     async def _note_visibility(self, entry: _CameraEntry, detections: list) -> None:
         """Feed the honesty layer, before the gate drops the evidence.
 
@@ -1116,6 +1165,9 @@ class CameraManager:
                 entry.zone_mode,
                 entry.zone_gate_mode,
             )
+            dropped = dropped_by_gate(raw_detections, detections)
+            if dropped:
+                await self._record_zone_gate_drops(entry, dropped)
             await self._note_visibility(entry, raw_detections)
             display_detections = self._filter_detections_for_display(
                 entry.enabled_classes, detections

@@ -279,3 +279,18 @@ def apply_zones(
         detection.zone = containing[0].name or None
         kept.append(detection)
     return kept
+
+
+def dropped_by_gate(raw_detections, kept_detections) -> int:
+    """How many negative-class detections the gate discarded in this frame.
+
+    apply_zones keeps the objects it accepts and drops the rest, so identity is the
+    cheapest honest way to count what it threw away. This number is the only trace that
+    an alert existed and was discarded, and it is what makes a badly drawn zone visible.
+    """
+    kept = {id(detection) for detection in kept_detections}
+    return sum(
+        1
+        for detection in raw_detections
+        if detection.class_name.upper().startswith("NO-") and id(detection) not in kept
+    )

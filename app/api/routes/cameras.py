@@ -23,6 +23,7 @@ from app.camera.source_security import (
     validate_onvif_device_uri,
 )
 from app.camera.types import NETWORK_TYPES, RTSP_TYPES
+from app.camera.zone_gate import zone_gate_counts
 from app.core.auth import get_current_user, require_capability
 from app.core.model_status import rules_the_checkpoint_cannot_alert
 from app.core.ppe import sanitize_enabled_classes
@@ -74,6 +75,9 @@ def _to_response(cam: Camera, manager: CameraManager, detector=None) -> CameraRe
             "health",
             "zones_stale",
             "rules_the_checkpoint_cannot_raise",
+            # Filled from zone_gate_drops by the route that has a session, not from the row.
+            "zone_gate_dropped_last_hour",
+            "zone_gate_dropped_last_day",
         }
     }
     # Stated on every response, not only on the one that saved the camera: a reload has to
@@ -299,7 +303,15 @@ async def list_cameras(
     cameras = result.scalars().all()
     manager: CameraManager = get_camera_manager(request)
     detector = getattr(request.app.state, "detector", None)
-    return [_to_response(cam, manager, detector) for cam in cameras]
+    counts = await zone_gate_counts(db, [cam.id for cam in cameras])
+    responses = []
+    for cam in cameras:
+        response = _to_response(cam, manager, detector)
+        camera_counts = counts.get(cam.id) or {}
+        response.zone_gate_dropped_last_hour = camera_counts.get("last_hour", 0)
+        response.zone_gate_dropped_last_day = camera_counts.get("last_day", 0)
+        responses.append(response)
+    return responses
 
 
 @router.post("", response_model=CameraResponse, status_code=201)
@@ -343,9 +355,13 @@ async def get_camera(
     if cam is None:
         raise HTTPException(status_code=404, detail="Camera not found")
     require_visible_camera(cam, user)
-    return _to_response(
+    response = _to_response(
         cam, get_camera_manager(request), getattr(request.app.state, "detector", None)
     )
+    camera_counts = (await zone_gate_counts(db, [cam.id])).get(cam.id) or {}
+    response.zone_gate_dropped_last_hour = camera_counts.get("last_hour", 0)
+    response.zone_gate_dropped_last_day = camera_counts.get("last_day", 0)
+    return response
 
 
 @router.put("/{camera_id}", response_model=CameraResponse)

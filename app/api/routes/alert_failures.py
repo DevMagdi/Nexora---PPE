@@ -15,10 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.alerts.channels import channel_label, delivery_state
 from app.alerts.reasons import HANDLER_FAILED
+from app.api.deps import apply_site_scope
+from app.camera.zone_gate import zone_gate_counts
 from app.core.auth import require_capability
 from app.db.models import AlertLog, Camera, User, Violation
 from app.db.session import get_db
-from app.schemas.alert_failure import AlertFailure, AlertFailureSummary
+from app.schemas.alert_failure import AlertFailure, AlertFailureSummary, ZoneGateDrops
 
 router = APIRouter(prefix="/alerts", tags=["alerts"])
 
@@ -61,6 +63,19 @@ async def alert_failures(
         if until is not None:
             query = query.where(AlertLog.sent_at < until)
         return _confine(query)
+
+    # Alerts the zone gate discarded, per camera: geometry, not delivery.
+    cameras = (await db.execute(apply_site_scope(select(Camera), user))).scalars().all()
+    gate_counts = await zone_gate_counts(db, [camera.id for camera in cameras])
+    zone_gate = [
+        ZoneGateDrops(
+            camera=camera.name,
+            last_hour=gate_counts.get(camera.id, {}).get("last_hour", 0),
+            last_day=gate_counts.get(camera.id, {}).get("last_day", 0),
+        )
+        for camera in cameras
+        if gate_counts.get(camera.id, {}).get("last_day", 0)
+    ]
 
     last_week = await db.scalar(_count(week_ago))
     previous_week = await db.scalar(_count(two_weeks_ago, week_ago))
@@ -118,5 +133,6 @@ async def alert_failures(
             for log, name in rows
         ],
         by_handler=by_handler,
+        zone_gate=zone_gate,
         unattributed_count=unattributed,
     )

@@ -275,3 +275,28 @@ class CameraHealthEvent(Base):
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     camera: Mapped[Camera] = relationship("Camera")
+
+
+class ZoneGateDrop(Base):
+    """PPE detections the work-zone gate discarded, counted so the drop is visible.
+
+    A worker whose ground point falls outside every work zone raises nothing, and until now
+    nothing anywhere said so: the camera looked calm and an operator could only conclude it
+    saw nothing. One row per camera per minute, so a screen can say "37 dropped in the last
+    hour" and the operator's next action is to look at their zone rather than at the camera.
+    """
+
+    __tablename__ = "zone_gate_drops"
+    __table_args__ = (
+        UniqueConstraint("camera_id", "bucket", name="uq_zone_gate_drops_camera_bucket"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    camera_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The minute the drops happened in, UTC, truncated to the minute.
+    bucket: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    dropped: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    camera: Mapped[Camera] = relationship("Camera")

@@ -41,3 +41,15 @@ class AlertFailureSummary(BaseModel):
     # Failures recorded before a violation existed carry no site, so a confined account sees
     # them too; the panel says so rather than leaving the reader guessing.
     unattributed_count: int = 0
+    # Per camera, PPE detections the zone gate threw away. Not a failure of delivery: a
+    # failure of geometry. It belongs on this panel because an operator looking for missing
+    # alerts has to be able to tell "the camera sees nothing" from "the zone covers nothing".
+    zone_gate: list[ZoneGateDrops] = []
+
+
+class ZoneGateDrops(BaseModel):
+    """Alerts one camera's work-zone gate discarded, counted rather than silent."""
+
+    camera: str
+    last_hour: int
+    last_day: int

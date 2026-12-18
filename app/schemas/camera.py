@@ -132,6 +132,11 @@ class CameraResponse(BaseModel):
     # True while a detected view change means the drawn zones need a person to confirm
     # them before violations count again.
     zones_stale: bool = False
+    # PPE detections this camera's work-zone gate discarded in the last hour and the last
+    # day. A camera that sees a worker and drops every alert because the drawn zone does
+    # not cover him reads as calm; this is how the operator finds out it was the zone.
+    zone_gate_dropped_last_hour: int = 0
+    zone_gate_dropped_last_day: int = 0
     # Enabled rules these weights can never raise, because the loaded checkpoint emits no
     # class for them. Accepted, never refused: a site may keep a rule set for the checkpoint
     # it installs later. Silence is what is not allowed - a rule that can never fire reads
