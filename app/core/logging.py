@@ -3,6 +3,8 @@ from __future__ import annotations
 import logging
 import sys
 
+from app.core.log_redaction import RedactSecretsFilter, install_secret_filter
+
 
 def get_logger(name: str) -> logging.Logger:
     logger = logging.getLogger(name)
@@ -15,6 +17,8 @@ def get_logger(name: str) -> logging.Logger:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
     handler.setFormatter(formatter)
+    # This logger does not propagate, so its records never reach the root handler's filter.
+    handler.addFilter(RedactSecretsFilter())
     logger.addHandler(handler)
     logger.propagate = False
     return logger
@@ -27,3 +31,7 @@ def configure_root_logger(level: str = "INFO") -> None:
         datefmt="%Y-%m-%d %H:%M:%S",
         stream=sys.stdout,
     )
+    # The HTTP client logs the full request line at INFO, and a Telegram bot token, an RTSP
+    # password or a webhook secret can be part of that line. Redact rather than silence: the
+    # call still shows up in the log, without the credential that makes it usable.
+    install_secret_filter()
