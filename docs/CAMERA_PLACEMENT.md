@@ -148,22 +148,17 @@ carry it:
 The rule of thumb: **the event must last at least the window plus one frame interval**, and
 the first frame that sees it has to land early in the event.
 
-Measured on a CPU-only box with a 960x540 stream: a median of **1012 ms per frame** (206
-frames, one 8 s outlier while the model loaded), so about one frame per second. Replaying the
-same nine-second scene through the product's own detector and checker:
+This is a limit of the rule, not an explanation for any particular silence. A camera that
+raises nothing at all is more often muted than slow: check its health on the console before
+blaming the window, and read the next section.
 
-- first frame of the scene at 0.2 s: the window reached 8.59 s and the alert fired at 8.6 s;
-- first frame at 1.5 s: the window peaked at 7.17 s, the scene ended, and nothing fired;
-- at a faster replay the window reached exactly 8.00 s on the last detection in the scene and
-  the next frame lost the class, so it still did not fire.
+What to do about it:
 
-Two consequences for a site:
-
-- **A worker who is out of a helmet for ten seconds may never alert on a one-frame-per-second
-  box**, while the same worker out of a helmet for a minute always will. If the site cares
-  about short events, the answer is a faster pipeline (a GPU, a smaller model, a smaller
-  stream) before it is a shorter window, because shortening the window trades away exactly
-  the protection against false positives that this rule provides.
+- **A worker who is out of a helmet for a few seconds may never alert on a slow box**, while
+  the same worker out of a helmet for a minute always will. If the site cares about short
+  events, the answer is a faster pipeline (a GPU, a smaller model, a smaller stream) before it
+  is a shorter window, because shortening the window trades away exactly the protection
+  against false positives that this rule provides.
 - **The cooldown is separate and also matters.** After an alert, the same rule on the same
   camera stays quiet for 60 seconds (`ALERT_COOLDOWN_SECONDS`), even if the second event is a
   different worker. A supervisor who expects two events in a minute will see one.
@@ -171,6 +166,30 @@ Two consequences for a site:
 State both numbers at handover: the frame rate the installation actually achieves, and the
 window in force. A window nobody matched to the frame rate is a promise the system cannot
 keep.
+
+## A view that changes this much mutes the camera
+
+The product stores a reference of each camera's view and compares the live picture with it.
+When the view changes enough - by default 40% of the frame's blocks, on two consecutive
+checks (`VIEW_GUARD_CHANGE_THRESHOLD`, `VIEW_GUARD_CONSECUTIVE_CHECKS`) - the camera is marked
+**degraded**, the console says in Arabic that the angle changed and the drawn zones need
+confirming, and **violations stop counting on that camera until a person confirms the view**.
+
+That is the right behaviour for the case it was built for: a camera knocked sideways, a lens
+covered, a stand walked into. Until someone looks, the zones no longer describe where people
+stand, and an alert drawn from them would be a claim about an area nobody checked.
+
+It also means a silent camera is not always a blind one. Before a site reports "it sees
+nothing":
+
+- Open the camera on the console and read its health line. Degraded with an angle reason means
+  the camera is seeing fine and counting nothing.
+- Look at the picture. If the camera was moved, re-aim it and draw the zones again; if it was
+  not, confirm the view, and counting resumes immediately.
+- Ask whether the view changes by design: a PTZ that pans, or a stream that switches between
+  several scenes, will trip this guard repeatedly and stay muted. Those cameras need the guard
+  turned off for them (`VIEW_GUARD_ENABLED`), and that decision belongs to whoever owns the
+  camera, because it removes a real protection.
 
 ## Lens and distance
 
