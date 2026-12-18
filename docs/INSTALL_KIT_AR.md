@@ -1,0 +1,281 @@
+# حزمة تركيب موقع — Mantik PPE
+
+هذه هي القائمة اللي بتمشي عليها من سيرفر فاضي إلى خدمة شغالة على موقع عميل، ومنها إلى كاميرا
+حقيقية بحدث مسجّل، وتنتهي بسجل تسليم. مكتوبة بترتيب التنفيذ: كل خطوة ليها أمر، ونتيجة متوقعة،
+وشرط توقف.
+
+**اقرأ ده قبل أي حاجة:** المسار (أ) هو اللي اتنفّذ فعليًا واتجرّب من الصفر في بيئة نضيفة،
+وسجله في `docs/install-kit/DRY_RUN.md`. المسار (ب) مكتوب وموصوف فقط، و**لم يُنفَّذ** في هذه
+البيئة لأنها لا تشغّل Docker. اللي بيوقّع على الحزمة لازم يعرف الفرق ده قبل ما يقرأ.
+
+---
+
+## ٠. قبل ما تبدأ
+
+| الحاجة | المسار (أ) سيرفر واحد | المسار (ب) Docker |
+| --- | --- | --- |
+| نظام | Ubuntu 22.04/24.04، 4 أنوية، 8 جيجا ذاكرة، 100 جيجا قرص | نفسها + Docker وCompose |
+| Python | 3.11 بالضبط | داخل الصورة |
+| قاعدة بيانات | PostgreSQL 16 على نفس السيرفر | حاوية postgres:16 |
+| TLS | Caddy على نفس السيرفر | حاوية caddy |
+| الوزن | `Model/ppe.pt` من تاريخ المستودع، بصمة `8ea2dc10…5266` | نفسها، تُركَّب read-only |
+
+قرارين لازم يتاخدوا قبل التركيب، وكل واحد فيهم بيغيّر الحزمة:
+
+1. **العميل عنده كاميرات IP موجودة ولا لأ؟**
+   - عنده: هناخد RTSP من الكاميرا أو من الـDVR/NVR، والباقي زي ما هو في الخطوة ٩.
+   - مش عنده: نفس التركيب، بس الكاميرا بتتشتري بمواصفات صفحة
+     `docs/CAMERA_PLACEMENT_AR.md` (عدسة والمسافة)، ومفيش فرق في البرنامج.
+2. **قناة التنبيه.** الإنتاج مش بيقلع من غير قناة: تلجرام (بوت + chat id) أو واتساب (بعد
+   اعتماد القالب) أو بريد أو ويب هوك. اختار واحدة قبل الخطوة ٣.
+
+---
+
+## المسار (أ) — سيرفر واحد بدون Docker  ·  **مُنفَّذ ومُثبت**
+
+### ١. مستخدم الخدمة والمسارات
+
+```bash
+sudo useradd --system --create-home --shell /usr/sbin/nologin mantik
+sudo mkdir -p /opt/nexora /var/nexora/{videos/uploads,backups,violation_frames,handover}
+sudo chown -R mantik:mantik /opt/nexora /var/nexora
+```
+
+`/opt/nexora` كود، و`/var/nexora` حالة (فيديو، صور دليل، نسخ احتياطية). الحالة مش جوه الكود:
+كده تحديث الكود مش بيمسح الأدلة.
+
+### ٢. الكود على النسخة المعتمدة
+
+```bash
+sudo -u mantik git clone https://github.com/DevMagdi/Nexora---PPE.git /opt/nexora
+cd /opt/nexora
+sudo -u mantik git checkout <commit-approved-by-review>
+sudo -u mantik git rev-parse HEAD^{tree}      # سجّل الشجرة في سجل التسليم
+```
+
+### ٣. الوزن: من التاريخ، مش من رسالة
+
+الوزن مش في الشجرة افتراضيًا، وهو موجود في تاريخ المستودع نفسه:
+
+```bash
+sudo -u mantik git show 0f2610f:Model/ppe.pt > Model/ppe.pt
+sha256sum Model/ppe.pt
+# لازم يطبع: 8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266
+stat -c %s Model/ppe.pt
+# لازم يطبع: 52048402
+```
+
+لو البصمة مختلفة، وقّف. وزن مختلف = أرقام دقة مختلفة = كل كلام الحزمة دي مش عن الملف اللي
+هو مركّب.
+
+### ٤. بيئة التشغيل
+
+```bash
+cd /opt/nexora
+sudo -u mantik python3.11 -m venv .venv
+sudo -u mantik .venv/bin/pip install -r requirements/prod.txt
+```
+
+### ٥. ملف البيئة والأسرار
+
+```bash
+sudo -u mantik TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... \
+  .venv/bin/python scripts/setup_onprem.py --mode venv \
+    --host mantik.site.lan --rtsp-prefix rtsp://192.168.10.20:554
+```
+
+- بيكتب `/opt/nexora/.env` بصلاحية 0600: أسرار عشوائية (JWT، مفتاح تشفير كلمات الكاميرات،
+  مفتاح النسخ)، `DATABASE_URL` على `127.0.0.1`، `PPE_MODEL_SHA256` على بصمة النسخة المشحونة،
+  و`NEXORA_HTTPS_PORT`.
+- بيطبع **كلمة مرور المدير المؤقتة مرة واحدة**. سلّمها لقناة خاصة، مش في شات جماعي.
+- بياخد التوكن من البيئة مش من سطر الأمر، عشان ما يتسجلش في تاريخ الشِل.
+- لو المنفذ 443 مشغول: `--https-port 8443` (وأصل CORS بيتكتب بالمنفذ صح).
+- لو التركيب مش في `/opt/nexora`: `--site-root` و`--state-root`.
+
+### ٦. قاعدة البيانات
+
+```bash
+sudo -u postgres psql -c "CREATE ROLE nexora LOGIN PASSWORD '<من .env>';"
+sudo -u postgres createdb -O nexora ppe_detection
+```
+
+### ٧. الترحيل والتشغيل
+
+```bash
+sudo cp deploy/systemd/nexora-api.service deploy/systemd/nexora-caddy.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now nexora-api nexora-caddy
+journalctl -u nexora-api -n 40 --no-pager
+```
+
+الخدمة بتطبّق ترحيلات Alembic بنفسها عند الإقلاع، وبتنشئ حساب المدير الأول **لو وفقط لو** جدول
+المستخدمين فاضي. المتوقع في السجل:
+
+```text
+Serving checkpoint Model/ppe.pt (torch, sha256=8ea2dc10…5266, pin=enforced)
+Database migrations applied
+Bootstrap industrial admin created: username=admin (CHANGE PASSWORD!)
+Camera manager started — API is ready
+```
+
+**شرط توقف:** لو ظهر `refused` أو `pin` مش `enforced`، أو السجل قال `Frontend bundle not found`
+على تثبيت إنتاجي، متكملش.
+
+الواجهة: الصورة بتخدم `frontend/dist`. على مسار venv ابنِها مرة واحدة:
+
+```bash
+sudo -u mantik bash -lc 'cd /opt/nexora/frontend && npm ci && npm run build'
+```
+
+### ٨. أول دخول، وأول موقع، وأول حساب
+
+1. افتح `https://<host>`، ثبّت جذر Caddy الداخلي على الأجهزة المعتمدة
+   (`/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt`).
+2. ادخل بـ`admin` وكلمة المرور المؤقتة، وغيّرها فورًا. النظام بيمنع أي شغل قبل التغيير.
+3. **المصنع/الموقع:** شاشة «المصانع والمواقع» → أضف الموقع بنوعه (مصنع/إنشاءات/ورشة/مخزن/صناعي)
+   وعنوانه.
+4. **الحسابات:** من شاشة المستخدمين أصدر حساب مشرف وردية وحساب مشاهدة. كلمات المرور المؤقتة
+   تظهر مرة واحدة. حساب Admin إضافي من الـCLI فقط:
+
+```bash
+sudo -u mantik /opt/nexora/.venv/bin/python -m app.cli create-user --username site.admin --role admin
+```
+
+### ٩. التأكد إن التثبيت فاضي فعلًا
+
+```bash
+sudo -u mantik /opt/nexora/.venv/bin/python -m app.cli list-users
+```
+
+المتوقع: الحسابات اللي أصدرتها بس. **مفيش بيانات عرض:** لا `seed-demo` ولا مواقع بأسماء
+«(بيانات تجريبية)». لو التثبيت ده اتعمل عليه عرض قبل كده:
+
+```bash
+sudo -u mantik /opt/nexora/.venv/bin/python -m app.cli demo-purge
+```
+
+### ١٠. القدرات: اللي الوزن ده يقدر يعمله واللي لأ
+
+دي الخطوة اللي بتفرق بين تركيب وتسليم. اقرأ التقرير من الخدمة نفسها:
+
+```bash
+curl -s --cacert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt \
+  https://<host>/api/v1/meta/system -b cookies.txt | jq '{
+    model, sha256: .model_identity.sha256, backend: .model_identity.backend,
+    rules_that_cannot_alert, rules_that_cannot_display, missing_product_classes }'
+```
+
+على الوزن المشحون (٧ أكتوبر) النتيجة:
+
+```json
+{"rules_that_cannot_alert": ["gloves","boots","goggles"],
+ "rules_that_cannot_display": ["boots","goggles"],
+ "missing_product_classes": ["NO-Gloves","Safety Boots","NO-Boot","Goggles","NO-Goggles"]}
+```
+
+اقرأها كده، ومتقراهاش كرقم واحد:
+
+- **قفازات:** بتتعرض ومابتنبّهش أبدًا (الفئة السالبة `NO-Gloves` مش في الوزن).
+- **حذاء ونظارات:** مابيتعرضوش ومابتنبّهوش (الفئة الموجبة والسالبة مش في الوزن).
+
+**ده مش عيب ضبط بيتصلح في الموقع، وده مش ضعف دقة.** مفيش فئة في مخرج الموديل، فمفيش حاجة
+تقدر تشتغل. الخطوة دي بتتكتب في سجل التسليم (الخطوة ١٢) قبل أي كلام مع العميل عن القواعد.
+
+### ١١. كاميرا حقيقية من الأول للآخر
+
+**(أ) سجّل المصدر.** شاشة إدارة الكاميرات → كاميرا جديدة:
+
+- النوع `rtsp`، والرابط كامل `rtsp://<ip>:554/<path>`، والمستخدم وكلمة المرور في حقولهم
+  (مش جوه الرابط).
+- الشبكة لازم تكون في `ALLOWED_RTSP_PREFIXES` وإلا الاتصال بيترفض — الأصل الدقيق مش نطاق واسع.
+- **البث الرئيسي**، وفاصل الإطارات المرجعية في الكاميرا ≤ ٢ ثانية.
+- فعّل القواعد اللي هتستخدمها. استجابة الحفظ فيها `rules_the_checkpoint_cannot_raise`: لو فيها
+  حاجة، دي قواعد هتفضل محفوظة ومش هتنبّه أبدًا بالوزن ده.
+
+**(ب) ارسم منطقة العمل** على الأرض حوالين مكان وقوف الناس، نوعها «منطقة عمل — يُحتسب داخلها
+الإنذار». الكاميرا الجديدة **صامتة قبل رسم المنطقة**، وده مقصود.
+
+**(ج) شغّل المصدر.** التشغيل مابينجحش غير لما يوصل **إطار مُعالج**، مش لما الاتصال يفتح بس.
+
+**(د) أثبت التلاتة، بالترتيب:**
+
+```bash
+# 1) البث اتصل: الحالة والحجم وعمر آخر إطار
+curl -s .../api/v1/cameras/<id> -b cookies.txt | jq '{connection_status,is_running,health}'
+# 2) الإطارات وصلت التحليل: عدادات الاستدلال
+curl -s .../api/v1/metrics -b cookies.txt | jq '.inference, .cameras'
+# 3) الحدث ظهر، ومعه المنطقة
+curl -s .../api/v1/violations -b cookies.txt | jq '.items[0] | {violation_type,zone,confidence,frame_path}'
+```
+
+الحدث بيتسجل بعد **٨ ثواني** من تصنيف سالب متواصل، وبيتكرر بعد **٦٠ ثانية** على الأقل لكل
+كاميرا/قاعدة. صورة الدليل بتتحفظ في `violation_frames/camera_<id>/`، والمسار في الحدث نسبي
+للمجلد ده.
+
+**شرط توقف:** لو الحدث ظهر بـ`zone: null`، المنطقة مش حاوية نقطة القدم — أعد رسمها على الأرض.
+ولو الإطارات مش واصلة، شوف فاصل الإطارات المرجعية قبل أي حاجة تانية.
+
+### ١٢. سجل التسليم
+
+```bash
+sudo -u mantik /opt/nexora/.venv/bin/python -m scripts.commission_site \
+  --base-url https://<host> \
+  --ca-cert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt \
+  --username admin \
+  --out /var/nexora/handover
+```
+
+بيسأل على كلمة المرور (أو `--password-stdin`)، وبيقرأ من الخدمة نفسها: الوزن وبصمته، القواعد
+المتوقفة (بشكلين منفصلين)، غياب بيانات العرض، قناة التنبيه، وكل كاميرا (حالة، عمر آخر إطار،
+مناطق عمل). بيكتب `commission-<time>.md` و`.json`، وبيرجع كود ٠ لو كل الفحوص المطلوبة نجحت.
+الملف ده هو اللي بيتسلّم للعميل وبيتقرأ قبل أي وعد بالقواعد.
+
+---
+
+## المسار (ب) — Docker Compose  ·  **موصوف فقط، لم يُنفَّذ هنا**
+
+نفس الخطوات ١–٥، وبعدها:
+
+```bash
+sudo -u mantik TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... \
+  .venv/bin/python scripts/setup_onprem.py --mode compose --host mantik.site.lan \
+    --rtsp-prefix rtsp://192.168.10.20:554
+sudo docker compose up --build -d
+sudo docker compose ps
+sudo docker compose logs -f app
+```
+
+الفرق عن المسار (أ): القاعدة والوكيل حاويات، و`DATABASE_URL` بيشاور على `db:5432`، والـCaddy
+بيوصل على `app:8000`. أوامر الإدارة جوه الحاوية:
+
+```bash
+sudo docker compose exec app python -m app.cli list-users
+sudo docker compose exec app python -m scripts.commission_site --base-url https://<host> ...
+```
+
+**اللي لازم يتقال بصراحة:** المسار ده مبني على `docker-compose.yml` الموجود في المستودع،
+و`scripts/ci.sh deployed` بيبني الصورة ويشغّل الترحيل على قاعدة compose في CI — لكن **مفيش
+تشغيل كامل له على موقع أو في هذه البيئة**. أول واحد بيشغّله لازم يعتبر نفسه أول من يشغّله،
+ويبدأ بموقع تجريبي مش موقع عميل.
+
+---
+
+## لو العميل مش عنده كاميرات
+
+البرنامج زي ما هو، اللي بيتغير التوريد:
+
+1. اختار الكاميرا بعدسة من جدول `docs/CAMERA_PLACEMENT_AR.md` على مسافة التركيب الفعلية.
+2. اتأكد إن الكاميرا بتطلع RTSP (مش تطبيق سحابي فقط) وفاصل الإطارات المرجعية قابل للضبط.
+3. ركّب على ارتفاع ٢٫٥–٣ م بزاوية لتحت، والعامل في نص الصورة.
+4. قيس بالعين: العامل لازم يملا ٤٠٪ من ارتفاع الصورة على الأقل. أقل من كده متكملش.
+
+---
+
+## قائمة التوقف — متكملش لو
+
+- بصمة الوزن مختلفة، أو السجل مش بيقول `pin=enforced`.
+- الخدمة قلعت من غير قناة تنبيه (الإنتاج بيرفض يقلع أصلًا، وده صح).
+- التثبيت فيه أي صف «بيانات تجريبية».
+- الكاميرا «متصلة» ومفيش إطار مُعالج.
+- الحدث ظهر من غير منطقة.
+- فحص واحد من فحوص `commission_site` رجع فاشل.

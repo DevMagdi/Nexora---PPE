@@ -238,6 +238,10 @@ scripts/ci.sh backend         # مرحلة واحدة
 
 ## نشر الموقع والترقية
 
+- [حزمة تركيب موقع من الصفر، مسارين، وسجل تسليم](docs/INSTALL_KIT_AR.md)
+- [قاعدة تركيب الكاميرا — صفحة واحدة للمهندس](docs/CAMERA_PLACEMENT_AR.md) · [English source](docs/CAMERA_PLACEMENT.md)
+- [دليل مشرف الوردية](docs/OPERATOR_RUNBOOK_AR.md)
+- [سجل التشغيل الفعلي لحزمة التركيب](docs/install-kit/DRY_RUN.md)
 - [دليل التشغيل الصناعي بالعربية](docs/INDUSTRIAL_GUIDE_AR.md)
 - [إعداد النشر والأمان والنسخ الاحتياطي](docs/ON_PREM_SECURITY_AR.md)
 - [تشخيص التشغيل المحلي](docs/LOCAL_RUN_TROUBLESHOOTING_AR.md)

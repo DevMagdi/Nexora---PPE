@@ -1,0 +1,93 @@
+INFO:     Started server process [2811]
+INFO:     Waiting for application startup.
+2026-12-18 14:04:34 | INFO     | app.main | Starting Mantik PPE API (env=prod)
+2026-12-18 14:04:34 | INFO     | app.main | Database backend: PostgreSQL (asyncpg)
+2026-12-18 14:04:34 | INFO     | app.main | Loading the industrial PPE checkpoint (/home/sandbox/site/nexora/Model/ppe.pt)...
+2026-12-18 14:04:37 | INFO     | app.core.detector | Ignoring non-industrial checkpoint classes (Mask/NO-Mask): ['Mask', 'NO-Mask']
+2026-12-18 14:04:37 | WARNING  | app.core.detector | Ignoring unknown classes in checkpoint: ['Excavator', 'Ladder', 'SUV', 'Safety Cone', 'bus', 'dump truck', 'fire hydrant', 'machinery', 'mini-van', 'sedan', 'semi', 'trailer', 'truck and trailer', 'truck', 'van', 'vehicle', 'wheel loader']
+2026-12-18 14:04:37 | WARNING  | app.core.detector | Rule 'gloves' cannot raise an alert with this checkpoint: it emits no 'NO-Gloves' class. The rule stays configurable and is reported as unsupported in /meta/system.
+2026-12-18 14:04:37 | WARNING  | app.core.detector | Rule 'boots' cannot raise an alert with this checkpoint: it emits no 'NO-Boot' class. The rule stays configurable and is reported as unsupported in /meta/system.
+2026-12-18 14:04:37 | WARNING  | app.core.detector | Rule 'goggles' cannot raise an alert with this checkpoint: it emits no 'NO-Goggles' class. The rule stays configurable and is reported as unsupported in /meta/system.
+2026-12-18 14:04:37 | INFO     | app.core.detector | Industrial classes loaded: ['Gloves', 'Hardhat', 'NO-Hardhat', 'NO-Safety Vest', 'Person', 'Safety Vest']
+2026-12-18 14:04:37 | INFO     | app.core.detector | Industrial detector ready: {'filename': 'ppe.pt', 'size_bytes': 52048402, 'sha256': '8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266'} conf=0.50
+2026-12-18 14:04:37 | INFO     | app.main | Serving checkpoint Model/ppe.pt (torch, sha256=8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266, pin=enforced)
+2026-12-18 14:04:37 | INFO     | app.main | Applying database migrations...
+INFO  [alembic.runtime.migration] Opening database connection for Alembic migrations...
+INFO  [alembic.runtime.migration] Alembic database connection established (dialect=postgresql)
+INFO  [alembic.runtime.migration] Checking current schema revision and applying pending migrations...
+INFO  [alembic.runtime.migration] Context impl PostgresqlImpl.
+INFO  [alembic.runtime.migration] Will assume transactional DDL.
+INFO  [alembic.runtime.migration] Running upgrade  -> bec6d3a1cd21, baseline schema
+INFO  [alembic.runtime.migration] Running upgrade bec6d3a1cd21 -> 20261012sec, Add roles, password/session controls, and security audit events.
+INFO  [alembic.runtime.migration] Running upgrade 20261012sec -> 20261024ind, Constrain the installation to industrial safety and add factory/site settings.
+INFO  [alembic.runtime.migration] Running upgrade 20261024ind -> 20261024src, Typed industrial video sources and explicit safe connection errors.
+INFO  [alembic.runtime.migration] Running upgrade 20261024src -> 20261216scope, Scope a console account to one industrial site.
+INFO  [alembic.runtime.migration] Running upgrade 20261216scope -> 20261217camcred, Move camera credentials out of the URI and encrypt them at rest.
+INFO  [alembic.runtime.migration] Running upgrade 20261217camcred -> 20261217role, Constrain the account role to the three roles the console actually has.
+INFO  [alembic.runtime.migration] Running upgrade 20261217role -> 20261218zones, Give a camera work zones, and make an unzoned camera a deliberate choice.
+INFO  [alembic.runtime.migration] Running upgrade 20261218zones -> 20261218snd, Per-alert-type sound settings, overridable per site and per camera.
+INFO  [alembic.runtime.migration] Running upgrade 20261218snd -> 20261219dvr, DVR channel sources and camera health.
+INFO  [alembic.runtime.migration] Running upgrade 20261219dvr -> 20261220zonegate, Per-camera zone gate mode.
+INFO  [alembic.runtime.migration] Running upgrade 20261220zonegate -> 20261221siteroles, Site roles: HSE, plant manager and contractor.
+INFO  [alembic.runtime.migration] Running upgrade 20261221siteroles -> 20261222reasoncodes, Alert failures carry a reason code and the handler's own sentence beside it.
+INFO  [alembic.runtime.migration] Alembic migration run completed
+2026-12-18 14:04:37 | INFO     | app.main | Database migrations applied
+2026-12-18 14:04:37 | INFO     | app.main | Verifying application database connection and schema...
+2026-12-18 14:04:37 | INFO     | app.main | Database schema is up to date
+2026-12-18 14:04:37 | INFO     | app.main | Ensuring bootstrap admin user...
+2026-12-18 14:04:38 | WARNING  | app.db.repository | Bootstrap industrial admin created: username=admin (CHANGE PASSWORD!)
+2026-12-18 14:04:38 | INFO     | app.main | Bootstrap user check complete
+2026-12-18 14:04:38 | INFO     | app.main | Frontend bundle not found — API-only mode (dev docs at /docs, dashboard via `npm run dev` in frontend/)
+2026-12-18 14:04:38 | INFO     | app.main | Starting camera manager...
+2026-12-18 14:04:38 | INFO     | app.main | Camera manager started — API is ready
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+INFO:     172.20.8.121:0 - "GET /api/v1/ready HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "POST /api/v1/auth/login HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "POST /api/v1/auth/change-password HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "POST /api/v1/sites HTTP/1.1" 201 Created
+INFO:     172.20.8.121:0 - "POST /api/v1/cameras HTTP/1.1" 201 Created
+INFO:     172.20.8.121:0 - "POST /api/v1/cameras/1/zones HTTP/1.1" 201 Created
+2026-12-18 14:04:42 | INFO     | app.camera.manager | Opening industrial camera source (camera_id=1 source_type=rtsp)
+[h264 @ 0x7f114f6f0080] co located POCs unavailable
+2026-12-18 14:04:44 | INFO     | app.camera.rtsp_source | Configured RTSP stream opened
+2026-12-18 14:04:44 | INFO     | app.camera.manager | Camera 1 processing started (enabled_classes=['helmet', 'vest', 'gloves', 'boots', 'goggles'])
+[h264 @ 0x7f114f70e7c0] co located POCs unavailable
+[h264 @ 0x7f114f70e7c0] co located POCs unavailable
+[h264 @ 0x7f114f70e7c0] mmco: unref short failure
+2026-12-18 14:04:45 | INFO     | app.camera.manager | Camera 1 first processed frame ready (1080x1920)
+2026-12-18 14:04:45 | INFO     | app.camera.manager | cam=1 dets=[('Person', 0.95, 'model', (249, 120, 724, 890)), ('NO-Safety Vest', 0.94, 'model', (392, 153, 726, 504)), ('Person', 0.91, 'model', (836, 499, 1074, 1191)), ('NO-Hardhat', 0.87, 'model', (930, 503, 1033, 579)), ('NO-Hardhat', 0.83, 'model', (244, 116, 370, 247)), ('NO-Safety Vest', 0.72, 'model', (876, 618, 1071, 901))] model_ms=1039.9 wait_ms=6.0 cycle_ms=1100.3
+2026-12-18 14:04:45 | INFO     | app.camera.manager | Camera 1 is live and its first processed frame is ready
+INFO:     172.20.8.121:0 - "POST /api/v1/cameras/1/start HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/cameras/1 HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/metrics HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/violations?page_size=5 HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/violations?page_size=5 HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/violations?page_size=5 HTTP/1.1" 200 OK
+2026-12-18 14:04:51 | INFO     | app.camera.manager | cam=1 dets=[('Person', 0.95, 'model', (249, 120, 724, 890)), ('NO-Safety Vest', 0.94, 'model', (392, 153, 726, 504)), ('Person', 0.91, 'model', (836, 499, 1074, 1191)), ('NO-Hardhat', 0.87, 'model', (930, 503, 1033, 579)), ('NO-Hardhat', 0.83, 'model', (244, 116, 370, 247)), ('NO-Safety Vest', 0.72, 'model', (875, 618, 1071, 901))] model_ms=425.6 wait_ms=0.2 cycle_ms=452.1
+INFO:     172.20.8.121:0 - "GET /api/v1/violations?page_size=5 HTTP/1.1" 200 OK
+2026-12-18 14:04:53 | INFO     | app.camera.manager | Camera 1 view reference stored
+INFO:     172.20.8.121:0 - "GET /api/v1/violations?page_size=5 HTTP/1.1" 200 OK
+INFO  [httpx] HTTP Request: POST http://127.0.0.1:9099/alert "HTTP/1.0 200 OK"
+2026-12-18 14:04:54 | INFO     | app.alerts.webhook_handler | Webhook alert sent
+INFO  [httpx] HTTP Request: POST http://127.0.0.1:9099/alert "HTTP/1.0 200 OK"
+2026-12-18 14:04:54 | INFO     | app.alerts.webhook_handler | Webhook alert sent
+INFO:     172.20.8.121:0 - "GET /api/v1/violations?page_size=5 HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/metrics HTTP/1.1" 200 OK
+2026-12-18 14:04:56 | INFO     | app.camera.manager | cam=1 dets=[('Person', 0.95, 'model', (249, 120, 724, 890)), ('NO-Safety Vest', 0.94, 'model', (392, 153, 726, 504)), ('Person', 0.91, 'model', (836, 499, 1074, 1191)), ('NO-Hardhat', 0.87, 'model', (930, 503, 1033, 579)), ('NO-Hardhat', 0.83, 'model', (244, 116, 370, 247)), ('NO-Safety Vest', 0.72, 'model', (876, 618, 1071, 901))] model_ms=479.0 wait_ms=0.2 cycle_ms=537.4
+INFO:     172.20.8.121:0 - "POST /api/v1/auth/login HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/ready HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/meta/system HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/sites HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/cameras HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/violations HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/auth/me HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/alerts/failures HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/cameras/1/zones HTTP/1.1" 200 OK
+INFO:     172.20.8.121:0 - "GET /api/v1/meta/system HTTP/1.1" 200 OK
+INFO:     Shutting down
+INFO:     Waiting for application shutdown.
+2026-12-18 14:04:57 | INFO     | app.main | Shutting down camera manager...
+2026-12-18 14:04:57 | INFO     | app.main | Shutdown complete
+INFO:     Application shutdown complete.
+INFO:     Finished server process [2811]

@@ -1,0 +1,233 @@
+{
+  "generated_at": "20261218T120456Z",
+  "base_url": "https://172.20.8.121:8443",
+  "checks": [
+    {
+      "key": "api_healthy",
+      "status": "pass",
+      "detail": "status=ok database=ok camera_manager=ok",
+      "evidence": {
+        "health": {
+          "status": "ok",
+          "database": "ok",
+          "camera_manager": "ok",
+          "cameras": {
+            "workers": 1,
+            "worker_tasks_alive": 1,
+            "cameras_running": 1,
+            "alert_worker": true,
+            "alert_queue_depth": 0,
+            "degraded": false
+          }
+        }
+      }
+    },
+    {
+      "key": "checkpoint_loaded",
+      "status": "pass",
+      "detail": "ppe.pt · torch · sha256 8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266 · 52048402 بايت",
+      "evidence": {
+        "identity": {
+          "loaded": true,
+          "filename": "ppe.pt",
+          "path": "Model/ppe.pt",
+          "sha256": "8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266",
+          "size_bytes": 52048402,
+          "backend": "torch",
+          "classes": {
+            "1": "Gloves",
+            "2": "Hardhat",
+            "5": "NO-Hardhat",
+            "7": "NO-Safety Vest",
+            "8": "Person",
+            "11": "Safety Vest"
+          },
+          "pin": {
+            "configured": true,
+            "sha256": "8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266",
+            "enforced": true,
+            "matched": true
+          }
+        }
+      }
+    },
+    {
+      "key": "capability_report",
+      "status": "pass",
+      "detail": "قواعد لا يمكن أن تُنبّه بهذا الوزن: قفازات عمل (gloves)، حذاء أمان (boots)، نظارات واقية (goggles). قواعد لا تعرض شيئًا إطلاقًا: حذاء أمان (boots)، نظارات واقية (goggles).",
+      "evidence": {
+        "capabilities": {
+          "known": true,
+          "rules_that_cannot_alert": [
+            "gloves",
+            "boots",
+            "goggles"
+          ],
+          "rules_that_cannot_display": [
+            "boots",
+            "goggles"
+          ],
+          "missing_product_classes": [
+            "NO-Gloves",
+            "Safety Boots",
+            "NO-Boot",
+            "Goggles",
+            "NO-Goggles"
+          ],
+          "checkpoint_classes": {
+            "1": "Gloves",
+            "2": "Hardhat",
+            "5": "NO-Hardhat",
+            "7": "NO-Safety Vest",
+            "8": "Person",
+            "11": "Safety Vest"
+          }
+        }
+      }
+    },
+    {
+      "key": "no_demo_data",
+      "status": "pass",
+      "detail": "لا صفوف عرض: 1 موقع، 1 كاميرا، 2 حدث في أول صفحة",
+      "evidence": {}
+    },
+    {
+      "key": "admin_ready",
+      "status": "pass",
+      "detail": "admin · admin · كلمة المرور دائمة",
+      "evidence": {
+        "user": {
+          "id": 1,
+          "username": "admin",
+          "role": "admin",
+          "must_change_password": false,
+          "capabilities": [
+            "manage_alert_sounds",
+            "manage_cameras",
+            "manage_users",
+            "manage_zones",
+            "resolve_violations",
+            "view_alert_failures",
+            "view_reports",
+            "view_violations"
+          ],
+          "site_id": null
+        }
+      }
+    },
+    {
+      "key": "alert_channel",
+      "status": "pass",
+      "detail": "التنبيهات تصل عبر قناة واحدة: ويب هوك.",
+      "evidence": {
+        "channels": [
+          "webhook"
+        ]
+      }
+    },
+    {
+      "key": "camera_1",
+      "status": "warn",
+      "detail": "CAM-01 · خط التعبئة: running · آخر إطار مُعالج منذ 0 ثانية · 1080x1920 · مناطق عمل 1 · قواعد مفعّلة لا يمكن أن تُنبّه بهذا الوزن: قفازات عمل (gloves)، حذاء أمان (boots)، نظارات واقية (goggles)",
+      "evidence": {
+        "camera": "CAM-01 · خط التعبئة",
+        "enabled_classes": [
+          "helmet",
+          "vest",
+          "gloves",
+          "boots",
+          "goggles"
+        ],
+        "rules_that_cannot_alert": [
+          "gloves",
+          "boots",
+          "goggles"
+        ],
+        "zones": [
+          {
+            "id": 1,
+            "camera_id": 1,
+            "name": "خط التعبئة",
+            "kind": "work",
+            "polygon": [
+              [
+                0.05,
+                0.4
+              ],
+              [
+                0.95,
+                0.4
+              ],
+              [
+                0.95,
+                0.995
+              ],
+              [
+                0.05,
+                0.995
+              ],
+              [
+                0.05,
+                0.4
+              ]
+            ],
+            "is_enabled": true
+          }
+        ]
+      }
+    }
+  ],
+  "facts": {
+    "model": {
+      "filename": "ppe.pt",
+      "sha256": "8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266",
+      "size_bytes": 52048402,
+      "backend": "torch",
+      "pin": {
+        "configured": true,
+        "sha256": "8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266",
+        "enforced": true,
+        "matched": true
+      }
+    },
+    "capabilities": {
+      "known": true,
+      "rules_that_cannot_alert": [
+        "gloves",
+        "boots",
+        "goggles"
+      ],
+      "rules_that_cannot_display": [
+        "boots",
+        "goggles"
+      ],
+      "missing_product_classes": [
+        "NO-Gloves",
+        "Safety Boots",
+        "NO-Boot",
+        "Goggles",
+        "NO-Goggles"
+      ],
+      "checkpoint_classes": {
+        "1": "Gloves",
+        "2": "Hardhat",
+        "5": "NO-Hardhat",
+        "7": "NO-Safety Vest",
+        "8": "Person",
+        "11": "Safety Vest"
+      }
+    },
+    "counts": {
+      "sites": 1,
+      "cameras": 1,
+      "violations": 2
+    },
+    "alerts": {
+      "can_deliver": true,
+      "configured_channels": [
+        "webhook"
+      ],
+      "summary": "التنبيهات تصل عبر قناة واحدة: ويب هوك."
+    }
+  }
+}
