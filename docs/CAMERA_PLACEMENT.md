@@ -41,6 +41,25 @@ whether the worker is seen. It does not fix whether the helmet is recognised. On
 benchmark the missing-vest alert is the stronger of the two negative rules (35 of 61 at the
 alert floor against 4 of 24 for the helmet on the shipped weights).
 
+## A capped workforce is a blind spot
+
+Measured on a welding bay with the worker filling the frame: the checkpoint emits **Hardhat 0.46
+and NO-Hardhat 0.39 on the same head**, and the product requires 0.60 for a negative. So a cloth
+cap, a hairnet or a bumped helmet reads as neither protection nor a violation, and the helmet
+rule stays silent on a floor where nobody is wearing a hard hat.
+
+The model catches **bare heads** (0.87 on a genuinely uncovered head in the held-out set). It
+does not catch **the wrong head covering**. Two consequences for a site walk:
+
+- Ask what the crew actually wears. If the answer is caps under welding helmets, the helmet rule
+  will read zero all shift and that zero means nothing.
+- Do not fix this by lowering `DETECTION_NEGATIVE_CONFIDENCE`. The 0.39 is the model hedging
+  between two classes on the same pixels, not a claim; at 0.39 it would also fire on welding
+  helmets, hairnets and dark hair.
+
+The honest fix is a cap/cloth-headwear class in the next retrain. Until then, say it out loud at
+handover, because a silent helmet rule on a capped floor looks exactly like compliance.
+
 ## Lens and distance
 
 A 1/2.8" sensor (5.37 mm wide), a 1.70 m worker, 1080p. Regenerate with
