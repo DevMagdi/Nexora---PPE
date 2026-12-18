@@ -1,2 +1,2 @@
-{"path": "/alert", "body": "{\"camera_id\":1,\"violation_type\":\"NO-Hardhat\",\"confidence\":0.8673,\"timestamp\":\"2026-12-18T12:04:54.068389+00:00\",\"frame_path\":\"camera_1/violation_1797595494_871297f2.jpg\"}"}
-{"path": "/alert", "body": "{\"camera_id\":1,\"violation_type\":\"NO-Safety Vest\",\"confidence\":0.9395,\"timestamp\":\"2026-12-18T12:04:54.179690+00:00\",\"frame_path\":\"camera_1/violation_1797595494_871297f2.jpg\"}"}
+{"path": "/alert", "body": "{\"camera_id\":1,\"violation_type\":\"NO-Hardhat\",\"confidence\":0.8672,\"timestamp\":\"2026-12-18T12:29:47.538872+00:00\",\"frame_path\":\"camera_1/violation_1797596987_6e90cd16.jpg\"}"}
+{"path": "/alert", "body": "{\"camera_id\":1,\"violation_type\":\"NO-Safety Vest\",\"confidence\":0.9394,\"timestamp\":\"2026-12-18T12:29:47.688290+00:00\",\"frame_path\":\"camera_1/violation_1797596987_6e90cd16.jpg\"}"}

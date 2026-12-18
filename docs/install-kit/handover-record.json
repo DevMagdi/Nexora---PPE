@@ -1,6 +1,11 @@
 {
-  "generated_at": "20261218T120456Z",
-  "base_url": "https://172.20.8.121:8443",
+  "generated_at": "20261218T122948Z",
+  "base_url": "https://172.20.11.228:8443",
+  "install": {
+    "commit": "98be8f6",
+    "tree": "f3b6f98906f1b94456def6d36c3817375b54d979",
+    "expected_sha256": "8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266"
+  },
   "checks": [
     {
       "key": "api_healthy",
@@ -75,12 +80,31 @@
             "NO-Goggles"
           ],
           "checkpoint_classes": {
+            "0": "Excavator",
             "1": "Gloves",
             "2": "Hardhat",
+            "3": "Ladder",
+            "4": "Mask",
             "5": "NO-Hardhat",
+            "6": "NO-Mask",
             "7": "NO-Safety Vest",
             "8": "Person",
-            "11": "Safety Vest"
+            "9": "SUV",
+            "10": "Safety Cone",
+            "11": "Safety Vest",
+            "12": "bus",
+            "13": "dump truck",
+            "14": "fire hydrant",
+            "15": "machinery",
+            "16": "mini-van",
+            "17": "sedan",
+            "18": "semi",
+            "19": "trailer",
+            "20": "truck and trailer",
+            "21": "truck",
+            "22": "van",
+            "23": "vehicle",
+            "24": "wheel loader"
           }
         }
       }
@@ -178,6 +202,11 @@
     }
   ],
   "facts": {
+    "install": {
+      "commit": "98be8f6",
+      "tree": "f3b6f98906f1b94456def6d36c3817375b54d979",
+      "expected_sha256": "8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266"
+    },
     "model": {
       "filename": "ppe.pt",
       "sha256": "8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266",
@@ -209,12 +238,31 @@
         "NO-Goggles"
       ],
       "checkpoint_classes": {
+        "0": "Excavator",
         "1": "Gloves",
         "2": "Hardhat",
+        "3": "Ladder",
+        "4": "Mask",
         "5": "NO-Hardhat",
+        "6": "NO-Mask",
         "7": "NO-Safety Vest",
         "8": "Person",
-        "11": "Safety Vest"
+        "9": "SUV",
+        "10": "Safety Cone",
+        "11": "Safety Vest",
+        "12": "bus",
+        "13": "dump truck",
+        "14": "fire hydrant",
+        "15": "machinery",
+        "16": "mini-van",
+        "17": "sedan",
+        "18": "semi",
+        "19": "trailer",
+        "20": "truck and trailer",
+        "21": "truck",
+        "22": "van",
+        "23": "vehicle",
+        "24": "wheel loader"
       }
     },
     "counts": {

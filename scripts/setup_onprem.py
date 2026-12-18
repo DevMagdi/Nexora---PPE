@@ -225,9 +225,7 @@ def setup(
         )
     # The other channels arrive as plain environment variables and are written through as given.
     # A half-configured email channel is refused here for the same reason as half a Telegram one.
-    channel_values = {
-        name: (os.environ.get(name) or "").strip() for name in ALERT_CHANNEL_ENV
-    }
+    channel_values = {name: (os.environ.get(name) or "").strip() for name in ALERT_CHANNEL_ENV}
     email_set = [name for name in EMAIL_CHANNEL_ENV if channel_values[name]]
     if email_set and len(email_set) != len(EMAIL_CHANNEL_ENV):
         missing = [name for name in EMAIL_CHANNEL_ENV if name not in email_set]

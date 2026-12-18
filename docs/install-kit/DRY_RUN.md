@@ -35,9 +35,10 @@ Two deviations inside path A, both stated rather than hidden:
 
 | Step | Result |
 | --- | --- |
-| Checkout | `44a6569`, tree `…`; `Model/ppe.pt` 52,048,402 bytes, sha256 `8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266` |
+| Checkout | `98be8f6`, tree `f3b6f98906f1b94456def6d36c3817375b54d979`; `Model/ppe.pt` 52,048,402 bytes, sha256 `8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266` |
 | `setup_onprem.py --mode venv` | wrote `.env` 0600 with 32-char random secrets; printed the bootstrap password once |
 | Database | `CREATE ROLE nexora`, `CREATE DATABASE ppe_detection`, empty |
+| Console | built **before** the service started (`npm ci && npm run build`); the boot log says `Frontend bundle found — SPA will be served`, and `GET /` returned 200 with the app shell |
 | API boot | 11 migrations applied on boot, checkpoint loaded with `pin=enforced`, bootstrap admin created |
 | First login | 200; forced password change; new password accepted |
 | First tenant | factory `مصنع النيل للبلاستيك`, site id 1 |
@@ -71,9 +72,9 @@ cameras, light or angles.
 | Zone | work zone `خط التعبئة`, drawn on the floor (y 0.40–0.995), not around the head |
 | Start | `200 started`; camera `running` only after a **processed** frame: `frame_age_seconds 0.1`, `1080x1920` |
 | Analyser | `completed 141`, `model_ms 413`, `dropped 483` (one worker, ~2.4 frames/s offered against ~2.4/s processed) |
-| Event | `NO-Safety Vest`, **`zone: "خط التعبئة"`**, confidence 0.94, after **10.1 s** of sustained negative |
-| Evidence | `violation_frames/camera_1/violation_1797595494_871297f2.jpg`, 519,051 bytes, beside this file |
-| Alert delivery | two POSTs arrived at the site's webhook channel: `NO-Hardhat 0.8673` and `NO-Safety Vest 0.9395` (`alerts-received.jsonl`) |
+| Event | `NO-Safety Vest`, **`zone: "خط التعبئة"`**, confidence 0.9394, after **8.2 s** of sustained negative |
+| Evidence | `violation_frames/camera_1/violation_1797596987_6e90cd16.jpg`, 518,978 bytes, beside this file |
+| Alert delivery | two POSTs arrived at the site's webhook channel: `NO-Hardhat 0.8672` and `NO-Safety Vest 0.9394` (`alerts-received.jsonl`) |
 | Handover | `commission_site.py` exit 0, all required checks passed (`handover-record.md`) |
 
 The handover record's capability section, as the installation reported it:
@@ -86,6 +87,24 @@ missing_product_classes:   NO-Gloves, Safety Boots, NO-Boot, Goggles, NO-Goggles
 
 Which is the distinction an installer has to be able to say out loud: **gloves displays and
 never alerts; boots and goggles show nothing at all.**
+
+## The manager sees the negatives, and a damaged stream does not
+
+The per-frame log on the event frame, from the RTSP path itself:
+
+```text
+dets=[('Person', 0.95, …), ('NO-Safety Vest', 0.94, …), ('Person', 0.91, …),
+      ('NO-Hardhat', 0.87, …), ('NO-Hardhat', 0.83, …), ('NO-Safety Vest', 0.72, …)]
+```
+
+The same install, same zone and same code, with a video built from a different frame
+(`IMG_3103`), produced **no event in forty seconds**: the manager's log showed only
+`Person 0.96`. Running `PPEDetector.detect` on that JPEG directly returns `Person 0.96`,
+`NO-Safety Vest 0.95`, `NO-Hardhat 0.94`. The difference is the stream, not the pipeline: the
+h264 encode/decode of that frame lost the equipment classes while the person box survived.
+
+That is the failure mode both the installer page and the operator runbook now name: person
+boxes, no equipment boxes, no violations, and a dangerous site that reads as a safe one.
 
 ## Two defects the dry run found, and fixed
 
