@@ -9,11 +9,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-import httpx
 import pytest
 
-from app.alerts.base import ViolationEvent
 from app.alerts import webhook_handler as module
+from app.alerts.base import ViolationEvent
 
 
 @pytest.mark.asyncio

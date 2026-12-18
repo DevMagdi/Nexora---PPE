@@ -17,10 +17,10 @@ from app.db.models import Camera, CameraHealthEvent, Site, User, Violation
 from app.db.session import get_db
 from app.reports.shift import (
     SHIFTS,
-    current_shift,
     HealthRow,
     ViolationRow,
     build_shift_report,
+    current_shift,
     render_shift_report_text,
     shift_window,
 )
