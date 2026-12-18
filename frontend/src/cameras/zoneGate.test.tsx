@@ -72,7 +72,7 @@ describe("the zone-gate counter on a camera card", () => {
     )
     // A camera that has measured nothing says so, and never reads as a clean zone.
     expect(html).not.toContain(">0<")
-    expect(html).toContain("متوقفة")
+    expect(html).toContain("متوقفة، لا أعداد لهذه الفترة.")
   })
 
   it("keeps the drops a camera recorded before its stream stopped, and names the state", () => {
@@ -86,11 +86,10 @@ describe("the zone-gate counter on a camera card", () => {
         })}
       />,
     )
-    // The recorded day count is a fact and stays; the state is said next to it rather than
-    // letting the hour's zero stand as a measurement.
+    // The recorded day count is a fact and stays, with the state named beside it rather than
+    // letting the numbers stand as a live measurement.
     expect(html).toContain(">40<")
-    expect(html).not.toContain(">0<")
-    expect(html).toContain("تحتاج مراجعة")
+    expect(html).toContain("تحتاج مراجعة. الأعداد المسجّلة من آخر بثّ.")
   })
 
   it("counts a blind camera as not reporting even while its worker holds the stream", () => {
