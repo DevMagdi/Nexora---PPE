@@ -17,13 +17,15 @@ number said in a way an installer can check on a monitor.
 | --- | --- | --- |
 | 150 px and above | 450 px and above (≈40% of height) | The design target. Workers are found reliably enough to attribute a violation to a zone. |
 | 80–150 px | 240–450 px | Works sometimes. Measured on Egyptian site imagery at 45–53 px the worker proxy was found **66%** of the time; below the target the system is unreliable, not blind. |
-| 40–80 px | 120–240 px | Unreliable to the point of uselessness: the older size-band measurement found **8.8%** of workers below 150 px and **5%** below 40 px. |
+| 40–80 px | 120–240 px | Unreliable to the point of uselessness. The size-band measurement that produced the 150 px target was taken on an earlier checkpoint and the landed accuracy page no longer quotes it; treat this band as below the design floor, not as a measured rate. |
 | under 40 px | under 120 px | Nothing. There is no information to detect; move the camera or change the lens. |
 
 Two measurements sit behind that table, and they are not the same measurement:
 
-- **Size bands, older weights** (`docs/ACCURACY.md`, v30 split, 174 person boxes): 60.4% of
-  workers found above 150 px, 8.8% below 150 px.
+- **Size bands, an earlier checkpoint** (v30 split, 174 person boxes): 60% of workers found
+  above 150 px and 9% below it. That measurement was taken on the checkpoint before the
+  shipped one, so the landed `docs/ACCURACY.md` no longer quotes it; it is why the target is
+  150 px, not a current figure for these weights.
 - **Egyptian site imagery, the shipped 7 October checkpoint**: worker proxy 91% at mid
   distance and 66% at far, where the boxes were 45–53 px.
 
@@ -40,7 +42,7 @@ above are outside what it learned.
 
 **Do not promise helmet detection at any distance.** Placing the camera correctly fixes
 whether the worker is seen. It does not fix whether the helmet is recognised. On the public
-benchmark the missing-vest alert is the stronger of the two negative rules (37 of 61 at the
+benchmark the missing-vest alert is the stronger of the two negative rules (35 of 61 at the
 alert floor against 4 of 24 for the helmet on the shipped weights).
 
 ## Lens and distance
