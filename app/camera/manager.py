@@ -534,6 +534,11 @@ class CameraManager:
         auth_mode: str = "basic",
         zones: list | None = None,
         zone_mode: str = "whole_frame",
+        # A console start must run the gate the camera is configured with. It used to be
+        # omitted here, so a camera set to `off` or `unanchored` silently came back as
+        # `anchored` after any restart from the screen, and only a service restart restored
+        # the operator's choice.
+        zone_gate_mode: str = "anchored",
         view_ref_bytes: bytes | None = None,
         zones_stale: bool = False,
         probe_uri: str | None = None,
@@ -556,6 +561,7 @@ class CameraManager:
             **({"auth_mode": auth_mode} if auth_mode != "basic" else {}),
             zones=zones,
             zone_mode=zone_mode,
+            zone_gate_mode=zone_gate_mode,
             view_ref_bytes=view_ref_bytes,
             zones_stale=zones_stale,
             probe_uri=probe_uri,

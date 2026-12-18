@@ -6,19 +6,19 @@
 }
 
 {$NEXORA_HOST} {
-    tls internal
-    encode zstd gzip
+	tls internal
+	encode zstd gzip
 
-    header {
-        -Server
-        X-Content-Type-Options "nosniff"
-        X-Frame-Options "DENY"
-        Referrer-Policy "no-referrer"
-        Permissions-Policy "camera=(), microphone=(), geolocation=()"
-        -Strict-Transport-Security
-        Strict-Transport-Security "max-age=31536000; includeSubDomains"
-    }
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Strict-Transport-Security
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
 
-    # `app:8000` in the container stack; `127.0.0.1:8000` on a single server without Docker.
-    reverse_proxy {$NEXORA_UPSTREAM:app:8000}
+	# `app:8000` in the container stack; `127.0.0.1:8000` on a single server without Docker.
+	reverse_proxy {$NEXORA_UPSTREAM:app:8000}
 }

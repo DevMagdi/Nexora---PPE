@@ -439,8 +439,11 @@ async def start_camera(
         .scalars()
         .all()
     )
+    # The name travels with the polygon: it is what the violation and the alert say instead
+    # of "المنطقة 3". Without it here, every camera started from this screen produced
+    # events with an empty zone while a service restart produced them with the right one.
     zone_objects = [
-        Zone(kind=row.kind, polygon=normalize_polygon(row.polygon))
+        Zone(kind=row.kind, polygon=normalize_polygon(row.polygon), name=row.name)
         for row in zone_rows
         if row.is_enabled
     ]
@@ -453,6 +456,7 @@ async def start_camera(
             **({"auth_mode": cam.auth_mode} if cam.auth_mode != "basic" else {}),
             zones=zone_objects,
             zone_mode=getattr(cam, "zone_mode", "whole_frame"),
+            zone_gate_mode=getattr(cam, "zone_gate_mode", "anchored"),
         )
     except (ValueError, asyncio.CancelledError) as exc:
         cam.is_active = False
