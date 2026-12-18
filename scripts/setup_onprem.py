@@ -16,6 +16,17 @@ ENV_EXAMPLE = ROOT / ".env.example"
 ENV_FILE = ROOT / ".env"
 HOST_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
+# Two shapes of installation, and the file this script writes has to fit the one being installed.
+# `compose` is the container stack: the API and PostgreSQL reach each other by service name, and
+# Caddy's upstream is the `app` service. `venv` is one server with no container runtime: the API
+# listens on loopback, PostgreSQL is a local service, and Caddy proxies to that loopback port.
+# The install kit documents both; only the second can be executed on a host without Docker.
+INSTALL_MODES = ("compose", "venv")
+VENV_SITE_ROOT = "/opt/nexora"
+VENV_STATE_ROOT = "/var/nexora"
+VENV_LOOPBACK = "127.0.0.1"
+VENV_API_PORT = 8000
+
 # The installer writes APP_ENV=prod, and the app refuses to start in production when no alert can
 # reach a person. So the documented install path must produce a channel, or say out loud that it
 # did not: an installer that hands over a stack which will not boot is not a shortcut, it is a
@@ -123,6 +134,18 @@ def _valid_prefixes(values: list[str], schemes: set[str] | None = None) -> list[
     return result
 
 
+def _recommended_model_sha256() -> str:
+    """The pin this repository ships, so an install cannot start on a weight nobody approved.
+
+    Imported rather than copied: a literal here is how a pin survives the day the checkpoint is
+    replaced, and the app would then refuse to boot on the new one.
+    """
+    sys.path.insert(0, str(ROOT))
+    from app.core.model_policy import RECOMMENDED_MODEL_SHA256
+
+    return RECOMMENDED_MODEL_SHA256
+
+
 def _dotenv_literal(value: str) -> str:
     """Quote a generated value so Compose and python-dotenv parse it literally."""
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
@@ -152,6 +175,11 @@ def setup(
     telegram_bot_token: str | None = None,
     telegram_chat_id: str | None = None,
     allow_no_channel: bool = False,
+    mode: str = "compose",
+    model_sha256: str | None = None,
+    site_root: str = VENV_SITE_ROOT,
+    state_root: str = VENV_STATE_ROOT,
+    https_port: int = 443,
 ) -> str:
     host = _valid_host(host)
     prefixes = _valid_prefixes(prefixes) if prefixes else []
@@ -159,6 +187,11 @@ def setup(
     if not prefixes and not http_prefixes:
         raise ValueError("At least one actual camera network prefix is required")
     https_bind_address = _valid_https_bind_address(https_bind_address)
+    if mode not in INSTALL_MODES:
+        raise ValueError(f"--mode must be one of: {', '.join(INSTALL_MODES)}")
+    if not 1 <= https_port <= 65535:
+        raise ValueError("--https-port must be between 1 and 65535")
+    origin = f"https://{host}" if https_port == 443 else f"https://{host}:{https_port}"
     edge_network, data_network = _valid_docker_subnets(edge_subnet, data_subnet)
     if ENV_FILE.exists():
         raise FileExistsError(
@@ -183,15 +216,8 @@ def setup(
         "APP_ENV": "prod",
         "LOG_LEVEL": "INFO",
         "DB_SQL_ECHO": "false",
-        "CORS_ORIGINS": f"https://{host}",
+        "CORS_ORIGINS": origin,
         "ALLOWED_HOSTS": host,
-        # Caddy has a pinned address; Uvicorn and app trust only this proxy.
-        "TRUSTED_PROXIES": f"{edge_network.network_address + 2}/32",
-        "EDGE_DOCKER_SUBNET": str(edge_network),
-        "DATA_DOCKER_SUBNET": str(data_network),
-        "CADDY_CONTAINER_IP": str(edge_network.network_address + 2),
-        "APP_EDGE_CONTAINER_IP": str(edge_network.network_address + 3),
-        "DB_CONTAINER_IP": str(data_network.network_address + 2),
         "JWT_SECRET": secrets.token_urlsafe(48),
         "JWT_ALGORITHM": "HS256",
         "ACCESS_TOKEN_EXPIRE_MINUTES": "240",
@@ -211,11 +237,52 @@ def setup(
         "POSTGRES_DB": "ppe_detection",
         "POSTGRES_PASSWORD": secrets.token_urlsafe(32),
         "NEXORA_HOST": host,
-        "HTTPS_BIND_ADDRESS": https_bind_address,
     }
+    if mode == "compose":
+        values.update(
+            {
+                # Caddy has a pinned address; Uvicorn and app trust only this proxy.
+                "TRUSTED_PROXIES": f"{edge_network.network_address + 2}/32",
+                "EDGE_DOCKER_SUBNET": str(edge_network),
+                "DATA_DOCKER_SUBNET": str(data_network),
+                "CADDY_CONTAINER_IP": str(edge_network.network_address + 2),
+                "APP_EDGE_CONTAINER_IP": str(edge_network.network_address + 3),
+                "DB_CONTAINER_IP": str(data_network.network_address + 2),
+                "NEXORA_UPSTREAM": "app:8000",
+                "HTTPS_BIND_ADDRESS": https_bind_address,
+            }
+        )
+    else:
+        # One server, no container runtime. The API is reachable only from the host's loopback
+        # and Caddy is the only client, so the trusted proxy is that loopback address. PostgreSQL
+        # is a local service, and the checkout is at a fixed path so the systemd units and the
+        # weight path do not depend on where somebody cloned the repository.
+        values.update(
+            {
+                "TRUSTED_PROXIES": f"{VENV_LOOPBACK}/32",
+                "DATABASE_URL": (
+                    f"postgresql+asyncpg://nexora:{{POSTGRES_PASSWORD}}@{VENV_LOOPBACK}:5432/"
+                    "ppe_detection"
+                ),
+                "PPE_MODEL_PATH": f"{site_root}/Model/ppe.pt",
+                "PPE_MODEL_SHA256": model_sha256 or _recommended_model_sha256(),
+                "ALLOWED_VIDEO_DIR": f"{state_root}/videos",
+                "UPLOADS_DIR": f"{state_root}/videos/uploads",
+                "BACKUP_DIR": f"{state_root}/backups",
+                "NEXORA_UPSTREAM": f"{VENV_LOOPBACK}:{VENV_API_PORT}",
+                # Caddy serves the site on this port; the origin above carries it when it is
+                # not 443, because a browser compares the origin including the port.
+                "NEXORA_HTTPS_PORT": str(https_port),
+            }
+        )
     if token:
         values["TELEGRAM_BOT_TOKEN"] = token
         values["TELEGRAM_CHAT_ID"] = chat_id
+
+    if mode == "venv":
+        values["DATABASE_URL"] = values["DATABASE_URL"].format(
+            POSTGRES_PASSWORD=values["POSTGRES_PASSWORD"]
+        )
 
     contents = ENV_EXAMPLE.read_text(encoding="utf-8")
     for key, value in values.items():
@@ -275,6 +342,50 @@ def main() -> int:
             "set; only use this to stage an installation whose channels are added before first boot"
         ),
     )
+    parser.add_argument(
+        "--mode",
+        choices=INSTALL_MODES,
+        default="compose",
+        help=(
+            "compose writes the container stack's environment (service-name database and upstream); "
+            "venv writes a single-server environment (loopback database and upstream, fixed "
+            f"checkout path {VENV_SITE_ROOT})"
+        ),
+    )
+    parser.add_argument(
+        "--https-port",
+        type=int,
+        default=443,
+        help=(
+            "venv mode only: the port Caddy serves HTTPS on (default 443). Use another port "
+            "when 443 is taken or the installer cannot bind it"
+        ),
+    )
+    parser.add_argument(
+        "--site-root",
+        default=VENV_SITE_ROOT,
+        help=(
+            f"venv mode only: absolute path of the checkout the service runs from (default "
+            f"{VENV_SITE_ROOT}). Change it only when the site installs somewhere else"
+        ),
+    )
+    parser.add_argument(
+        "--state-root",
+        default=VENV_STATE_ROOT,
+        help=(
+            f"venv mode only: absolute path for videos, evidence frames and backups (default "
+            f"{VENV_STATE_ROOT}). It must be writable by the service user and is never inside "
+            "the checkout"
+        ),
+    )
+    parser.add_argument(
+        "--model-sha256",
+        default=None,
+        help=(
+            "Pin for the checkpoint this site installs; defaults to the repository's recommended "
+            "value. Only pass this when the site runs a different approved export"
+        ),
+    )
     args = parser.parse_args()
     # The token belongs in the environment, not in argv: an argument lands in shell history and
     # in the process list of a shared install host.
@@ -290,6 +401,11 @@ def main() -> int:
             telegram_bot_token=channel_env["TELEGRAM_BOT_TOKEN"],
             telegram_chat_id=channel_env["TELEGRAM_CHAT_ID"],
             allow_no_channel=args.allow_no_alert_channel,
+            mode=args.mode,
+            model_sha256=args.model_sha256,
+            site_root=args.site_root,
+            state_root=args.state_root,
+            https_port=args.https_port,
         )
     except (FileExistsError, FileNotFoundError, ValueError) as exc:
         print(f"Setup failed: {exc}", file=sys.stderr)
@@ -308,7 +424,16 @@ def main() -> int:
         "Review .env camera allowlists and permit only the customer's actual source origins and path roots."
     )
     print("Keep the generated backup key and .env backup in separate, access-controlled storage.")
-    print("Start the stack with: docker compose up --build -d")
+    if args.mode == "venv":
+        print(
+            "Single-server install: create the PostgreSQL role and database with the POSTGRES_* "
+            "values in .env, then `python -m alembic upgrade head` (or start the API, which "
+            "migrates on boot) as the service user, and start the API and Caddy units. "
+            "The sequence is docs/INSTALL_KIT_AR.md, path A."
+        )
+    else:
+        print("Start the stack with: docker compose up --build -d")
+        print("The sequence is docs/INSTALL_KIT_AR.md, path B.")
     return 0
 
 

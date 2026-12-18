@@ -114,6 +114,7 @@ services:
     image: caddy:2-alpine
     environment:
       NEXORA_HOST: ${NEXORA_HOST:?Run scripts/setup_onprem.py with the site hostname}
+      NEXORA_UPSTREAM: ${NEXORA_UPSTREAM:-app:8000}
     ports:
       - "${HTTPS_BIND_ADDRESS:-0.0.0.0}:80:80"
       - "${HTTPS_BIND_ADDRESS:-0.0.0.0}:443:443"

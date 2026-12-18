@@ -1,0 +1,47 @@
+# Mantik PPE API on a single server without a container runtime.
+#
+# Install as /etc/systemd/system/nexora-api.service, then:
+#   systemctl daemon-reload && systemctl enable --now nexora-api
+#
+# The service reads every secret from /opt/nexora/.env, which scripts/setup_onprem.py
+# --mode venv wrote with mode 0600. The API listens on loopback only: Caddy is the only
+# process a client reaches, and the app trusts exactly that proxy (TRUSTED_PROXIES).
+[Unit]
+Description=Mantik PPE API
+Documentation=file:/opt/nexora/docs/INSTALL_KIT_AR.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=mantik
+Group=mantik
+WorkingDirectory=/opt/nexora
+EnvironmentFile=/opt/nexora/.env
+ExecStart=/opt/nexora/.venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --forwarded-allow-ips 127.0.0.1
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+# One process, never workers: the camera manager lives in this process and a second one
+# would capture the same cameras again and double the counters (docs/INDUSTRIAL_GUIDE_AR.md).
+Environment=UVICORN_WORKERS=1
+# Evidence frames are state, not code: keep them out of the read-only checkout.
+Environment=FRAMES_DIR=/var/nexora/violation_frames
+# The inference worker is CPU-bound; keep it from starving the rest of the host.
+CPUQuota=350%
+MemoryMax=4G
+# Evidence frames, videos and backups live under /var/nexora and are the only writable paths.
+ReadWritePaths=/var/nexora
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

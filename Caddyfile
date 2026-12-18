@@ -1,3 +1,10 @@
+# The port Caddy serves HTTPS on. 443 for a site; a non-default port when 443 is taken or
+# when the install runs unprivileged (the review environment cannot bind 443).
+{
+	https_port {$NEXORA_HTTPS_PORT:443}
+	http_port {$NEXORA_HTTP_PORT:80}
+}
+
 {$NEXORA_HOST} {
     tls internal
     encode zstd gzip
@@ -12,5 +19,6 @@
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
     }
 
-    reverse_proxy app:8000
+    # `app:8000` in the container stack; `127.0.0.1:8000` on a single server without Docker.
+    reverse_proxy {$NEXORA_UPSTREAM:app:8000}
 }
