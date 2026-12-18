@@ -46,10 +46,17 @@ class WebhookHandler(AlertHandler):
 
     async def send(self, violation: ViolationEvent) -> bool:
         payload = {
+            "violation_id": violation.violation_id,
             "camera_id": violation.camera_id,
             "violation_type": violation.violation_type,
             "confidence": round(violation.confidence, 4),
-            "timestamp": datetime.now(UTC).isoformat(),
+            # The moment the evidence frame was captured, not the moment the POST left: a
+            # receiver that stamps its own arrival time cannot tell a retry from a new event.
+            "timestamp": (violation.occurred_at or datetime.now(UTC)).isoformat(),
+            # The area the worker stood in. Without it a receiver can only say "camera 4",
+            # which is the question a supervisor's radio call has to answer next.
+            "zone": violation.zone,
+            "anchored": violation.anchored,
             "frame_path": violation.frame_path,
         }
         try:

@@ -113,7 +113,11 @@ export async function getAlertFailures(): Promise<AlertFailureSummary> {
 }
 
 export async function getShifts() {
-  return (await api.get("/reports/shifts")).data as { key: string; label: string }[]
+  return (await api.get("/reports/shifts")).data as {
+    key: string
+    label: string
+    is_current?: boolean
+  }[]
 }
 
 /** One shift's report: violations, camera coverage, and the notes an inspector reads. */

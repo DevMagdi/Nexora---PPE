@@ -17,11 +17,12 @@ decides what an inspector reads is testable without a database.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.alerts.arabic import (
     SITE_TIMEZONE,
+    site_zone,
     counted,
     format_site_day,
     format_site_time,
@@ -44,6 +45,19 @@ SHIFTS: dict[str, Shift] = {
     "evening": Shift("evening", "الوردية المسائية", 16, 24),
     "night": Shift("night", "الوردية الليلية", 0, 8),
 }
+
+
+def current_shift(now: datetime | None = None) -> Shift:
+    """The shift a supervisor standing at the site is in right now.
+
+    A report screen that opens on a fixed shift shows an empty report at the wrong hour and
+    teaches the operator that the report is unreliable. The site's own clock decides.
+    """
+    moment = now or datetime.now(UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    local = moment.astimezone(site_zone())
+    return next(s for s in SHIFTS.values() if s.start_hour <= local.hour < s.end_hour)
 
 
 def shift_window(shift_key: str, day: date) -> tuple[datetime, datetime]:
