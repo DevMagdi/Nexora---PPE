@@ -314,8 +314,8 @@ def test_the_real_loader_keeps_the_emitted_names_for_the_capability_report(tmp_p
     turned the undeclared safety net into dead code and made three documents describe a
     mapping the API never returned. This drives the real constructor.
     """
-    from app.core.ppe import SHIPPED_MODEL_CLASSES
     from app.core.model_status import capability_report
+    from app.core.ppe import SHIPPED_MODEL_CLASSES
 
     path = tmp_path / MODEL_FILENAME
     path.write_bytes(b"shipped-vocabulary-fixture")

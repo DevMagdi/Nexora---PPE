@@ -51,9 +51,7 @@ test("a rule the weights cannot raise is visible where the operator saved it", a
   // And the card keeps saying it after the toast is gone, so the shot shows the card
   // rather than a second picture of the toast.
   await expect(toast).toBeHidden({ timeout: 20000 })
-  await expect(
-    page.getByText(/لا تنبيه من الوزن المُحمّل لهذه القواعد/).first(),
-  ).toBeVisible()
+  await expect(page.getByText(/لا تنبيه من الوزن المُحمّل لهذه القواعد/).first()).toBeVisible()
   await page.screenshot({
     path: `test-results/screenshots/checkpoint-camera-card-${info.project.name}.png`,
     fullPage: true,

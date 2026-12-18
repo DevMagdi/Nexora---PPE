@@ -175,9 +175,14 @@ export async function mockApi(
             (!options.missingNegativeVest || rule.key !== "vest"),
         })),
         rules_that_cannot_alert: blockedRules,
-        rules_that_cannot_display: blockedRules.filter((key) => key === "boots" || key === "goggles"),
+        rules_that_cannot_display: blockedRules.filter(
+          (key) => key === "boots" || key === "goggles",
+        ),
         missing_product_classes: ["NO-Gloves", "Safety Boots", "NO-Boot", "Goggles", "NO-Goggles"],
-        dropped_checkpoint_classes: { Excavator: "plant and vehicle class", Mask: "non-industrial class" },
+        dropped_checkpoint_classes: {
+          Excavator: "plant and vehicle class",
+          Mask: "non-industrial class",
+        },
         undeclared_checkpoint_classes: [],
       })
     // The role catalogue the real route serves. A spec that needs a broken one overrides this
@@ -249,9 +254,13 @@ export async function mockApi(
       const id = Number(path.split("/")[2])
       cameras = cameras.map((camera) =>
         camera.id === id
-          ? { ...camera, ...cameraPayload(), rules_the_checkpoint_cannot_raise: blockedFor(
-              (cameraPayload().enabled_classes as string[] | undefined) ?? camera.enabled_classes,
-            ) }
+          ? {
+              ...camera,
+              ...cameraPayload(),
+              rules_the_checkpoint_cannot_raise: blockedFor(
+                (cameraPayload().enabled_classes as string[] | undefined) ?? camera.enabled_classes,
+              ),
+            }
           : camera,
       )
       return json(cameras.find((camera) => camera.id === id))
