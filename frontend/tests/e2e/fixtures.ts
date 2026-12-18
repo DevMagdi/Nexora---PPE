@@ -18,6 +18,9 @@ export async function mockApi(
     cameraFailure?: boolean
     missingNegativeVest?: boolean
     unsupportedAlerts?: string[]
+    // Rules the loaded checkpoint cannot raise, as /meta/system reports them. Defaults to
+    // the shipped 25-class export, which has no negative class for these three.
+    checkpointRules?: string[]
     conflictResolvedPreview?: boolean
   } = {},
 ) {
@@ -56,6 +59,11 @@ export async function mockApi(
           created_at: stamp,
         },
       ]
+  // The checkpoint's own capability list, and the per-camera subset the server computes
+  // from it, so a screen that reads either one is exercised the way production runs it.
+  const blockedRules = options.checkpointRules ?? ["gloves", "boots", "goggles"]
+  const blockedFor = (enabled: string[]) => enabled.filter((key) => blockedRules.includes(key))
+
   let events = options.empty
     ? []
     : Array.from({ length: 6 }, (_, index) => ({
@@ -155,12 +163,22 @@ export async function mockApi(
         capabilities_known: true,
         supported_negative_rules: rules
           .map((rule) => rule.key)
-          .filter((key) => !options.missingNegativeVest || key !== "vest"),
+          .filter(
+            (key) =>
+              !blockedRules.includes(key) && (!options.missingNegativeVest || key !== "vest"),
+          ),
         rules: rules.map((rule) => ({
           ...rule,
           positive_supported: true,
-          negative_supported: !options.missingNegativeVest || rule.key !== "vest",
+          negative_supported:
+            !blockedRules.includes(rule.key) &&
+            (!options.missingNegativeVest || rule.key !== "vest"),
         })),
+        rules_that_cannot_alert: blockedRules,
+        rules_that_cannot_display: blockedRules.filter((key) => key === "boots" || key === "goggles"),
+        missing_product_classes: ["NO-Gloves", "Safety Boots", "NO-Boot", "Goggles", "NO-Goggles"],
+        dropped_checkpoint_classes: { Excavator: "plant and vehicle class", Mask: "non-industrial class" },
+        undeclared_checkpoint_classes: [],
       })
     // The role catalogue the real route serves. A spec that needs a broken one overrides this
     // route; every other spec gets the six roles the server actually has, so a screen that
@@ -223,13 +241,18 @@ export async function mockApi(
         is_running: false,
         created_at: stamp,
       }
+      camera.rules_the_checkpoint_cannot_raise = blockedFor(camera.enabled_classes ?? [])
       cameras.push(camera)
       return json(camera, 201)
     }
     if (/^\/cameras\/\d+$/.test(path) && method === "PUT") {
       const id = Number(path.split("/")[2])
       cameras = cameras.map((camera) =>
-        camera.id === id ? { ...camera, ...cameraPayload() } : camera,
+        camera.id === id
+          ? { ...camera, ...cameraPayload(), rules_the_checkpoint_cannot_raise: blockedFor(
+              (cameraPayload().enabled_classes as string[] | undefined) ?? camera.enabled_classes,
+            ) }
+          : camera,
       )
       return json(cameras.find((camera) => camera.id === id))
     }
