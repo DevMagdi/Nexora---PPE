@@ -302,6 +302,30 @@ record: 89 images, 613 instances, person 173 of 209, no-helmet 3 of 19 at the al
 Removing that image makes the no-helmet number look worse, not better, which is worth knowing
 before anyone proposes removing images.
 
+## Heads covered by something that is not a hard hat
+
+The placement page carries this one in full, because it changes what a supervisor should do
+with a compliance figure. It is stored here too, because it is a measurement of the same
+checkpoint at the same thresholds and the rule above applies to it: if the number is not in
+the artifact, it is not measured.
+
+Measured on 81 labelled heads at the display threshold 0.50 and the alert floor 0.60: bare
+heads raise NO-Hardhat 19 of 28, peaked caps 1 of 7, cloth caps 3 of 9, hijab-style coverings
+0 of 10, and the 25-head hardhat control raises none. The direction that matters is the other
+one: 15 of the 28 covered heads show a `Hardhat` at or above the display floor, so a covered
+worker can be presented as compliant. A helmet-compliance figure from this checkpoint is not
+proof that the people in frame were wearing one.
+
+The measurement, its labelled manifest and the script that regenerates it:
+
+| Item | Value |
+| --- | --- |
+| Artifact | `docs/accuracy/head-covering-2026-12-18.json` |
+| Artifact sha256 | `01ba95cfb1055db2721eca06d3bce775ead240401ec4e7aea62307a7a2b50fcf` |
+| Manifest | `docs/accuracy/head-covering/manifest.json` |
+| Script | `scripts/measure_head_covering.py` |
+| Page that reads it | [`CAMERA_PLACEMENT.md`](CAMERA_PLACEMENT.md) |
+
 ## Files
 
 | File | What it holds |
@@ -310,5 +334,7 @@ before anyone proposes removing images.
 | `docs/accuracy/construction-site-safety-v30-test-metrics.json` | the size-band artifact, 82 images |
 | `docs/accuracy/construction-site-safety-v30-train-40-sample-metrics.json` | the in-domain probe, 40 images |
 | `docs/accuracy/gsnvb-v1-test-metrics-excluding-ppe_0014.json` | the disclosed 89-image variant |
-| `scripts/measure_accuracy.py` | produces all four |
+| `docs/accuracy/head-covering-2026-12-18.json` | the capped-head measurement, 81 labelled heads |
+| `scripts/measure_accuracy.py` | produces the four detection artifacts |
+| `scripts/measure_head_covering.py` | produces the capped-head artifact |
 | `tests/unit/test_measure_accuracy.py` | the metric functions, without needing torch |
