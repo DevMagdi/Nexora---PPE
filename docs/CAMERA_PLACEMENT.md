@@ -126,6 +126,52 @@ python scripts/measure_head_covering.py \
     --json-out docs/accuracy/head-covering-2026-12-18.json
 ```
 
+## How long a violation has to last: the eight-second window
+
+An alert is raised only after the same violation has been seen **continuously for eight
+seconds** (`VIOLATION_PERSIST_SECONDS`). One frame without the detection sets the clock back
+to zero, and the count starts again from the next frame that has it. That is what keeps a
+single bad frame from waking a supervisor at night, and it also sets a floor on how short an
+event can be and still alert.
+
+The floor depends on the frame rate, because the window is time and the frames are what
+carry it:
+
+| Frames per second | Time between frames | Shortest event that can alert |
+| --- | --- | --- |
+| 5 | 0.2 s | about 8.2 s |
+| 2 | 0.5 s | about 8.5 s |
+| 1 | 1.0 s | about 9 s |
+| 0.5 | 2.0 s | about 10 s |
+| 0.25 | 4.0 s | about 12 s |
+
+The rule of thumb: **the event must last at least the window plus one frame interval**, and
+the first frame that sees it has to land early in the event.
+
+Measured on a CPU-only box with a 960x540 stream: a median of **1012 ms per frame** (206
+frames, one 8 s outlier while the model loaded), so about one frame per second. Replaying the
+same nine-second scene through the product's own detector and checker:
+
+- first frame of the scene at 0.2 s: the window reached 8.59 s and the alert fired at 8.6 s;
+- first frame at 1.5 s: the window peaked at 7.17 s, the scene ended, and nothing fired;
+- at a faster replay the window reached exactly 8.00 s on the last detection in the scene and
+  the next frame lost the class, so it still did not fire.
+
+Two consequences for a site:
+
+- **A worker who is out of a helmet for ten seconds may never alert on a one-frame-per-second
+  box**, while the same worker out of a helmet for a minute always will. If the site cares
+  about short events, the answer is a faster pipeline (a GPU, a smaller model, a smaller
+  stream) before it is a shorter window, because shortening the window trades away exactly
+  the protection against false positives that this rule provides.
+- **The cooldown is separate and also matters.** After an alert, the same rule on the same
+  camera stays quiet for 60 seconds (`ALERT_COOLDOWN_SECONDS`), even if the second event is a
+  different worker. A supervisor who expects two events in a minute will see one.
+
+State both numbers at handover: the frame rate the installation actually achieves, and the
+window in force. A window nobody matched to the frame rate is a promise the system cannot
+keep.
+
 ## Lens and distance
 
 A 1/2.8" sensor (5.37 mm wide), a 1.70 m worker, 1080p. Regenerate with
