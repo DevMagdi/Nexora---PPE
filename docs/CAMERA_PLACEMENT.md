@@ -41,19 +41,90 @@ whether the worker is seen. It does not fix whether the helmet is recognised. On
 benchmark the missing-vest alert is the stronger of the two negative rules (35 of 61 at the
 alert floor against 4 of 24 for the helmet on the shipped weights).
 
-## A capped head may be missed
+## A covered head is missed, and is often shown as compliant
 
-In one welding-bay frame, the checkpoint scored **Hardhat 0.46 and NO-Hardhat 0.39 on the
-same capped head**. The positive score was below the 0.50 display floor, and the negative
-score was below the 0.60 alert floor. The system did not show a hard hat or raise a missing
-hard hat alert for that head. In one held-out example of an uncovered head, the same
-checkpoint scored **NO-Hardhat 0.87**, above the alert floor. These are two observations,
-not a measured detection rate for capped or bare heads.
+In one welding-bay frame the checkpoint scored **Hardhat 0.46 and NO-Hardhat 0.39 on the same
+capped head**. The positive score was below the 0.50 display floor and the negative score was
+below the 0.60 alert floor, so the system neither showed a hard hat nor raised a missing hard
+hat alert for that head.
 
-Ask what the crew wears and verify head protection during the site walk. Do not lower
-`DETECTION_NEGATIVE_CONFIDENCE` to compensate: a low score on one frame does not establish
-that a lower threshold will detect caps reliably. Zero alerts does not show that the crew
-is wearing compliant head protection.
+That was two frames. It is now a measurement over a stated denominator, written by
+`scripts/measure_head_covering.py` and stored in
+[`docs/accuracy/head-covering-2026-12-18.json`](accuracy/head-covering-2026-12-18.json) with
+the labelled manifest beside it. Eighty-one heads, each one a photograph of a worker in a
+workplace, each labelled by eye with what the head is actually wearing, scored with the
+shipped `Model/ppe.pt` at the product's own thresholds: display 0.50, alert floor 0.60.
+
+| Head covering | Heads | Raises NO-Hardhat at 0.60 | Missed | Rate | Shows **Hardhat** instead |
+| --- | --- | --- | --- | --- | --- |
+| bare head | 28 | 19 | 9 | 0.68 | 1 |
+| peaked cap | 7 | 1 | 6 | 0.14 | 3 |
+| cloth cap | 9 | 3 | 6 | 0.33 | 6 |
+| hijab-style covering | 10 | 0 | 10 | 0.00 | 6 |
+| turban | 2 | 1 | 1 | 0.50 | 0 |
+| hardhat (control) | 25 | 0 | 25 | 0.00 | 18 |
+
+These are per-head counts on photographs, not a site detection rate: the alert needs the
+negative class to hold for `VIOLATION_PERSIST_SECONDS` on a live stream, which is a different
+denominator. The images are Wikimedia Commons photographs and two CC BY 4.0 construction
+safety datasets; **none of them is Egyptian site footage**, and there are only seven peaked
+caps, so that row moves on a single image.
+
+### The false-compliance direction is the risk to tell a site about
+
+The last column is the one that changes what a supervisor should do. Of the 28 covered heads
+that were not hardhats, **15 showed a `Hardhat` at or above the display floor**. A capped or
+veiled worker does not only pass unnoticed: the system can present them to a supervisor as
+compliant. **A helmet-compliance figure from this checkpoint must not be read as proof that
+the people in the frame were wearing a hard hat.** An installer should say that at handover,
+and a supervisor should read the figure as what the system saw, never as a count of who
+complied. Zero alerts does not show that the crew is wearing compliant head protection.
+
+Do not lower `DETECTION_NEGATIVE_CONFIDENCE` to compensate: the same measurement shows the
+miss is not a threshold artefact, because 15 of those covered heads already carry a confident
+`Hardhat` label that a lower negative floor would not displace.
+
+### The head-region rule was measured and rejected
+
+The cheap fix that needs no training was implemented and measured on the same 81 heads: for
+every `Person` box, the top 22% of the box is the head region, and the rule raises a distinct
+event when no `Hardhat` at or above 0.50 falls in that region. It fires on 27 of 28 bare
+heads, 4 of 7 peaked caps, 3 of 9 cloth caps, 4 of 10 hijab-style coverings - and on **7 of
+the 25 workers who really were wearing a hardhat**, a 28% false-alarm rate on compliant
+workers.
+
+That number is structural rather than tunable. The rule can only know what the detector knows,
+so its false-positive rate on compliant workers is the detector's own hardhat miss rate at the
+display floor, which on this set is 7 of 25. Restricting the rule to close workers (person box
+180 px or taller) brings it to 2 of 18 and leaves the cap count unchanged at 4 of 7, because
+the three caps it misses are the ones the checkpoint labels `Hardhat`. False compliance is a
+label problem, and geometry cannot repair a label.
+
+The rule is therefore **not in the serving path**. No threshold was changed to make any number
+on this page look better.
+
+### What a real fix would require
+
+- **Cap-labelled training images**, with a class for the covering itself - cap, cloth cap,
+  turban, hijab, bare - rather than inferring "not a hardhat" from the absence of a positive
+  box. Stated minimum: enough labelled heads per covering type to measure a held-out rate per
+  type, at the distances the site cameras actually see.
+- **A held-out Egyptian-site set** to measure the result on, because every number on this page
+  comes from borrowed photographs.
+- The reason this cannot be borrowed: hard hats are mandatory on construction sites, so peaked
+  caps are rare in construction datasets. They appear in workshops, garages, garment
+  factories, brick kilns and ports. Egyptian workshops and garment factories are where this
+  data would have to be collected.
+
+Reproduce the table with:
+
+```bash
+python scripts/measure_head_covering.py \
+    --manifest docs/accuracy/head-covering/manifest.json \
+    --weights Model/ppe.pt \
+    --images-root /path/to/labelled/images \
+    --json-out docs/accuracy/head-covering-2026-12-18.json
+```
 
 ## Lens and distance
 
