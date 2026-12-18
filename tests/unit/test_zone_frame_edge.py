@@ -25,7 +25,11 @@ def no_hardhat(x1: int, y1: int, x2: int, y2: int, confidence: float = 0.95) -> 
 
 
 def zone_bottom_at(bottom: float, kind: str = WORK_ZONE, name: str = "خط الخياطة") -> Zone:
-    return Zone(kind=kind, polygon=((0.02, 0.1), (0.98, 0.1), (0.98, bottom), (0.02, bottom), (0.02, 0.1)), name=name)
+    return Zone(
+        kind=kind,
+        polygon=((0.02, 0.1), (0.98, 0.1), (0.98, bottom), (0.02, bottom), (0.02, 0.1)),
+        name=name,
+    )
 
 
 # The measured boxes from the garment stream, frame 1280x720.

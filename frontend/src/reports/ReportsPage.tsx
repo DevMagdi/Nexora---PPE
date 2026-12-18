@@ -87,9 +87,9 @@ export default function ReportsPage({ sites }: { sites: Site[] }) {
               className="field"
               value={shift}
               onChange={(event) => {
-              setShiftTouched(true)
-              setShift(event.target.value)
-            }}
+                setShiftTouched(true)
+                setShift(event.target.value)
+              }}
             >
               {(shifts.data ?? [{ key: "morning", label: "الوردية الصباحية" }]).map((item) => (
                 <option key={item.key} value={item.key}>
