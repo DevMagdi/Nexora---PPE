@@ -113,6 +113,78 @@ def _on_segment(x: float, y: float, x1: float, y1: float, x2: float, y2: float) 
     )
 
 
+# A worker walking towards the camera has no visible feet: the detector's box ends on the
+# bottom edge of the frame, so the ground point is the frame edge itself (measured: a person
+# box ending at y=719 of 720 gives a ground point of 0.999). A zone drawn by hand lands a
+# percent or two inside that edge (measured: 0.99), and the two never meet, so every alert
+# on that worker is dropped without a trace.
+#
+# The fallback below is deliberately local. It does not ask "does this zone touch the frame
+# edge somewhere", because a zone hugging one corner would then excuse a worker at the
+# opposite corner. It asks which span of that edge the zone actually occupies, and only a
+# ground point inside that span (plus the tolerance) counts. A person away from a frame edge
+# is judged by the polygon alone, exactly as before. At 720p the tolerance is 14 pixels.
+EDGE_TOLERANCE = 0.02
+
+_BOTTOM, _TOP, _LEFT, _RIGHT = "bottom", "top", "left", "right"
+
+
+def _spans_on_edge(polygon: Polygon, edge: str) -> list[tuple[float, float]]:
+    """The stretches of one frame edge that the polygon lies along, in edge coordinates.
+
+    A polygon is closed (last point repeats the first), so consecutive pairs are its sides.
+    """
+    spans: list[tuple[float, float]] = []
+    for index in range(len(polygon) - 1):
+        (x1, y1), (x2, y2) = polygon[index], polygon[index + 1]
+        if edge is _BOTTOM:
+            on_edge = y1 >= 1.0 - EDGE_TOLERANCE and y2 >= 1.0 - EDGE_TOLERANCE
+            span = (min(x1, x2), max(x1, x2))
+        elif edge is _TOP:
+            on_edge = y1 <= EDGE_TOLERANCE and y2 <= EDGE_TOLERANCE
+            span = (min(x1, x2), max(x1, x2))
+        elif edge is _LEFT:
+            on_edge = x1 <= EDGE_TOLERANCE and x2 <= EDGE_TOLERANCE
+            span = (min(y1, y2), max(y1, y2))
+        else:
+            on_edge = x1 >= 1.0 - EDGE_TOLERANCE and x2 >= 1.0 - EDGE_TOLERANCE
+            span = (min(y1, y2), max(y1, y2))
+        if on_edge:
+            spans.append(span)
+    return spans
+
+
+def _edge_of(point: Point) -> tuple[str, float] | None:
+    """Which frame edge the point is sitting on, and where along that edge."""
+    x, y = point
+    if y >= 1.0 - EDGE_TOLERANCE:
+        return _BOTTOM, x
+    if y <= EDGE_TOLERANCE:
+        return _TOP, x
+    if x <= EDGE_TOLERANCE:
+        return _LEFT, y
+    if x >= 1.0 - EDGE_TOLERANCE:
+        return _RIGHT, y
+    return None
+
+
+def inside_zone(point: Point, polygon: Polygon) -> bool:
+    """Zone membership, with the cut-off-worker case counted as inside.
+
+    Everything not on a frame edge is decided by the polygon alone, exactly as before.
+    """
+    if point_in_polygon(point, polygon):
+        return True
+    edge = _edge_of(point)
+    if edge is None:
+        return False
+    name, position = edge
+    return any(
+        low - EDGE_TOLERANCE <= position <= high + EDGE_TOLERANCE
+        for low, high in _spans_on_edge(polygon, name)
+    )
+
+
 def camera_mode(zones: Sequence[Zone], configured_mode: str) -> str:
     """Resolve what a camera actually does with the zones it has."""
     if configured_mode not in (WHOLE_FRAME, SILENT):
@@ -197,9 +269,9 @@ def apply_zones(
                 kept.append(detection)
             continue
         point = ground_point(person.x1, person.y1, person.x2, person.y2, frame_width, frame_height)
-        if any(point_in_polygon(point, zone.polygon) for zone in ignore):
+        if any(inside_zone(point, zone.polygon) for zone in ignore):
             continue
-        containing = [zone for zone in work if point_in_polygon(point, zone.polygon)]
+        containing = [zone for zone in work if inside_zone(point, zone.polygon)]
         if not containing:
             continue
         # The first work zone that contains the person names the incident. Overlapping
