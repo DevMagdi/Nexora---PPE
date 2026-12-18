@@ -145,3 +145,16 @@ def test_the_plain_text_version_carries_the_same_facts_as_the_screen():
     # The window reads as a sentence with both ends stated, because the evening shift ends
     # on the next calendar day and an inspector has to see that.
     assert report.window.startswith("من ") and " إلى " in report.window
+
+
+def test_the_current_shift_follows_the_site_clock() -> None:
+    from datetime import UTC, datetime
+
+    from app.reports.shift import current_shift
+
+    # 05:01 UTC is 07:01 in Cairo: the night shift, not the morning one.
+    assert current_shift(datetime(2026, 12, 18, 5, 1, tzinfo=UTC)).key == "night"
+    # 14:01 UTC is 16:01 in Cairo: the evening shift has just started.
+    assert current_shift(datetime(2026, 12, 18, 14, 1, tzinfo=UTC)).key == "evening"
+    # 06:01 UTC is 08:01 in Cairo: the morning shift has just started.
+    assert current_shift(datetime(2026, 12, 18, 6, 1, tzinfo=UTC)).key == "morning"

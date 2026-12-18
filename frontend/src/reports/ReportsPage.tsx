@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Loader2, Printer } from "lucide-react"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import { Button } from "@/components/ui/button"
@@ -20,11 +20,20 @@ function today(): string {
 export default function ReportsPage({ sites }: { sites: Site[] }) {
   const [siteId, setSiteId] = useState<string>(sites[0] ? String(sites[0].id) : "")
   const [day, setDay] = useState<string>(today())
+  // The screen opens on the shift the site is in, not on a fixed one: a report that is empty
+  // at the wrong hour reads as "no violations" and costs the operator's trust.
   const [shift, setShift] = useState<string>("morning")
+  const [shiftTouched, setShiftTouched] = useState(false)
   const [report, setReport] = useState<ShiftReport | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const shifts = useQuery({ queryKey: ["shifts"], queryFn: getShifts })
+
+  useEffect(() => {
+    if (shiftTouched) return
+    const current = (shifts.data ?? []).find((item) => item.is_current)
+    if (current) setShift(current.key)
+  }, [shifts.data, shiftTouched])
 
   const run = useMutation({
     mutationFn: () => getShiftReport(Number(siteId), day, shift),
@@ -77,7 +86,10 @@ export default function ReportsPage({ sites }: { sites: Site[] }) {
               id="report-shift"
               className="field"
               value={shift}
-              onChange={(event) => setShift(event.target.value)}
+              onChange={(event) => {
+              setShiftTouched(true)
+              setShift(event.target.value)
+            }}
             >
               {(shifts.data ?? [{ key: "morning", label: "الوردية الصباحية" }]).map((item) => (
                 <option key={item.key} value={item.key}>

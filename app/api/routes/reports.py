@@ -17,6 +17,7 @@ from app.db.models import Camera, CameraHealthEvent, Site, User, Violation
 from app.db.session import get_db
 from app.reports.shift import (
     SHIFTS,
+    current_shift,
     HealthRow,
     ViolationRow,
     build_shift_report,
@@ -30,8 +31,16 @@ router = APIRouter(prefix="/reports", tags=["reports"])
 
 @router.get("/shifts", response_model=list[dict])
 async def list_shifts(user: User = Depends(get_current_user)):
-    """The shift definitions, so a screen never invents its own idea of a shift."""
-    return [{"key": shift.key, "label": shift.label} for shift in SHIFTS.values()]
+    """The shift definitions, so a screen never invents its own idea of a shift.
+
+    ``is_current`` is answered by the site's clock, so a report screen can open on the shift
+    the operator is standing in instead of on the morning shift at seven in the evening.
+    """
+    now_shift = current_shift().key
+    return [
+        {"key": shift.key, "label": shift.label, "is_current": shift.key == now_shift}
+        for shift in SHIFTS.values()
+    ]
 
 
 @router.get("/shift", response_model=ShiftReportResponse)

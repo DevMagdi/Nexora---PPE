@@ -159,3 +159,5 @@ async def test_the_shift_list_comes_from_the_server(test_client) -> None:
     keys = [row["key"] for row in response.json()]
     assert keys == ["morning", "evening", "night"]
     assert all(row["label"] for row in response.json())
+    # Exactly one shift is the one the site is in, so the screen has a defensible default.
+    assert sum(1 for row in response.json() if row["is_current"]) == 1
