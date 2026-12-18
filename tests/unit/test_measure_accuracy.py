@@ -195,9 +195,17 @@ def test_the_document_quotes_every_headline_number_in_the_artifact_tables():
 
     assert f"mAP50 over those five classes is {mAP50:.4f}" in document
 
+    # The stated mean is the mean of the stated rows, to four places.
+    mean = sum(values["ap50_all_detections"] for values in gsnvb["per_class"].values()) / len(
+        gsnvb["per_class"]
+    )
+    assert round(mean, 4) == gsnvb["overall"]["mAP50_all_detections"]
+
     for name, values in gsnvb["per_class"].items():
         low, high = values["recall_at_threshold_ci95"]
-        ap = "see below" if name == "Person" else f"{values['ap50_all_detections']:.4f}"
+        # Every class states its own AP50, Person included: the mAP quoted beside the
+        # table is the mean of these rows, so a reader can recompute it.
+        ap = f"{values['ap50_all_detections']:.4f}"
         row = table_row(
             name,
             str(values["ground_truth_boxes"]),

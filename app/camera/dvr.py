@@ -10,12 +10,12 @@ substream. Detection recall falls sharply with person size, so ingesting the sub
 silently moves every detection into the weak band while the dashboard looks healthy.
 
 Measured, with denominators, in docs/ACCURACY.md: on the CC BY 4.0 construction-site-safety
-v30 test split (82 images, 174 labelled person boxes) the approved checkpoint found 64 of
-106 people 150 px tall or more, and 6 of the 68 below 150 px (3 of 26 at 80-150 px, 2 of 22
-at 40-80 px). The same bands cannot be measured on the GSNVB benchmark, whose test split
-holds only 6 person boxes at 80-150 px and 3 at 40-80 px. Earlier versions of this comment
-quoted 0.54 / 0.27 / 0.14 with no dataset, method or denominator; those figures were not
-reproducible and are replaced by the ones above.
+v30 test split (82 images, 174 labelled person boxes) the shipped checkpoint found 95 of
+106 people 150 px tall or more, and 26 of the 68 below 150 px (17 of 26 at 80-150 px, 7 of
+22 at 40-80 px, 2 of 20 under 40 px). The same bands cannot be measured on the GSNVB
+benchmark, whose test split holds only 6 person boxes at 80-150 px and 3 at 40-80 px.
+Earlier versions of this comment quoted 0.54 / 0.27 / 0.14 with no dataset, method or
+denominator; those figures were not reproducible and are replaced by the ones above.
 
 Each vendor hides its two streams behind a different path. Nobody on site should have
 to know these; the configuration form asks for the DVR address and the channel number

@@ -39,6 +39,14 @@ def system_meta(request: Request, user: User = Depends(get_current_user)):
         "capabilities_known": classes["capabilities_known"],
         "supported_negative_rules": classes["supported_negative_rules"],
         "checkpoint_classes": classes["checkpoint_classes"],
+        # Computed from the loaded weights, never written by hand: which rules these
+        # weights can raise, which they can only display, and which classes the checkpoint
+        # does not emit at all. A zero on a dashboard is not evidence that a rule works.
+        "rules_that_cannot_alert": classes["rules_that_cannot_alert"],
+        "rules_that_cannot_display": classes["rules_that_cannot_display"],
+        "missing_product_classes": classes["missing_product_classes"],
+        "dropped_checkpoint_classes": classes["dropped_checkpoint_classes"],
+        "undeclared_checkpoint_classes": classes["undeclared_checkpoint_classes"],
         "conflict_policy": {
             "near_tie_margin": NEAR_TIE_MARGIN,
             "negative_clear_margin": NEGATIVE_CLEAR_MARGIN,

@@ -246,6 +246,16 @@ export default function CamerasPage({
                     </span>
                   ))}
                 </div>
+                {(camera.rules_the_checkpoint_cannot_raise?.length ?? 0) > 0 && (
+                  <p className="source-help mb-5" role="status">
+                    لا تنبيه من الوزن المُحمّل لهذه القواعد:{" "}
+                    {camera.rules_the_checkpoint_cannot_raise
+                      ?.map((key) => RULE_LABEL[key])
+                      .join("، ")}
+                    . القاعدة مفعّلة ومحفوظة، لكن الوزن الحالي لا يُصدر فئتها السالبة، فلن تُنتج
+                    تنبيهًا.
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center gap-2 border-t border-border pt-5">
                   <Button
                     variant={camera.is_running ? "default" : "outline"}
@@ -316,10 +326,21 @@ export default function CamerasPage({
             camera={form === "new" ? undefined : form}
             sites={sites}
             meta={meta}
-            onSuccess={() => {
+            onSuccess={(saved) => {
               setForm(null)
               void refresh()
-              notify("تم حفظ إعدادات الكاميرا")
+              // Accepted, not refused: the rule stays on the camera for the checkpoint a
+              // site installs later, but saving it silently would leave a rule that can
+              // never fire looking exactly like a rule that fires and finds nothing.
+              const blocked = saved.rules_the_checkpoint_cannot_raise ?? []
+              notify(
+                blocked.length
+                  ? `تم حفظ إعدادات الكاميرا. هذه القواعد مفعّلة ولا يمكن للوزن المُحمّل إطلاق تنبيه لها: ${blocked
+                      .map((key) => RULE_LABEL[key])
+                      .join("، ")}. تبقى محفوظة، ولن تُنتج تنبيهًا حتى يُستبدل الوزن.`
+                  : "تم حفظ إعدادات الكاميرا",
+                false,
+              )
             }}
           />
         )}

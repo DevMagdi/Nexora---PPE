@@ -166,6 +166,7 @@ export default function App({ user }: { user: MeResponse }) {
         onSelect={setSelected}
         canOperate={canResolve}
         refresh={refresh}
+        rulesThatCannotAlert={system.data?.rules_that_cannot_alert}
       />
     )
   else if (tab === "cameras")

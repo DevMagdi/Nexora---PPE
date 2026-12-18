@@ -24,6 +24,7 @@ from app.camera.source_security import (
 )
 from app.camera.types import NETWORK_TYPES, RTSP_TYPES
 from app.core.auth import get_current_user, require_capability
+from app.core.model_status import rules_the_checkpoint_cannot_alert
 from app.core.ppe import sanitize_enabled_classes
 from app.core.rate_limit import get_client_ip
 from app.core.zones import Zone, normalize_polygon
@@ -61,12 +62,25 @@ def _redact_source_uri(source_type: str, source_uri: str) -> str:
     return f"{parsed.scheme}://{host}/…"
 
 
-def _to_response(cam: Camera, manager: CameraManager) -> CameraResponse:
+def _to_response(cam: Camera, manager: CameraManager, detector=None) -> CameraResponse:
     values = {
         field: getattr(cam, field)
         for field in CameraResponse.model_fields
-        if field not in {"is_running", "connection_status", "port", "health", "zones_stale"}
+        if field
+        not in {
+            "is_running",
+            "connection_status",
+            "port",
+            "health",
+            "zones_stale",
+            "rules_the_checkpoint_cannot_raise",
+        }
     }
+    # Stated on every response, not only on the one that saved the camera: a reload has to
+    # keep saying that an enabled rule cannot fire with the weights that are installed.
+    values["rules_the_checkpoint_cannot_raise"] = rules_the_checkpoint_cannot_alert(
+        detector, cam.enabled_classes
+    )
     health = manager.camera_health(cam.id)
     # Only a real snapshot is a response field; a manager double or a camera with no
     # worker answers None, and the response says "no live health" rather than inventing one.
@@ -284,7 +298,8 @@ async def list_cameras(
     result = await db.execute(q)
     cameras = result.scalars().all()
     manager: CameraManager = get_camera_manager(request)
-    return [_to_response(cam, manager) for cam in cameras]
+    detector = getattr(request.app.state, "detector", None)
+    return [_to_response(cam, manager, detector) for cam in cameras]
 
 
 @router.post("", response_model=CameraResponse, status_code=201)
@@ -314,7 +329,7 @@ async def create_camera(
     await db.refresh(cam)
 
     manager: CameraManager = get_camera_manager(request)
-    return _to_response(cam, manager)
+    return _to_response(cam, manager, getattr(request.app.state, "detector", None))
 
 
 @router.get("/{camera_id}", response_model=CameraResponse)
@@ -328,7 +343,9 @@ async def get_camera(
     if cam is None:
         raise HTTPException(status_code=404, detail="Camera not found")
     require_visible_camera(cam, user)
-    return _to_response(cam, get_camera_manager(request))
+    return _to_response(
+        cam, get_camera_manager(request), getattr(request.app.state, "detector", None)
+    )
 
 
 @router.put("/{camera_id}", response_model=CameraResponse)
@@ -377,7 +394,7 @@ async def update_camera(
 
     manager: CameraManager = get_camera_manager(request)
     manager.update_enabled_classes(camera_id, cam.enabled_classes)
-    return _to_response(cam, manager)
+    return _to_response(cam, manager, getattr(request.app.state, "detector", None))
 
 
 @router.delete("/{camera_id}", status_code=204)
@@ -597,7 +614,7 @@ async def set_zone_mode(
     await db.commit()
     await db.refresh(cam)
     manager: CameraManager = get_camera_manager(request)
-    return _to_response(cam, manager)
+    return _to_response(cam, manager, getattr(request.app.state, "detector", None))
 
 
 @router.patch("/{camera_id}/zone-gate", response_model=CameraResponse)
@@ -631,4 +648,4 @@ async def set_zone_gate_mode(
     # Applied to the running worker so the choice takes effect on the next frame instead of
     # on the next restart.
     manager.set_zone_gate_mode(camera_id, payload.zone_gate_mode)
-    return _to_response(cam, manager)
+    return _to_response(cam, manager, getattr(request.app.state, "detector", None))

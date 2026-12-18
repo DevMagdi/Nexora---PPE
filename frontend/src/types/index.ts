@@ -103,6 +103,9 @@ export interface Camera {
   dvr_stream: "main" | "sub" | null
   health: CameraHealth | null
   zones_stale: boolean
+  // Enabled rules the loaded checkpoint can never raise. Accepted, not refused: the rule
+  // is kept for a later checkpoint, but the screen must not let it read as a quiet site.
+  rules_the_checkpoint_cannot_raise?: RuleKey[]
 }
 
 export type ZoneKind = "work" | "ignore"
@@ -206,6 +209,12 @@ export interface SystemMeta {
   platform_name?: "Mantik PPE"
   capabilities_known?: boolean
   supported_negative_rules?: RuleKey[] | null
+  // Computed by the server from the loaded weights: rules that can never raise an alert
+  // with this checkpoint, rules that have no positive class to display, and the product
+  // classes the checkpoint does not emit at all.
+  rules_that_cannot_alert?: RuleKey[] | null
+  rules_that_cannot_display?: RuleKey[] | null
+  missing_product_classes?: string[] | null
   max_upload_mb: number
   max_video_seconds: number
   supported_source_types: CameraSourceType[]

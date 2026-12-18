@@ -1,8 +1,11 @@
 # Industrial inference weights
 
-This directory holds the checkpoint a site serves. It is **not** in the repository and
-it is never downloaded: `.gitignore` excludes `*.pt`, and startup fails closed when the
-file named by `PPE_MODEL_PATH` is missing, empty or corrupt.
+This directory holds the weights a site serves. The shipped bytes are committed here as the
+default `Model/ppe.pt` (the default path only: any local `.pt` or `.onnx` is accepted, and
+the file is force-added past the `*.pt` ignore rule) so that anyone can verify what is being
+served against a hash instead of trusting a description. Nothing is ever downloaded, and
+startup fails closed when the file named by `PPE_MODEL_PATH` is missing, empty or corrupt. A deployment image does not carry them: the repository root `.dockerignore` excludes
+`Model/*.pt` and the image creates an empty `Model/` for the operator to install into.
 
 ## What the application accepts
 
@@ -80,19 +83,56 @@ Run `python -m app.model_check` before starting the pilot. The command validates
 file, the industrial class vocabulary and the optional SHA-256 pin. The service fails
 closed if the artifact is missing, empty, incompatible or corrupt.
 
-## Actual checkpoint capabilities
+## What the shipped checkpoint can and cannot do
 
-The minimum contract is Person, Hardhat, NO-Hardhat and Safety Vest, not every
-positive/negative pair. Missing NO-Safety Vest disables the vest **negative
-alert rule only**, never positive vest display or startup. Other supported
-negative rules are discovered from the actual class map, not invented.
+The checkpoint that ships as the default `Model/ppe.pt` (sha256 `8ea2dc10...`, 25 classes;
+the default path only, any local `.pt` or `.onnx` is accepted) is mapped to the product's
+thirteen classes **by name**, never by class id: its `Person` is id 8 while the thirteen-name
+vocabulary puts Person at id 6. The mapping, the drop reasons and the
+per-rule answer are computed from the loaded names by `app.core.ppe.capability_report`,
+logged once at startup, stored in every accuracy artifact and served at
+`GET /api/v1/meta/system` under `rules_that_cannot_alert`.
 
-The 13 expected classes are Hardhat, NO-Hardhat, Safety Vest, NO-Safety Vest,
-Mask, NO-Mask, Person, Gloves, NO-Gloves, Safety Boots, NO-Safety Boots, Goggles
-and NO-Goggles. Boots/NO-Boots/NO-Safety Boots normalize to Safety Boots/NO-Boot.
-Mask/NO-Mask and any other non-industrial labels are ignored at display and rule
-level, never turned into product classes, and never block startup. Ladder, Cone
-and Excavator are not required.
-The shared PPE resolver runs before preview, counts and sustained alerts;
-see `docs/MANTIK_PPE_UPDATE.md` for the deterministic conflict policy. Passing
-class compatibility is not evidence of accuracy on a real industrial site.
+Two of the five industrial rules can raise an alert with these weights:
+
+| Rule | Positive | Negative | Alert |
+| --- | --- | --- | --- |
+| Helmet | Hardhat | NO-Hardhat | yes |
+| Vest | Safety Vest | NO-Safety Vest | yes |
+| Gloves | Gloves | **absent** | **no: displays only** |
+| Boots | **absent** | **absent** | **no** |
+| Goggles | **absent** | **absent** | **no** |
+
+The checkpoint emits no `NO-Gloves`, no `Safety Boots`, no `NO-Safety Boots` and no
+`Goggles`/`NO-Goggles`. **Absent is not the same as weak**: there is no class in the output
+layer, so nothing can ever fire and no dataset can measure it. The gloves rule can display a
+glove box and can never alert; boots and goggles produce nothing. Those rules stay
+configurable and are stored on a camera - a site may keep them for the checkpoint it installs
+later - but the camera save response, the camera card and the live counters all say which
+enabled rules these weights cannot raise, and the live counter shows
+`لا يعمل مع هذا الوزن` instead of a zero.
+
+The other nineteen classes are dropped with a stated reason: `Mask`/`NO-Mask` because mask is
+non-industrial for this product, and the plant and vehicle classes (`Excavator`, `Ladder`,
+`SUV`, `Safety Cone`, `bus`, `dump truck`, `fire hydrant`, `machinery`, `mini-van`, `sedan`,
+`semi`, `trailer`, `truck and trailer`, `truck`, `van`, `vehicle`, `wheel loader`) because
+they are not PPE items. A class that is neither mapped nor declared as dropped is reported
+as undeclared at startup: that is the case where a renamed PPE class would otherwise vanish
+behind a log line.
+
+The minimum a checkpoint must carry to start is still Person, Hardhat, NO-Hardhat and
+Safety Vest. Passing that minimum is not evidence of accuracy on a real industrial site.
+
+## The alert side is the weak side
+
+Measured on public data (`docs/ACCURACY.md`), the negative classes are the weakest thing in
+this checkpoint: at the 0.60 alert floor it raises an alert on 4 of 24 missing helmets and 35
+of 61 missing vests on GSNVB, and 20 of 41 and 43 of 90 on the v30 test split. Those are
+per-frame class-box counts at the alert floor, taken before the conflict resolver (on this
+data the resolver removes nothing, so the post-resolver counts are the same). They are not a
+measurement of attribution: the alert path does not require a person box, so an alert naming
+the worker who caused it is not what this measures.
+They are **not** sustained-event performance: the alert needs the negative classification to
+hold for `VIOLATION_PERSIST_SECONDS` (8 by default), so a violation that lasts for seconds
+gets repeated chances, and a per-frame rate is neither an upper nor a lower bound on the
+event rate. Do not quote a per-frame number as a site detection rate.

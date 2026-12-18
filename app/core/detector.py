@@ -21,17 +21,17 @@ from app.core.ppe import (
     DANGER_BGR as DANGER_BGR,
 )
 from app.core.ppe import (
-    EXPECTED_MODEL_CLASSES,
-    canonical_class_name,
-    is_ignored_model_class,
-    is_negative_class,
-    supported_negative_rules,
-)
-from app.core.ppe import (
     GOLD_BGR as GOLD_BGR,
 )
 from app.core.ppe import (
     TEXT_BGR as TEXT_BGR,
+)
+from app.core.ppe import (
+    canonical_class_name,
+    capability_report,
+    is_ignored_model_class,
+    is_negative_class,
+    supported_negative_rules,
 )
 
 logger = get_logger(__name__)
@@ -127,17 +127,31 @@ def validate_class_names(names: dict[int, str] | list[str]) -> dict[int, str]:
         )
 
     loaded = set(canonical.values())
-    absent_expected = [
-        name
-        for name in EXPECTED_MODEL_CLASSES
-        if canonical_class_name(name) and canonical_class_name(name) not in loaded
-    ]
-    if absent_expected:
-        logger.warning(
-            "Approved checkpoint lacks expected classes (their rules stay display-only): %s",
-            absent_expected,
-        )
 
+    # What these weights can and cannot do, computed from the names they emit. Logged once
+    # at load so a site's startup log states which rules can never fire, instead of leaving
+    # a zero on a dashboard to be misread as "no violations".
+    report = capability_report(names)
+    if report["dropped_classes"]:
+        logger.info(
+            "Dropped checkpoint classes the product does not speak: %s",
+            sorted(report["dropped_classes"]),
+        )
+    if report["undeclared_classes"]:
+        logger.warning(
+            "Checkpoint classes that are neither a product class nor a declared drop: %s. "
+            "If one of these is a PPE class under another name, add it to the alias table in "
+            "app/core/ppe.py; until then it is invisible to display and alerts.",
+            sorted(report["undeclared_classes"]),
+        )
+    for key in report["rules_that_cannot_alert"]:
+        rule = report["rules"][key]
+        logger.warning(
+            "Rule %r cannot raise an alert with this checkpoint: it emits no %r class. "
+            "The rule stays configurable and is reported as unsupported in /meta/system.",
+            key,
+            rule["negative_class"],
+        )
     logger.info("Industrial classes loaded: %s", sorted(loaded))
     return canonical
 
@@ -148,6 +162,9 @@ class PPEDetector:
     # Set by __init__; the class default keeps `detect()` total for the tests and for
     # callers that build the object without going through the constructor.
     backend: str = "torch"
+    # The names the checkpoint emits, before canonicalization. None means "not known",
+    # which the capability report states rather than inventing a vocabulary.
+    checkpoint_class_names: dict[int, str] | None = None
 
     def __init__(self) -> None:
         # require_model_file resolves PPE_MODEL_PATH, rejects any unified reference,
@@ -187,7 +204,13 @@ class PPEDetector:
             ) from exc
         if getattr(self.model, "task", None) != "detect":
             raise RuntimeError("The approved checkpoint must be an object detection model")
-        self.class_names = validate_class_names(self._mapped_class_names(self.model.names))
+        # The checkpoint's own names, kept beside the canonical map: the capability report
+        # has to see what the export actually emits (25 classes for the shipped weights),
+        # not the six canonical ones the loader keeps, or the dropped and undeclared sets
+        # are always empty and the undeclared safety net can never fire.
+        checkpoint_names = self._mapped_class_names(self.model.names)
+        self.checkpoint_class_names = dict(checkpoint_names)
+        self.class_names = validate_class_names(checkpoint_names)
         self.confidence = settings.DETECTION_CONFIDENCE
         self._lock = threading.Lock()
         logger.info(
@@ -225,6 +248,7 @@ class PPEDetector:
             self.model.get_outputs()[0].shape,
         )
         names = self._mapped_class_names(configured)
+        self.checkpoint_class_names = dict(names)
         self.class_names = validate_class_names(names)
         self.confidence = settings.DETECTION_CONFIDENCE
         self._lock = threading.Lock()

@@ -132,6 +132,11 @@ class CameraResponse(BaseModel):
     # True while a detected view change means the drawn zones need a person to confirm
     # them before violations count again.
     zones_stale: bool = False
+    # Enabled rules these weights can never raise, because the loaded checkpoint emits no
+    # class for them. Accepted, never refused: a site may keep a rule set for the checkpoint
+    # it installs later. Silence is what is not allowed - a rule that can never fire reads
+    # on screen exactly like a rule that fires and finds nothing.
+    rules_the_checkpoint_cannot_raise: list[str] = []
     is_active: bool
     created_at: datetime
     is_running: bool = False

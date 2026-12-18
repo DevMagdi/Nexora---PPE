@@ -7,7 +7,7 @@ import { CONNECTION_LABEL, sourceIsBusy } from "@/cameras/sources"
 import useLiveCamera from "@/hooks/useLiveCamera"
 import { getMjpegStreamUrl, startCamera, stopCamera } from "@/lib/api"
 import { RULE_LABEL, num } from "@/lib/formatters"
-import type { Camera, Site } from "@/types"
+import type { Camera, RuleKey, Site } from "@/types"
 
 export default function LivePage({
   cameras,
@@ -16,6 +16,7 @@ export default function LivePage({
   onSelect,
   canOperate,
   refresh,
+  rulesThatCannotAlert,
 }: {
   cameras: Camera[]
   sites: Site[]
@@ -23,6 +24,9 @@ export default function LivePage({
   onSelect: (id: number) => void
   canOperate: boolean
   refresh: () => Promise<void>
+  // Rules the loaded checkpoint cannot raise, from the server's own capability report.
+  // A permanent zero here means two different things and the screen must say which.
+  rulesThatCannotAlert?: RuleKey[] | null
 }) {
   const [attempt, setAttempt] = useState(0)
   const [imageError, setImageError] = useState(false)
@@ -53,12 +57,12 @@ export default function LivePage({
         />
       </div>
     )
-  const negatives = [
-    live.counts?.no_hardhat,
-    live.counts?.no_vest,
-    live.counts?.no_gloves,
-    live.counts?.no_boot,
-    live.counts?.no_goggles,
+  const negatives: { key: RuleKey; label: string; value?: number }[] = [
+    { key: "helmet", label: "بدون خوذة", value: live.counts?.no_hardhat },
+    { key: "vest", label: "بدون سترة", value: live.counts?.no_vest },
+    { key: "gloves", label: "بدون قفازات", value: live.counts?.no_gloves },
+    { key: "boots", label: "بدون حذاء أمان", value: live.counts?.no_boot },
+    { key: "goggles", label: "بدون نظارات", value: live.counts?.no_goggles },
   ]
   return (
     <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_288px]">
@@ -203,22 +207,30 @@ export default function LivePage({
             <h2 className="text-sm font-medium">المخالفات في الإطار الحالي</h2>
           </div>
           <div>
-            {["بدون خوذة", "بدون سترة", "بدون قفازات", "بدون حذاء أمان", "بدون نظارات"].map(
-              (label, index) => (
-                <div key={label} className="stat-row">
-                  <span className="text-muted-foreground">{label}</span>
-                  <span
-                    className={`latin ${negatives[index] ? "text-destructive" : "text-foreground"}`}
-                  >
-                    {num(negatives[index])}
-                  </span>
+            {negatives.map((row) => {
+              const cannotFire = Boolean(rulesThatCannotAlert?.includes(row.key))
+              return (
+                <div key={row.key} className="stat-row">
+                  <span className="text-muted-foreground">{row.label}</span>
+                  {cannotFire ? (
+                    // Not a zero: this checkpoint emits no negative class for the rule, so
+                    // the counter can never move. Saying "0" would claim a quiet site.
+                    <span className="text-[10px] text-muted-foreground" role="status">
+                      لا يعمل مع هذا الوزن
+                    </span>
+                  ) : (
+                    <span className={`latin ${row.value ? "text-destructive" : "text-foreground"}`}>
+                      {num(row.value)}
+                    </span>
+                  )}
                 </div>
-              ),
-            )}
+              )
+            })}
           </div>
           <p className="mt-5 border-t border-border pt-4 text-[10px] leading-[1.9] text-muted-foreground">
             العدادات لحظية لكل إطار، وليست هويات أو أعداداً فريدة للعاملين. التنبيه يحتاج دليلاً
-            مستمراً خلال مدة الثبات.
+            مستمراً خلال مدة الثبات. «لا يعمل مع هذا الوزن» تعني أن الوزن المُحمّل لا يُصدر فئة
+            المخالفة لهذه القاعدة، فالصفر ليس نتيجة رصد.
           </p>
         </section>
       </div>

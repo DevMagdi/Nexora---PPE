@@ -29,7 +29,7 @@ export default function CameraForm({
   camera?: Camera
   sites: Site[]
   meta?: SystemMeta
-  onSuccess: () => void
+  onSuccess: (saved: Camera) => void
 }) {
   const [kind, setKind] = useState<CameraSourceType>(camera?.source_type ?? "dvr")
   const [name, setName] = useState(camera?.name ?? "")
@@ -104,7 +104,9 @@ export default function CameraForm({
         ? updateCamera(camera.id, { ...common, ...(changedType ? { source_type: kind } : {}) })
         : createCamera({ ...common, source_type: kind })
     },
-    onSuccess,
+    // The saved camera is handed back, not swallowed: the response carries the rules this
+    // checkpoint cannot raise, and the operator has to see that where they saved.
+    onSuccess: (saved) => onSuccess(saved),
   })
   return (
     <form

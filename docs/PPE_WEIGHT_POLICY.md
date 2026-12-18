@@ -7,7 +7,7 @@
 | ملفات الوزن المقبولة | أي ملف محلي ينتهي بـ `.pt` أو `.onnx` (`ALLOWED_SUFFIXES`)؛ الافتراضي `Model/ppe.pt` |
 | المسار الافتراضي | `Model/ppe.pt` |
 | الثابت البرمجي | `app/core/model_policy.py` → `MODEL_FILENAME = "ppe.pt"` |
-| البصمة الموصى بها | `PPE_MODEL_SHA256=15c758c669eeb557d9439bd18c5a3929680238122a95286210ca69e11af8218a` |
+| البصمة الموصى بها | `PPE_MODEL_SHA256=8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266` |
 | محمّل النموذج | `app/core/detector.py` (منشئ `YOLO` واحد) |
 | بوابة ما قبل التشغيل | `python -m app.model_check [--smoke]` |
 
@@ -49,17 +49,44 @@ Weights must be a local .pt or .onnx checkpoint that the operator installed; any
 
 القياس الفعلي للسرعة في [THROUGHPUT.md](THROUGHPUT.md)؛ على المعالج المرجعي كان تصدير int8 أبطأ من fp32، فاختيار التصدير قياس لا افتراض.
 
-## الفئات المتوقعة من ppe.pt (13)
+## فئات الوزن المُشحون (25) والمفردات (13)
+
+الوزن المُثبَّت هو تصدير 7 أكتوبر 2026، 25 فئة، وبصمته `8ea2dc10...`. الربط بالمفردات
+الصناعية **بالاسم لا برقم الفئة**، لأن `Person` فيه رقم 8 بينما موضعها في مفردات الـ13 هو 6.
 
 ```text
-Hardhat, NO-Hardhat, Safety Vest, NO-Safety Vest, Mask, NO-Mask,
-Person, Gloves, NO-Gloves, Safety Boots, NO-Safety Boots, Goggles, NO-Goggles
+Excavator, Gloves, Hardhat, Ladder, Mask, NO-Hardhat, NO-Mask, NO-Safety Vest,
+Person, SUV, Safety Cone, Safety Vest, bus, dump truck, fire hydrant, machinery,
+mini-van, sedan, semi, trailer, truck and trailer, truck, van, vehicle, wheel loader
 ```
 
-- `Mask` و`NO-Mask` غير صناعيتين: تُتجاهلان في العرض والقواعد دون إسقاط التشغيل، ولا تظهران كفئات منتج أو عدادات.
-- `NO-Safety Boots` و`Safety Boots` تُطبّعان إلى `NO-Boot` و`Safety Boots` في المفردات القياسية.
-- لا تُطلب فئات `Ladder` أو `Cone` أو `Excavator`، وتُتجاهل إن ظهرت.
-- الحد الأدنى للتحميل: `Person` و`Hardhat` و`NO-Hardhat` و`Safety Vest`.
+- **قاعدتان فقط يمكنهما إطلاق تنبيه** بهذا الوزن: الخوذة (Hardhat/NO-Hardhat) والسترة
+  (Safety Vest/NO-Safety Vest).
+- **القفازات**: فئة موجبة موجودة (Gloves) وسالبة **غائبة**؛ تُعرض المعدات ولا يُطلق تنبيه أبدًا.
+- **الحذاء والنظارات**: الموجب والسالب **غائبان**؛ القاعدة لا تُنتج شيئًا إطلاقًا.
+- «غائب» ليست «ضعيف»: لا توجد فئة في طبقة الخرج، فلا شيء يمكن أن يعمل ولا بيانات يمكن أن تقيسه.
+- تُحفظ القواعد الثلاث على الكاميرا (قد يبقيها الموقع لوزن لاحق)، لكن استجابة الحفظ وبطاقة
+  الكاميرا والعدادات الحيّة تنص على أن هذا الوزن لا يستطيع إطلاقها، والعداد يعرض
+  `لا يعمل مع هذا الوزن` بدل صفر مضلِّل.
+- تُسقط 19 فئة مع سبب معلن: `Mask`/`NO-Mask` غير صناعيتين، وفئات الآليات والمركبات
+  (`Excavator`, `Ladder`, `SUV`, `Safety Cone`, `bus`, `dump truck`, `fire hydrant`,
+  `machinery`, `mini-van`, `sedan`, `semi`, `trailer`, `truck and trailer`, `truck`, `van`,
+  `vehicle`, `wheel loader`) ليست معدات وقاية. أي فئة غير مربوطة وغير معلنة كمسقَطة تُبلَّغ
+  عند الإقلاع كـ`undeclared` بدل أن تختفي بصمت.
+- التقرير نفسه يُحسب من الأسماء المحمَّلة عبر `app.core.ppe.capability_report`، ويُسجَّل عند
+  الإقلاع، ويُخزَّن في كل ملف دقة، ويُقدَّم في `GET /api/v1/meta/system` تحت
+  `rules_that_cannot_alert` و`missing_product_classes`.
+- الحد الأدنى للتحميل ما زال `Person` و`Hardhat` و`NO-Hardhat` و`Safety Vest`. تحقيقه ليس
+  دليل دقة على موقع صناعي.
+
+## الجانب السالب هو الجانب الضعيف
+
+على بيانات عامة (انظر [ACCURACY.md](ACCURACY.md)): عند حد التنبيه 0.60 يُطلق الوزن تنبيهًا
+على 4 من 24 خوذة مفقودة و35 من 61 سترة مفقودة على GSNVB، و20 من 41 و43 من 90 على شريحة
+اختبار v30. هذه أعداد لكل إطار بعد ربط الشخص وبعد حاسم التعارض بين الموجب والسالب، و**ليست**
+أداءً على مستوى الحدث المستمر: التنبيه يحتاج دليلاً سالبًا مستمرًا لمدة `VIOLATION_PERSIST_SECONDS`
+(8 افتراضيًا)، ومعدل الإطار الواحد ليس حدًّا أعلى ولا أدنى لمعدل الحدث. لا تُقتبس هذه الأرقام
+كمعدل كشف في موقع.
 
 ## طبقة القرار الإلزامية
 

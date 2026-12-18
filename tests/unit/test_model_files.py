@@ -103,7 +103,7 @@ def test_recommended_pin_constant_is_the_published_value():
 
     assert (
         RECOMMENDED_MODEL_SHA256
-        == "15c758c669eeb557d9439bd18c5a3929680238122a95286210ca69e11af8218a"
+        == "8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266"
     )
 
 
@@ -216,9 +216,10 @@ def test_ignored_and_duplicate_checkpoint_ids_never_escape_inference(mock_checkp
     assert len(result) == 1 and result[0].class_name == "Person"
 
 
-def test_approved_checkpoint_vocabulary_is_the_thirteen_ppe_classes():
-    from app.core.ppe import EXPECTED_MODEL_CLASSES, IGNORED_MODEL_CLASSES
+def test_the_product_vocabulary_is_the_thirteen_ppe_classes():
+    from app.core.ppe import EXPECTED_MODEL_CLASSES, IGNORED_MODEL_CLASSES, PRODUCT_MODEL_CLASSES
 
+    assert PRODUCT_MODEL_CLASSES == EXPECTED_MODEL_CLASSES
     assert EXPECTED_MODEL_CLASSES == (
         "Hardhat",
         "NO-Hardhat",
@@ -238,6 +239,112 @@ def test_approved_checkpoint_vocabulary_is_the_thirteen_ppe_classes():
     assert set(IGNORED_MODEL_CLASSES) == {"Mask", "NO-Mask"}
     for absent in ("Ladder", "Cone", "Excavator"):
         assert absent not in EXPECTED_MODEL_CLASSES
+
+
+def test_the_shipped_checkpoint_maps_by_name_and_states_the_rules_it_cannot_raise():
+    """The shipped 25-class export, read as the product reads it.
+
+    October's ids are not the product's (Person is 8, not 6), so the only thing that makes
+    this checkpoint usable is that mapping is by name. Three industrial rules have no
+    negative class in it at all, and the capability report is what says so instead of a
+    zero on a dashboard being read as "no violations".
+    """
+    from app.core.ppe import SHIPPED_MODEL_CLASSES, capability_report
+
+    report = capability_report(list(SHIPPED_MODEL_CLASSES))
+
+    assert len(SHIPPED_MODEL_CLASSES) == 25
+    assert report["checkpoint_class_count"] == 25
+    assert report["undeclared_classes"] == []
+    assert report["mapped_classes"]["Person"] == "Person"
+    assert report["mapped_classes"]["NO-Safety Vest"] == "NO-Safety Vest"
+    assert report["mapped_classes"]["Gloves"] == "Gloves"
+    # Plant and vehicle classes are dropped with a stated reason, never by index.
+    assert "Excavator" in report["dropped_classes"]
+    assert "wheel loader" in report["dropped_classes"]
+    assert "Mask" in report["dropped_classes"]
+    assert report["rules_that_cannot_alert"] == ["gloves", "boots", "goggles"]
+    assert report["rules"]["helmet"]["can_alert"] is True
+    assert report["rules"]["vest"]["can_alert"] is True
+    assert report["rules"]["boots"]["can_display"] is False
+    assert "NO-Goggles" in report["missing_product_classes"]
+    assert "NO-Boot" in report["missing_product_classes"]
+    assert "NO-Gloves" in report["missing_product_classes"]
+    # The shipped export still carries the four classes startup requires.
+    assert {"Person", "Hardhat", "NO-Hardhat", "Safety Vest"} <= set(
+        report["mapped_classes"].values()
+    )
+
+
+def test_a_product_complete_checkpoint_has_no_rule_it_cannot_raise():
+    from app.core.ppe import PRODUCT_MODEL_CLASSES, capability_report
+
+    report = capability_report(list(PRODUCT_MODEL_CLASSES))
+
+    assert report["rules_that_cannot_alert"] == []
+    assert report["missing_product_classes"] == []
+    assert report["undeclared_classes"] == []
+
+
+def test_an_undeclared_class_is_reported_rather_than_dropped_quietly():
+    """A renamed PPE class must surface, not vanish behind a log line."""
+    from app.core.ppe import capability_report
+
+    report = capability_report(["Person", "Hardhat", "NO-Hardhat", "Safety Vest", "Hard-Hat-No"])
+
+    assert report["undeclared_classes"] == ["Hard-Hat-No"]
+    assert "Hard-Hat-No" not in report["dropped_classes"]
+
+
+def test_the_report_says_nothing_when_no_checkpoint_is_loaded():
+    from app.core.ppe import capability_report
+
+    report = capability_report(None)
+
+    assert report["capabilities_known"] is False
+    assert report["rules_that_cannot_alert"] == []
+    assert report["checkpoint_class_count"] is None
+
+
+def test_the_real_loader_keeps_the_emitted_names_for_the_capability_report(tmp_path, monkeypatch):
+    """The report must see what the export emits, not the six canonical names.
+
+    `PPEDetector.class_names` is the canonical map the loader serves. Reading the report
+    from it made `dropped` and `undeclared` empty for the shipped 25-class checkpoint, which
+    turned the undeclared safety net into dead code and made three documents describe a
+    mapping the API never returned. This drives the real constructor.
+    """
+    from app.core.ppe import SHIPPED_MODEL_CLASSES
+    from app.core.model_status import capability_report
+
+    path = tmp_path / MODEL_FILENAME
+    path.write_bytes(b"shipped-vocabulary-fixture")
+    monkeypatch.setattr(settings, "PPE_MODEL_PATH", str(path))
+    monkeypatch.setattr(settings, "PPE_MODEL_SHA256", "")
+    model = MagicMock()
+    model.task = "detect"
+    model.names = dict(enumerate(SHIPPED_MODEL_CLASSES))
+    model.return_value = [SimpleNamespace(boxes=[])]
+    monkeypatch.setitem(
+        sys.modules, "ultralytics", SimpleNamespace(YOLO=MagicMock(return_value=model))
+    )
+
+    detector = PPEDetector()
+
+    # The canonical map the rest of the product uses stays canonical.
+    assert len(detector.class_names) == 6
+    # The emitted names are kept, and the report is built from them.
+    assert detector.checkpoint_class_names is not None
+    assert len(detector.checkpoint_class_names) == 25
+
+    report = capability_report(detector)
+
+    assert report["capabilities_known"] is True
+    assert len(report["checkpoint_classes"]) == 25
+    assert "Excavator" in report["dropped_checkpoint_classes"]
+    assert report["undeclared_checkpoint_classes"] == []
+    assert report["rules_that_cannot_alert"] == ["gloves", "boots", "goggles"]
+    assert report["supported_negative_rules"] == ["helmet", "vest"]
 
 
 def test_full_ppe_checkpoint_loads_and_only_mask_is_ignored():

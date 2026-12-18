@@ -688,7 +688,7 @@ def main() -> None:
     predictions, model_class_names = collect_predictions(images, names, weights)
 
     from app.core.model_policy import APPROVED_MODEL_SHA256
-    from app.core.ppe import canonical_class_name
+    from app.core.ppe import canonical_class_name, capability_report
 
     checkpoint_class_names = model_class_names
     model_class_names = sorted({box["class"] for record in ground_truth for box in record["boxes"]})
@@ -785,6 +785,10 @@ def main() -> None:
             ground_truth, predictions, negatives, args.confidence, args.match_iou
         ),
         "person_recall_by_size": size_bands,
+        # What the checkpoint can and cannot do, computed from the names it emits by the
+        # same function the API and the console read. The accuracy page quotes this block
+        # instead of describing capabilities by hand.
+        "capabilities": capability_report(checkpoint_class_names),
         "coverage": {
             "model_classes": checkpoint_class_names,
             "measured_in_this_split": model_class_names,

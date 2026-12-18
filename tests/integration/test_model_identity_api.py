@@ -162,6 +162,22 @@ async def test_meta_system_reads_a_real_differently_named_artifact(
         "5": "NO-Safety Vest",
         "6": "Safety Vest",
     }
-    assert body["checkpoint_classes"] == identity["classes"]
+    # Two different questions, two different answers: `model_identity.classes` is the
+    # canonical map the loader serves, and `checkpoint_classes` is what the export itself
+    # emits. They were the same field until a checkpoint with 25 classes made the
+    # difference matter - a report built from the canonical map cannot say what was dropped.
+    assert body["checkpoint_classes"] == {
+        "0": "Person",
+        "1": "goggles",
+        "2": "helmet",
+        "3": "no-goggles",
+        "4": "no-helmet",
+        "5": "no-vest",
+        "6": "vest",
+    }
     assert classes["checkpoint_filename"] == "ppe_int8_2026-11.onnx"
-    assert classes["checkpoint_classes"] == identity["classes"]
+    assert classes["checkpoint_classes"] == body["checkpoint_classes"]
+    # And the capability report reads those emitted names: this export carries a goggles
+    # pair but no gloves and no boots class at all, so two rules cannot alert with it.
+    assert body["rules_that_cannot_alert"] == ["gloves", "boots"]
+    assert body["undeclared_checkpoint_classes"] == []
