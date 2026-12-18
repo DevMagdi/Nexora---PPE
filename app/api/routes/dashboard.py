@@ -32,9 +32,13 @@ async def dashboard(
         else now.replace(hour=0, minute=0, second=0, microsecond=0)
     ) + step
     start = end - slots * step
+    # A site-confined account asks about its own site and nothing else, whatever it sends in
+    # the query string: the account's site wins over the parameter, so the site count on the
+    # dashboard cannot tell a contractor that the installation has other plants.
+    scope_site_id = user.site_id if user.site_id is not None else site_id
     camera_query = apply_site_scope(select(Camera.id), user)
-    if site_id is not None:
-        camera_query = camera_query.where(Camera.site_id == site_id)
+    if scope_site_id is not None:
+        camera_query = camera_query.where(Camera.site_id == scope_site_id)
     camera_ids = list((await db.execute(camera_query)).scalars().all())
     filters = [
         Violation.camera_id.in_(camera_ids),
@@ -89,7 +93,9 @@ async def dashboard(
         "running_cameras": len(live),
         "sites": (
             await db.execute(
-                select(func.count(Site.id)).where(*([Site.id == site_id] if site_id else []))
+                select(func.count(Site.id)).where(
+                    *([Site.id == scope_site_id] if scope_site_id else [])
+                )
             )
         ).scalar_one(),
         "live_people": sum(item.get("person", 0) for item in live),

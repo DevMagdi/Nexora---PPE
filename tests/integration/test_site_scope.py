@@ -271,6 +271,10 @@ async def test_dashboard_counts_only_the_account_site(test_client, db_session, t
 
     assert scoped.json()["total_cameras"] == 1
     assert global_view.json()["total_cameras"] == 2
+    # The site count is part of the same scope: a confined account was told the installation
+    # has two plants while every other number on the screen belonged to one.
+    assert scoped.json()["sites"] == 1
+    assert global_view.json()["sites"] == 2
     assert scoped.json()["total_events"] == 1
     assert global_view.json()["total_events"] == 2
 
