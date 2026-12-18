@@ -150,7 +150,8 @@ export function AlertFailureNotice({ summary }: { summary: AlertFailureSummary }
               <p className="text-xs font-medium">تنبيهات حقيقية لم تُرسل بقرار من قواعد التكرار</p>
               <p className="mt-1 text-[11px] text-muted-foreground">
                 رصدها النظام كمخالفة، لكن الـcooldown أو الـrearm منعا إرسالها. ليست تنبيهات
-                مُسلَّمة، وليست أعطالًا في القناة: قرار ألا نقول، مكتوب هنا بدل أن يبدو ليلًا هادئًا.
+                مُسلَّمة، وليست أعطالًا في القناة: قرار ألا نقول، مكتوب هنا بدل أن يبدو ليلًا
+                هادئًا.
                 {(suppressedByReason.cooldown ?? 0) + (suppressedByReason.rearm ?? 0) > 0 && (
                   <>
                     {" "}

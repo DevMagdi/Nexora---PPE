@@ -15,8 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.alerts.channels import channel_label, delivery_state
 from app.alerts.reasons import HANDLER_FAILED
-from app.api.deps import apply_site_scope
 from app.alerts.suppression import suppression_counts, suppression_reasons
+from app.api.deps import apply_site_scope
 from app.camera.zone_gate import zone_gate_counts
 from app.core.auth import require_capability
 from app.db.models import AlertLog, Camera, User, Violation
