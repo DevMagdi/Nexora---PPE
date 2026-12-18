@@ -18,7 +18,7 @@
 | Python | 3.11 بالضبط | داخل الصورة |
 | قاعدة بيانات | PostgreSQL 16 على نفس السيرفر | حاوية postgres:16 |
 | TLS | Caddy على نفس السيرفر | حاوية caddy |
-| الوزن | `Model/ppe.pt` من تاريخ المستودع، بصمة `8ea2dc10…5266` | نفسها، تُركَّب read-only |
+| الوزن | `Model/ppe.pt` من تاريخ المستودع، بصمة `ac162a4c…81c9` (والبديل العام `Model/ppe-october-2026-10-07.pt` ببصمة `8ea2dc10…5266`) | نفسها، تُركَّب read-only |
 
 قرارين لازم يتاخدوا قبل التركيب، وكل واحد فيهم بيغيّر الحزمة:
 
@@ -69,12 +69,17 @@ sudo -u mantik git rev-parse HEAD^{tree}      # سجّل الشجرة في سج�
 الوزن مش في الشجرة افتراضيًا، وهو موجود في تاريخ المستودع نفسه:
 
 ```bash
-sudo -u mantik git show 0f2610f:Model/ppe.pt > Model/ppe.pt
+sudo -u mantik git show <commit-approved-by-review>:Model/ppe.pt > Model/ppe.pt
 sha256sum Model/ppe.pt
-# لازم يطبع: 8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266
+# لازم يطبع: ac162a4c1b1e5c94ab57578f9e5b30ca9d91862702ee8fbd225be152706a81c9
 stat -c %s Model/ppe.pt
-# لازم يطبع: 52048402
+# لازم يطبع: 52010989
 ```
+
+البديل العام للمشاهد العامة (25 فئة، قاعدتان فقط يمكنهما إطلاق تنبيه) محفوظ في الشجرة باسم
+`Model/ppe-october-2026-10-07.pt`، ببصمة
+`8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266` وحجم 52048402 بايت؛ اختياره
+يكون بـ`PPE_MODEL_PATH` مع تثبيت بصمته في `PPE_MODEL_SHA256`.
 
 لو البصمة مختلفة، وقّف. وزن مختلف = أرقام دقة مختلفة = كل كلام الحزمة دي مش عن الملف اللي
 هو مركّب.
@@ -136,7 +141,7 @@ journalctl -u nexora-api -n 40 --no-pager
 المستخدمين فاضي. المتوقع في السجل:
 
 ```text
-Serving checkpoint Model/ppe.pt (torch, sha256=8ea2dc10…5266, pin=enforced)
+Serving checkpoint Model/ppe.pt (torch, sha256=ac162a4c…81c9, pin=enforced)
 Database migrations applied
 Bootstrap industrial admin created: username=admin (CHANGE PASSWORD!)
 Camera manager started — API is ready
@@ -246,7 +251,7 @@ sudo -u mantik /opt/nexora/.venv/bin/python -m scripts.commission_site \
   --base-url https://<host> \
   --ca-cert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt \
   --username admin \
-  --expected-sha256 8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266 \
+  --expected-sha256 ac162a4c1b1e5c94ab57578f9e5b30ca9d91862702ee8fbd225be152706a81c9 \
   --expected-commit "$(git -C /opt/nexora rev-parse HEAD)" \
   --expected-tree "$(git -C /opt/nexora rev-parse HEAD^{tree})" \
   --out /var/nexora/handover

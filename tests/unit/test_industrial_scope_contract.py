@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 from app.core.config import Settings
-from app.core.model_policy import MODEL_FILENAME
+from app.core.model_policy import GENERAL_SCENE_MODEL_FILENAME, MODEL_FILENAME
 from app.core.ppe import CANONICAL_CLASS_NAMES, PPE_CLASSES
 from app.schemas.auth import UserCreateRequest
 from app.schemas.camera import CameraCreate, CameraResponse
@@ -25,7 +25,13 @@ def test_one_model_constructor_and_no_bundled_alternative_checkpoints():
             ):
                 constructors.append(path.relative_to(ROOT).as_posix())
     assert constructors == ["app/core/detector.py"]
-    assert all(path.name == MODEL_FILENAME for path in (ROOT / "Model").glob("*.pt"))
+    # Two checkpoints, and both are named here: the default the loader serves and the
+    # general-scene fallback every retrain starts from. A third .pt in Model/ is a
+    # bundled variant nobody declared.
+    assert {path.name for path in (ROOT / "Model").glob("*.pt")} == {
+        MODEL_FILENAME,
+        GENERAL_SCENE_MODEL_FILENAME,
+    }
     assert 0.45 <= Settings().DETECTION_CONFIDENCE <= 0.55
     assert Settings().PPE_MODEL_PATH == "Model/ppe.pt"
 

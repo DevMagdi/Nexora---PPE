@@ -77,6 +77,9 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # Exactly one checkpoint is mounted, and a missing file fails the start instead of
+      # becoming an empty directory. To serve the general-scene fallback instead of the
+      # default, change this source and PPE_MODEL_PATH together (Model/README.md).
       - encrypted_backups:/var/nexora/backups
     # An unattended month must not let one container starve the host: the inference
     # worker is CPU-bound and the model is the biggest consumer on the box.

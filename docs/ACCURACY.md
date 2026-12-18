@@ -1,10 +1,17 @@
 # Accuracy: what these numbers say, and what they do not
 
 Every figure below was computed by `scripts/measure_accuracy.py` on data this repository
-can name, against the checkpoint this repository ships. Anyone holding that checkpoint can
-re-run it; anyone at all can check the dataset fingerprints, the script hash and the counts
-without running a model. The stored artifacts are in `docs/accuracy/`. If a number is not
-in one of those files, it is not measured and must not be quoted.
+can name, against the October checkpoint this repository keeps as the general-scene
+fallback. Anyone holding that checkpoint can re-run it; anyone at all can check the dataset
+fingerprints, the script hash and the counts without running a model. The stored artifacts
+are in `docs/accuracy/`. If a number is not in one of those files, it is not measured and
+must not be quoted.
+
+> **Which checkpoint this page measures.** Every figure here was measured on the October
+> general-scene checkpoint (sha256 `8ea2dc10...`, 25 classes). This repository now serves the
+> Egyptian retrain as the default `Model/ppe.pt` (sha256 `ac162a4c...`) and keeps the October
+> bytes beside it as the selectable fallback, `Model/ppe-october-2026-10-07.pt`. The
+> three-checkpoint comparison, with the trade stated, is in the top-level README.
 
 ## The one sentence for a client meeting
 
@@ -34,14 +41,14 @@ it was trained on.
 
 | Item | Value |
 | --- | --- |
-| Weights scored | `Model/ppe.pt`, sha256 `8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266`, 52,048,402 bytes, 25 classes |
+| Weights scored | `Model/ppe-october-2026-10-07.pt` (the October general-scene checkpoint), sha256 `8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266`, 52,048,402 bytes, 25 classes |
 | Trained | 150 epochs, dated 2026-10-07T11:11:38Z inside the checkpoint, on the `construction-site-safety` export |
 | Superseded checkpoint | sha256 `15c758c669eeb557d9439bd18c5a3929680238122a95286210ca69e11af8218a`, 13 classes |
 
 The swap was made for the person layer and for nothing else. Same split, same script, same
 bytes of data, at the display threshold 0.50 and the alert floor 0.60:
 
-| Measurement | Superseded 13-class | Shipped 25-class |
+| Measurement | Superseded 13-class | October 25-class |
 | --- | --- | --- |
 | Person detected at 0.50 | 0 of 214 | 176 of 214 (0.8224) |
 | NO-Hardhat at the 0.60 alert floor | 9 of 24 (0.3750) | 4 of 24 (0.1667) |
@@ -116,12 +123,13 @@ puts it at id 6.
 | Script sha256 | `85f50080d3f6e269bb70d1d38937987bee4a97e58bd21ec7bbfdf98b94cdfa5c` |
 
 The exact bytes that produced these numbers are committed to this repository as
-`Model/ppe.pt` (52,048,402 bytes; `Model/README.md` explains why they are committed and why
-a deployment image still does not carry them), so they can be checked without trusting me:
+`Model/ppe-october-2026-10-07.pt` (52,048,402 bytes; `Model/README.md` explains why they are
+committed and why a deployment image still does not carry them), so they can be checked
+without trusting me:
 
 ```bash
-git show 0f2610f:Model/ppe.pt > Model/ppe.pt
-sha256sum Model/ppe.pt
+git show 0f2610f:Model/ppe.pt > Model/ppe-october-2026-10-07.pt
+sha256sum Model/ppe-october-2026-10-07.pt
 # must print 8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266
 ```
 
@@ -264,8 +272,10 @@ would be three rows of noise; the bands are quoted from v30 only.
 
 ## What these numbers do not say
 
-- **Five of thirteen product classes, three of five rules.** The checkpoint emits 25 classes
-  and two of the product's five rules can alert with it. Gloves, boots and goggles are
+- **Five of thirteen product classes, three of five rules.** The October checkpoint emits 25
+  classes and two of the product's five rules can alert with it. The default 13-class retrain
+  carries a positive and a negative class for all five, so this bullet describes the fallback,
+  not the checkpoint a new install serves. Gloves, boots and goggles are
   **absent**, not unmeasured: no class exists in the output layer, so no dataset can measure
   them.
 - **Single frames, not events.** The alert needs a sustained negative classification for

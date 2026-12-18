@@ -103,7 +103,7 @@ def test_recommended_pin_constant_is_the_published_value():
 
     assert (
         RECOMMENDED_MODEL_SHA256
-        == "8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266"
+        == "ac162a4c1b1e5c94ab57578f9e5b30ca9d91862702ee8fbd225be152706a81c9"
     )
 
 

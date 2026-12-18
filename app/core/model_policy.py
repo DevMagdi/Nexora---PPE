@@ -34,14 +34,24 @@ MODEL_POLICY_STATEMENT = (
     "any path or name containing 'unified' is refused."
 )
 
-# The recommended pin for the approved export. It is a published value, not a runtime
-# input: nothing in app/ reads it. Enforcement is PPE_MODEL_SHA256 only, which is why a
-# site that swaps the checkpoint has to update that variable with the new file's hash.
-RECOMMENDED_MODEL_SHA256 = "8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266"
+# The recommended pin for the default checkpoint: the Egyptian retrain that serves the
+# fixed-camera product (the product's own thirteen classes, all five rules able to alert).
+# It is a published value, not a runtime input: nothing in app/ reads it. Enforcement is
+# PPE_MODEL_SHA256 only, which is why a site that swaps the checkpoint has to update that
+# variable with the new file's hash.
+RECOMMENDED_MODEL_SHA256 = "ac162a4c1b1e5c94ab57578f9e5b30ca9d91862702ee8fbd225be152706a81c9"
 # The historical name for the same published value, kept as an alias because
-# docs/ACCURACY.md cites it and that report is owned by another workstream. It is still
-# not a runtime input; do not add code that reads it.
+# docs/ACCURACY.md cites it and that report is owned by another workstream. It follows
+# the default checkpoint, so a script that compares against it compares against what
+# this repository ships as the default. It is still not a runtime input; do not add code
+# that reads it.
 APPROVED_MODEL_SHA256 = RECOMMENDED_MODEL_SHA256
+
+# The general-scene checkpoint kept beside the default as the selectable fallback and the
+# base every retrain starts from: the 7 October 2026 export, 25 classes. Also a published
+# value only. To serve it, point PPE_MODEL_PATH at it and pin this hash.
+GENERAL_SCENE_MODEL_FILENAME = "ppe-october-2026-10-07.pt"
+GENERAL_SCENE_MODEL_SHA256 = "8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266"
 
 # Any of these fragments marks a forbidden (unified) weight reference.
 FORBIDDEN_MODEL_MARKERS: tuple[str, ...] = ("unified", "ppe_unified_best")

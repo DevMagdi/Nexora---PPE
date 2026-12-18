@@ -83,10 +83,34 @@ Run `python -m app.model_check` before starting the pilot. The command validates
 file, the industrial class vocabulary and the optional SHA-256 pin. The service fails
 closed if the artifact is missing, empty, incompatible or corrupt.
 
-## What the shipped checkpoint can and cannot do
+## The default checkpoint and the general-scene fallback
 
-The checkpoint that ships as the default `Model/ppe.pt` (sha256 `8ea2dc10...`, 25 classes;
-the default path only, any local `.pt` or `.onnx` is accepted) is mapped to the product's
+Two checkpoints live here, and they are two tools rather than two versions of one:
+
+| File | What it is | Classes | Rules that can alert |
+| --- | --- | --- | --- |
+| `Model/ppe.pt` (default) | the Egyptian retrain, trained for the fixed-camera product; sha256 `ac162a4c...` | 13, the product vocabulary in the checkpoint's own id order | all five: helmet, vest, gloves, boots, goggles |
+| `Model/ppe-october-2026-10-07.pt` | the general-scene export of 7 October 2026, kept as the selectable fallback and the base every retrain starts from; sha256 `8ea2dc10...` | 25 | helmet and vest only |
+
+`PPE_MODEL_PATH` selects between them. Serving the fallback is that one variable plus
+`PPE_MODEL_SHA256=8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266`. The
+compose file mounts exactly one checkpoint at a time: to serve the fallback in a container,
+change its bind-mount source and `PPE_MODEL_PATH` together. The measured comparison of the
+two, with the trade stated, is in the top-level README.
+
+## What the default checkpoint can and cannot do
+
+The default carries the product's thirteen classes in the checkpoint's own id order, so every
+name maps one-to-one and all five industrial rules have a positive and a negative class:
+helmet, vest, gloves, boots and goggles can each raise an alert. `Mask` and `NO-Mask` are
+ignored as non-industrial. The per-rule answer is computed from the loaded names by
+`app.core.ppe.capability_report`, logged once at startup, stored in every accuracy artifact
+and served at `GET /api/v1/meta/system` under `rules_that_cannot_alert`, which is empty for
+this checkpoint.
+
+## What the October checkpoint can and cannot do
+
+The October checkpoint (sha256 `8ea2dc10...`, 25 classes) is mapped to the product's
 thirteen classes **by name**, never by class id: its `Person` is id 8 while the thirteen-name
 vocabulary puts Person at id 6. The mapping, the drop reasons and the
 per-rule answer are computed from the loaded names by `app.core.ppe.capability_report`,
@@ -103,7 +127,7 @@ Two of the five industrial rules can raise an alert with these weights:
 | Boots | **absent** | **absent** | **no** |
 | Goggles | **absent** | **absent** | **no** |
 
-The checkpoint emits no `NO-Gloves`, no `Safety Boots`, no `NO-Safety Boots` and no
+The October checkpoint emits no `NO-Gloves`, no `Safety Boots`, no `NO-Safety Boots` and no
 `Goggles`/`NO-Goggles`. **Absent is not the same as weak**: there is no class in the output
 layer, so nothing can ever fire and no dataset can measure it. The gloves rule can display a
 glove box and can never alert; boots and goggles produce nothing. Those rules stay
@@ -125,9 +149,10 @@ Safety Vest. Passing that minimum is not evidence of accuracy on a real industri
 
 ## The alert side is the weak side
 
-Measured on public data (`docs/ACCURACY.md`), the negative classes are the weakest thing in
-this checkpoint: at the 0.60 alert floor it raises an alert on 4 of 24 missing helmets and 35
-of 61 missing vests on GSNVB, and 20 of 41 and 43 of 90 on the v30 test split. Those are
+Measured on public data for the October checkpoint (`docs/ACCURACY.md`), the negative
+classes are the weakest thing in it: at the 0.60 alert floor it raises an alert on 4 of 24
+missing helmets and 35 of 61 missing vests on GSNVB, and 20 of 41 and 43 of 90 on the v30
+test split. Those are
 per-frame class-box counts at the alert floor, taken before the conflict resolver (on this
 data the resolver removes nothing, so the post-resolver counts are the same). They are not a
 measurement of attribution: the alert path does not require a person box, so an alert naming
