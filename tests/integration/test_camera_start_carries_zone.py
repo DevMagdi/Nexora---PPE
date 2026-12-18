@@ -25,7 +25,9 @@ class RecordingManager:
         self.calls: list[dict] = []
         self.last_error = None
 
-    async def start_camera(self, camera_id, source_type, source_uri, enabled_classes=None, **kwargs):
+    async def start_camera(
+        self, camera_id, source_type, source_uri, enabled_classes=None, **kwargs
+    ):
         self.calls.append(
             {
                 "camera_id": camera_id,

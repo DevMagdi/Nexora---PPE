@@ -13,25 +13,21 @@ number said in a way an installer can check on a monitor.
 
 ## What happens at each size
 
-| Worker height at the model input | In a 1080p recording | What the system does |
-| --- | --- | --- |
-| 150 px and above | 450 px and above (≈40% of height) | The design target. Workers are found reliably enough to attribute a violation to a zone. |
-| 80–150 px | 240–450 px | Works sometimes. Measured on Egyptian site imagery at 45–53 px the worker proxy was found **66%** of the time; below the target the system is unreliable, not blind. |
-| 40–80 px | 120–240 px | Unreliable to the point of uselessness. The size-band measurement that produced the 150 px target was taken on an earlier checkpoint and the landed accuracy page no longer quotes it; treat this band as below the design floor, not as a measured rate. |
-| under 40 px | under 120 px | Nothing. There is no information to detect; move the camera or change the lens. |
+The band table below is the one on the landed accuracy page: v30 test split, 174 person
+boxes, the shipped weights, and the person's box height **in the frame handed to the model**.
 
-Two measurements sit behind that table, and they are not the same measurement:
+| Worker height at the model input | In a 1080p recording | Measured recall | What an installer should hear |
+| --- | --- | --- | --- |
+| 150 px and above | 450 px and above (≈40% of height) | 95 of 106 (**89.6%**) | The design target. Workers are found reliably enough to attribute a violation to a zone. |
+| 80–150 px | 240–450 px | 17 of 26 (**65.4%**) | Two in three. Not a floor to commission on: one worker in three is missed before any other weakness applies. |
+| 40–80 px | 120–240 px | 7 of 22 (**31.8%**) | One in three. On Egyptian site imagery at 45–53 px the same checkpoint found the worker proxy 66% of the time; the two numbers disagree because they are different data, and both say "unreliable". |
+| under 40 px | under 120 px | 2 of 20 (**10%**) | Nearly blind, not blind: one box in ten. Nothing here can be fixed by a setting. |
 
-- **Size bands, an earlier checkpoint** (v30 split, 174 person boxes): 60% of workers found
-  above 150 px and 9% below it. That measurement was taken on the checkpoint before the
-  shipped one, so the landed `docs/ACCURACY.md` no longer quotes it; it is why the target is
-  150 px, not a current figure for these weights.
-- **Egyptian site imagery, the shipped 7 October checkpoint**: worker proxy 91% at mid
-  distance and 66% at far, where the boxes were 45–53 px.
-
-The first is why the target is 150 px. The second is the correction underneath it: at 45–53
-px the worker is still found two times in three, so the honest sentence is "below the target
-it degrades", not "below the target it stops".
+Read the two middle rows as one message: **below 150 px the system does not stop, it becomes
+unreliable**, and an installer who accepts a 40–80 px worker is accepting that two of every
+three are missed. The 66% Egyptian figure sits in the 40–80 band because that is where the
+45–53 px boxes measured; it is a second measurement of the same band, not a number for
+80–150 px.
 
 ## Helmet recognition is the weak side at every distance
 

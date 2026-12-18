@@ -31,12 +31,26 @@ VENV_API_PORT = 8000
 # reach a person. So the documented install path must produce a channel, or say out loud that it
 # did not: an installer that hands over a stack which will not boot is not a shortcut, it is a
 # call-out at a plant.
-ALERT_CHANNEL_ENV = ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID")
+# Every channel the app can deliver through, and the environment variables that make it one.
+# Telegram was the only one this script accepted, so a site that chose a webhook or email had to
+# pass --allow-no-alert-channel and hand-edit .env - an escape hatch nobody had written down.
+ALERT_CHANNEL_ENV = (
+    "TELEGRAM_BOT_TOKEN",
+    "TELEGRAM_CHAT_ID",
+    "WEBHOOK_URL",
+    "SLACK_WEBHOOK_URL",
+    "SENDER_EMAIL",
+    "RECEIVER_EMAIL",
+    "SMTP_HOST",
+    "EMAIL_PASSWORD",
+)
+EMAIL_CHANNEL_ENV = ("SENDER_EMAIL", "RECEIVER_EMAIL", "SMTP_HOST", "EMAIL_PASSWORD")
 NO_CHANNEL_REFUSAL = (
     "no alert channel: a production install that cannot alert anybody is refused, because a plant "
-    "that hears nothing assumes the site is safe. Export TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID "
-    "before running this script (WhatsApp needs its own template approval first), or pass "
-    "--allow-no-alert-channel to write the file anyway"
+    "that hears nothing assumes the site is safe. Export one channel before running this script: "
+    "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID, or WEBHOOK_URL, or SLACK_WEBHOOK_URL, or all four of "
+    "SENDER_EMAIL, RECEIVER_EMAIL, SMTP_HOST and EMAIL_PASSWORD (WhatsApp needs its own template "
+    "approval first), or pass --allow-no-alert-channel to write the file anyway"
 )
 NO_CHANNEL_WARNING = (
     "\n"
@@ -209,7 +223,22 @@ def setup(
             "TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID must be set together; half a channel is not a "
             "channel and the startup check refuses it"
         )
-    if not token and not allow_no_channel:
+    # The other channels arrive as plain environment variables and are written through as given.
+    # A half-configured email channel is refused here for the same reason as half a Telegram one.
+    channel_values = {
+        name: (os.environ.get(name) or "").strip() for name in ALERT_CHANNEL_ENV
+    }
+    email_set = [name for name in EMAIL_CHANNEL_ENV if channel_values[name]]
+    if email_set and len(email_set) != len(EMAIL_CHANNEL_ENV):
+        missing = [name for name in EMAIL_CHANNEL_ENV if name not in email_set]
+        raise ValueError(
+            "the email channel needs all four of SENDER_EMAIL, RECEIVER_EMAIL, SMTP_HOST and "
+            f"EMAIL_PASSWORD; missing: {', '.join(missing)}"
+        )
+    other_channel = any(
+        channel_values[name] for name in ("WEBHOOK_URL", "SLACK_WEBHOOK_URL")
+    ) or bool(email_set)
+    if not token and not other_channel and not allow_no_channel:
         raise ValueError(NO_CHANNEL_REFUSAL)
 
     values = {
@@ -278,6 +307,9 @@ def setup(
     if token:
         values["TELEGRAM_BOT_TOKEN"] = token
         values["TELEGRAM_CHAT_ID"] = chat_id
+    for name in ("WEBHOOK_URL", "SLACK_WEBHOOK_URL", *EMAIL_CHANNEL_ENV):
+        if channel_values[name]:
+            values[name] = channel_values[name]
 
     if mode == "venv":
         values["DATABASE_URL"] = values["DATABASE_URL"].format(
@@ -412,7 +444,7 @@ def main() -> int:
         return 2
 
     print(f"Created {ENV_FILE} with mode 0600")
-    if not (channel_env["TELEGRAM_BOT_TOKEN"] or "").strip():
+    if not any((channel_env[name] or "").strip() for name in ALERT_CHANNEL_ENV):
         print(NO_CHANNEL_WARNING, file=sys.stderr)
     print("Initial administrator username: admin")
     print(f"Initial temporary password (shown once): {initial_password}")

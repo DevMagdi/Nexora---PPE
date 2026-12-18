@@ -26,8 +26,19 @@
    - عنده: هناخد RTSP من الكاميرا أو من الـDVR/NVR، والباقي زي ما هو في الخطوة ٩.
    - مش عنده: نفس التركيب، بس الكاميرا بتتشتري بمواصفات صفحة
      `docs/CAMERA_PLACEMENT_AR.md` (عدسة والمسافة)، ومفيش فرق في البرنامج.
-2. **قناة التنبيه.** الإنتاج مش بيقلع من غير قناة: تلجرام (بوت + chat id) أو واتساب (بعد
-   اعتماد القالب) أو بريد أو ويب هوك. اختار واحدة قبل الخطوة ٣.
+2. **قناة التنبيه.** الإنتاج مش بيقلع من غير قناة. `setup_onprem.py` بياخد أي قناة من
+   البيئة، مش تلجرام بس:
+
+   | القناة | المتغيرات |
+   | --- | --- |
+   | تلجرام | `TELEGRAM_BOT_TOKEN` و`TELEGRAM_CHAT_ID` |
+   | ويب هوك | `WEBHOOK_URL` (أو `SLACK_WEBHOOK_URL`) |
+   | بريد | `SENDER_EMAIL` و`RECEIVER_EMAIL` و`SMTP_HOST` و`EMAIL_PASSWORD` — الأربعة مع بعض |
+   | واتساب | مش من السكريبت: بيحتاج اعتماد قالب من ميتا الأول، وبعدها يتكتب في `.env` |
+
+   نص قناة مرفوض (توكن بلا chat id، أو بريد ناقص متغير): الرسالة بتسمّي الناقص. ولو اخترت
+   قناة مش من دول، المسار الوحيد هو `--allow-no-alert-channel` وبعدها تعدّل `.env` بإيدك —
+   والسكريبت بيطبع تحذير واضح إنك عملت كده.
 
 ---
 
@@ -99,7 +110,20 @@ sudo -u postgres psql -c "CREATE ROLE nexora LOGIN PASSWORD '<من .env>';"
 sudo -u postgres createdb -O nexora ppe_detection
 ```
 
-### ٧. الترحيل والتشغيل
+### ٧. بناء الواجهة — **قبل** التشغيل
+
+الصورة بتخدم `frontend/dist`، والتثبيت النضيف مابيكونش فيه. لو شغّلت الخدمة الأول، أول سطر في
+السجل هيبقى `Frontend bundle not found — API-only mode`، وده في قائمة التوقف تحت. ابنِ الأول:
+
+```bash
+sudo -u mantik bash -lc 'cd /opt/nexora/frontend && npm ci && npm run build'
+test -f /opt/nexora/frontend/dist/index.html && echo "console built"
+```
+
+بعد أي إعادة بناء للواجهة، الخدمة الشغالة لسه بتخدم النسخة القديمة: `systemctl restart
+nexora-api` وإلا التغيير مش موجود على الشاشة.
+
+### ٨. الترحيل والتشغيل
 
 ```bash
 sudo cp deploy/systemd/nexora-api.service deploy/systemd/nexora-caddy.service /etc/systemd/system/
@@ -121,13 +145,7 @@ Camera manager started — API is ready
 **شرط توقف:** لو ظهر `refused` أو `pin` مش `enforced`، أو السجل قال `Frontend bundle not found`
 على تثبيت إنتاجي، متكملش.
 
-الواجهة: الصورة بتخدم `frontend/dist`. على مسار venv ابنِها مرة واحدة:
-
-```bash
-sudo -u mantik bash -lc 'cd /opt/nexora/frontend && npm ci && npm run build'
-```
-
-### ٨. أول دخول، وأول موقع، وأول حساب
+### ٩. أول دخول، وأول موقع، وأول حساب
 
 1. افتح `https://<host>`، ثبّت جذر Caddy الداخلي على الأجهزة المعتمدة
    (`/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt`).
@@ -141,7 +159,7 @@ sudo -u mantik bash -lc 'cd /opt/nexora/frontend && npm ci && npm run build'
 sudo -u mantik /opt/nexora/.venv/bin/python -m app.cli create-user --username site.admin --role admin
 ```
 
-### ٩. التأكد إن التثبيت فاضي فعلًا
+### ١٠. التأكد إن التثبيت فاضي فعلًا
 
 ```bash
 sudo -u mantik /opt/nexora/.venv/bin/python -m app.cli list-users
@@ -154,7 +172,7 @@ sudo -u mantik /opt/nexora/.venv/bin/python -m app.cli list-users
 sudo -u mantik /opt/nexora/.venv/bin/python -m app.cli demo-purge
 ```
 
-### ١٠. القدرات: اللي الوزن ده يقدر يعمله واللي لأ
+### ١١. القدرات: اللي الوزن ده يقدر يعمله واللي لأ
 
 دي الخطوة اللي بتفرق بين تركيب وتسليم. اقرأ التقرير من الخدمة نفسها:
 
@@ -181,7 +199,7 @@ curl -s --cacert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.cr
 **ده مش عيب ضبط بيتصلح في الموقع، وده مش ضعف دقة.** مفيش فئة في مخرج الموديل، فمفيش حاجة
 تقدر تشتغل. الخطوة دي بتتكتب في سجل التسليم (الخطوة ١٢) قبل أي كلام مع العميل عن القواعد.
 
-### ١١. كاميرا حقيقية من الأول للآخر
+### ١٢. كاميرا حقيقية من الأول للآخر
 
 **(أ) سجّل المصدر.** شاشة إدارة الكاميرات → كاميرا جديدة:
 
@@ -212,20 +230,31 @@ curl -s .../api/v1/violations -b cookies.txt | jq '.items[0] | {violation_type,z
 كاميرا/قاعدة. صورة الدليل بتتحفظ في `violation_frames/camera_<id>/`، والمسار في الحدث نسبي
 للمجلد ده.
 
+**(هـ) لو الصناديق على الأشخاص ظاهرة ومفيش أي صندوق معدات خالص:** الشك في البث أو المفك، مش
+في الموديل. بث بيتفك بأخطاء مراجع (co-located POC، mmco unref، أو رسائل h264 في سجل المفك)
+بيبان للناس طبيعي، وبيضيّع فئات المعدات بصمت: المشغّل بيشوف صناديق أشخاص، وصفر مخالفات، ويقرا
+موقع خطر على إنه سليم. جرّب نفس الإطار كملف فيديو من صفحة التحليل: لو الفئات ظهرت هناك، العيب
+في البث (المصدر أو الشبكة أو المفك) ومش في الوزن.
+
 **شرط توقف:** لو الحدث ظهر بـ`zone: null`، المنطقة مش حاوية نقطة القدم — أعد رسمها على الأرض.
 ولو الإطارات مش واصلة، شوف فاصل الإطارات المرجعية قبل أي حاجة تانية.
 
-### ١٢. سجل التسليم
+### ١٣. سجل التسليم
 
 ```bash
 sudo -u mantik /opt/nexora/.venv/bin/python -m scripts.commission_site \
   --base-url https://<host> \
   --ca-cert /var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt \
   --username admin \
+  --expected-sha256 8ea2dc10d56f66b3b5adb80fc5094ac6b33f569068ac101852b209bd0df85266 \
+  --expected-commit "$(git -C /opt/nexora rev-parse HEAD)" \
+  --expected-tree "$(git -C /opt/nexora rev-parse HEAD^{tree})" \
   --out /var/nexora/handover
 ```
 
-بيسأل على كلمة المرور (أو `--password-stdin`)، وبيقرأ من الخدمة نفسها: الوزن وبصمته، القواعد
+`--expected-sha256` **مطلوب** ومش اختياري: سجل مش مثبّت بالبصمة بيوصف تشغيل واحد مش تثبيت.
+بيسأل على كلمة المرور (أو `--password-stdin`)، وبيقرأ من الخدمة نفسها: الوزن وبصمته، والكوميت
+والشجرة اللي اتبنى منهم، القواعد
 المتوقفة (بشكلين منفصلين)، غياب بيانات العرض، قناة التنبيه، وكل كاميرا (حالة، عمر آخر إطار،
 مناطق عمل). بيكتب `commission-<time>.md` و`.json`، وبيرجع كود ٠ لو كل الفحوص المطلوبة نجحت.
 الملف ده هو اللي بيتسلّم للعميل وبيتقرأ قبل أي وعد بالقواعد.

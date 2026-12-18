@@ -124,13 +124,13 @@ def _camera_fresh(health: dict[str, Any] | None) -> tuple[bool, str]:
     if age > 30:
         return False, f"آخر إطار مُعالج منذ {age:.0f} ثانية"
     resolution = health.get("resolution") or {}
-    size = (
-        f" · {resolution.get('width')}x{resolution.get('height')}" if resolution else ""
-    )
+    size = f" · {resolution.get('width')}x{resolution.get('height')}" if resolution else ""
     return True, f"آخر إطار مُعالج منذ {age:.0f} ثانية{size}"
 
 
-def collect(client: Client, expected_sha256: str | None) -> tuple[list[Check], dict[str, Any]]:
+def collect(
+    client: Client, expected_sha256: str, expected_commit: str = "", expected_tree: str = ""
+) -> tuple[list[Check], dict[str, Any]]:
     checks: list[Check] = []
     facts: dict[str, Any] = {}
 
@@ -147,6 +147,11 @@ def collect(client: Client, expected_sha256: str | None) -> tuple[list[Check], d
 
     system = client.get("/api/v1/meta/system")
     identity = system.get("model_identity") or {}
+    facts["install"] = {
+        "commit": expected_commit or None,
+        "tree": expected_tree or None,
+        "expected_sha256": expected_sha256.strip().lower(),
+    }
     facts["model"] = {
         "filename": system.get("model"),
         "sha256": identity.get("sha256"),
@@ -156,7 +161,20 @@ def collect(client: Client, expected_sha256: str | None) -> tuple[list[Check], d
     }
     loaded = bool(identity.get("loaded"))
     sha = (identity.get("sha256") or "").lower()
-    if not loaded or not sha:
+    pin = identity.get("pin") or {}
+    if not pin.get("enforced"):
+        # Without the pin the installation runs whatever file is on disk, so the hash in this
+        # record would describe this boot and nothing about the next one.
+        checks.append(
+            Check(
+                "checkpoint_loaded",
+                FAIL,
+                "PPE_MODEL_SHA256 غير مضبوط: الوزن المحمّل غير مثبّت بالبصمة، فأي استبدال للملف "
+                "هيشتغل بصمت. اضبط البصمة وأعد التشغيل",
+                {"identity": identity},
+            )
+        )
+    elif not loaded or not sha:
         checks.append(Check("checkpoint_loaded", FAIL, "لم يُبلّغ الكاشف عن بصمة وزن محمّل"))
     elif expected_sha256 and sha != expected_sha256.strip().lower():
         checks.append(
@@ -197,9 +215,7 @@ def collect(client: Client, expected_sha256: str | None) -> tuple[list[Check], d
             f"قواعد لا تعرض شيئًا إطلاقًا: {rule_list(cannot_display)}."
         )
         if cannot_display and set(cannot_display) == set(cannot_alert):
-            detail = (
-                f"كل القواعد المتوقفة غائبة تمامًا عن الوزن: {rule_list(cannot_display)}."
-            )
+            detail = f"كل القواعد المتوقفة غائبة تمامًا عن الوزن: {rule_list(cannot_display)}."
         checks.append(
             Check("capability_report", PASS, detail, {"capabilities": facts["capabilities"]})
         )
@@ -244,7 +260,11 @@ def collect(client: Client, expected_sha256: str | None) -> tuple[list[Check], d
             "admin_ready",
             PASS if not me.get("must_change_password") else FAIL,
             f"{me.get('username')} · {me.get('role')} · "
-            + ("كلمة المرور المؤقتة لم تُغيَّر بعد" if me.get("must_change_password") else "كلمة المرور دائمة"),
+            + (
+                "كلمة المرور المؤقتة لم تُغيَّر بعد"
+                if me.get("must_change_password")
+                else "كلمة المرور دائمة"
+            ),
             {"user": me},
         )
     )
@@ -276,7 +296,9 @@ def collect(client: Client, expected_sha256: str | None) -> tuple[list[Check], d
     for camera in cameras:
         camera_id = camera.get("id")
         zones = client.get(f"/api/v1/cameras/{camera_id}/zones")
-        work_zones = [zone for zone in zones if zone.get("kind") == "work" and zone.get("is_enabled")]
+        work_zones = [
+            zone for zone in zones if zone.get("kind") == "work" and zone.get("is_enabled")
+        ]
         fresh, freshness = _camera_fresh(camera.get("health"))
         enabled = list(camera.get("enabled_classes") or [])
         dead_enabled = [key for key in enabled if key in cannot_alert]
@@ -321,6 +343,8 @@ def render_markdown(checks: list[Check], facts: dict[str, Any], base_url: str) -
         f"- بصمة الوزن: `{facts.get('model', {}).get('sha256')}`",
         f"- الحجم: {facts.get('model', {}).get('size_bytes')} بايت · "
         f"المسار: {facts.get('model', {}).get('backend')}",
+        f"- الكوميت المركّب: `{facts.get('install', {}).get('commit') or 'غير مسجَّل'}`",
+        f"- شجرة الكوميت: `{facts.get('install', {}).get('tree') or 'غير مسجَّلة'}`",
         "",
         "## ما يمكن لهذا الوزن أن يفعله، وما لا يمكنه",
         "",
@@ -381,7 +405,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--base-url", required=True, help="https://host[:port] of the installation")
     parser.add_argument("--username", default="admin")
-    parser.add_argument("--password-stdin", action="store_true", help="read the password from stdin")
+    parser.add_argument(
+        "--password-stdin", action="store_true", help="read the password from stdin"
+    )
     parser.add_argument(
         "--ca-cert",
         default=None,
@@ -389,20 +415,37 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--expected-sha256",
-        default=None,
-        help="the checkpoint hash this site is supposed to run; a mismatch fails the run",
+        required=True,
+        help=(
+            "the checkpoint hash this site is supposed to run; required, because a record that "
+            "does not pin the weights describes one boot and not the installation"
+        ),
+    )
+    parser.add_argument(
+        "--expected-commit",
+        default="",
+        help="the commit this installation was built from; recorded in the handover",
+    )
+    parser.add_argument(
+        "--expected-tree",
+        default="",
+        help="that commit's tree hash; recorded in the handover so the bytes are identifiable",
     )
     parser.add_argument("--out", default="handover", help="directory for the record")
     args = parser.parse_args(argv)
 
-    password = sys.stdin.readline().rstrip("\n") if args.password_stdin else getpass.getpass(
-        f"password for {args.username}: "
+    password = (
+        sys.stdin.readline().rstrip("\n")
+        if args.password_stdin
+        else getpass.getpass(f"password for {args.username}: ")
     )
 
     client = Client(args.base_url, args.ca_cert)
     try:
         client.login(args.username, password)
-        checks, facts = collect(client, args.expected_sha256)
+        checks, facts = collect(
+            client, args.expected_sha256, args.expected_commit, args.expected_tree
+        )
     finally:
         client.close()
 
@@ -416,6 +459,7 @@ def main(argv: list[str] | None = None) -> int:
             {
                 "generated_at": stamp,
                 "base_url": args.base_url,
+                "install": facts.get("install"),
                 "checks": [asdict(check) for check in checks],
                 "facts": facts,
             },
