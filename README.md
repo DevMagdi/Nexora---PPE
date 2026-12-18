@@ -1,4 +1,4 @@
-# Mantik PPE · Industrial Safety Operations
+# MANTIQ PPE · Industrial Safety Operations
 
 منصة محلية لمراقبة معدات الوقاية في **المصانع، مواقع الإنشاء، الورش الصناعية، المستودعات والمناطق الصناعية فقط**. واجهة عربية RTL بهوية MANTIK ثابتة: Navy + Gold.
 

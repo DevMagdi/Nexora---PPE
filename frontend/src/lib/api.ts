@@ -168,7 +168,7 @@ export async function downloadViolationsCsv(params: ViolationFilters): Promise<v
   const url = URL.createObjectURL(new Blob(["\ufeff", data], { type: "text/csv;charset=utf-8" }))
   const link = document.createElement("a")
   link.href = url
-  link.download = "mantik-industrial-events.csv"
+  link.download = "mantiq-industrial-events.csv"
   link.click()
   URL.revokeObjectURL(url)
 }

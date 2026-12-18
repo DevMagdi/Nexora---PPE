@@ -210,7 +210,7 @@ export interface SystemMeta {
   confidence: number
   negative_confidence?: number
   effective_negative_confidence?: number
-  platform_name?: "Mantik PPE"
+  platform_name?: "MANTIQ PPE"
   capabilities_known?: boolean
   supported_negative_rules?: RuleKey[] | null
   // Computed by the server from the loaded weights: rules that can never raise an alert

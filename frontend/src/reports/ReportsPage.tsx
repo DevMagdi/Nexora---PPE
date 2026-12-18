@@ -1,10 +1,10 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
-import { Loader2, Printer } from "lucide-react"
+import { CalendarDays, Loader2, Printer } from "lucide-react"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import { Button } from "@/components/ui/button"
 import { getShiftReport, getShifts } from "@/lib/api"
-import { recordedViolations, violationCount } from "@/lib/formatters"
+import { formatDayLabel, recordedViolations, violationCount } from "@/lib/formatters"
 import { getErrorMessage } from "@/lib/utils"
 import type { ShiftReport, Site } from "@/types"
 
@@ -69,14 +69,25 @@ export default function ReportsPage({ sites }: { sites: Site[] }) {
             <label className="field-label" htmlFor="report-day">
               اليوم
             </label>
-            <input
-              id="report-day"
-              type="date"
-              className="field latin"
-              dir="ltr"
-              value={day}
-              onChange={(event) => setDay(event.target.value)}
-            />
+            <div className="relative">
+              <div className="field flex items-center justify-between gap-2">
+                <span>{formatDayLabel(day)}</span>
+                <CalendarDays
+                  className="size-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+              </div>
+              {/* The real control sits invisibly on top so the picker still opens; what is
+                  read on screen is the Arabic day, not the browser's 12/19/2026. */}
+              <input
+                id="report-day"
+                type="date"
+                aria-label="اليوم"
+                className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                value={day}
+                onChange={(event) => setDay(event.target.value)}
+              />
+            </div>
           </div>
           <div className="min-w-[200px]">
             <label className="field-label" htmlFor="report-shift">
@@ -126,7 +137,7 @@ export default function ReportsPage({ sites }: { sites: Site[] }) {
         <article className="panel report-sheet p-8" id="shift-report">
           <header className="border-b border-border pb-5">
             <div className="eyebrow latin" dir="ltr">
-              MANTIK / SHIFT REPORT
+              MANTIQ / SHIFT REPORT
             </div>
             <h2 className="mt-1 text-lg">تقرير وردية — {report.site}</h2>
             <div className="mt-3 grid gap-2 text-xs text-muted-foreground sm:grid-cols-2">

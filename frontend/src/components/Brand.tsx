@@ -3,7 +3,7 @@ export default function Brand({ compact = false }: { compact?: boolean }) {
     <div
       className="flex items-center gap-3 text-primary"
       role="img"
-      aria-label="Mantik Industrial Safety"
+      aria-label="MANTIQ Industrial Safety"
     >
       <svg aria-hidden="true" width="35" height="39" viewBox="0 0 35 39" fill="none">
         <path
@@ -21,7 +21,7 @@ export default function Brand({ compact = false }: { compact?: boolean }) {
       {!compact && (
         <div dir="ltr">
           <div className="latin text-[22px] font-semibold tracking-[.14em] leading-tight">
-            MANTIK
+            MANTIQ
           </div>
           <div className="latin mt-1 text-[7px] tracking-[.29em] text-muted-foreground">
             INDUSTRIAL SAFETY INTELLIGENCE

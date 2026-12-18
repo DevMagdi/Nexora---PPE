@@ -254,7 +254,7 @@ export default function App({ user }: { user: MeResponse }) {
           <div className="page-head">
             <div>
               <div className="eyebrow" dir="ltr">
-                MANTIK / INDUSTRIAL OPERATIONS
+                MANTIQ / INDUSTRIAL OPERATIONS
               </div>
               <h1>{tabLabel(tab, canManageCameras)}</h1>
               <p>
@@ -304,7 +304,7 @@ export default function App({ user }: { user: MeResponse }) {
           <footer className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-6 text-[9px] text-muted-foreground">
             <span>مصانع · مواقع إنشاء · ورش صناعية · مستودعات</span>
             <span className="latin tracking-wider" dir="ltr">
-              MANTIK PPE · LOCAL INDUSTRIAL INTELLIGENCE
+              MANTIQ PPE · LOCAL INDUSTRIAL INTELLIGENCE
             </span>
           </footer>
         </main>

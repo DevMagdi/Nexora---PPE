@@ -24,7 +24,7 @@ def system_meta(request: Request, user: User = Depends(get_current_user)):
     classes = capability_report(detector)
     model = identity(detector)
     return {
-        "platform_name": "Mantik PPE",
+        "platform_name": "MANTIQ PPE",
         "scope": "industrial",
         # The checkpoint that is actually loaded, not the historical default: an operator
         # who swapped the weights reads it here to confirm the swap, with the hash, the

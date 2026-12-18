@@ -157,7 +157,7 @@ export async function mockApi(
         usb_sources_enabled: options.usb ?? false,
         usb_device_indices: options.usb ? [0, 1] : [],
         onvif_mode: "metadata_only",
-        platform_name: "Mantik PPE",
+        platform_name: "MANTIQ PPE",
         negative_confidence: 0.6,
         effective_negative_confidence: 0.6,
         capabilities_known: true,

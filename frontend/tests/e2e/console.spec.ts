@@ -267,11 +267,11 @@ test("live stream controls display returned frames and stop without fabricating 
   await expect(page.getByRole("img", { name: /بث مباشر/ })).toHaveCount(0)
 })
 
-test("Mantik identity is consistent on login and all console sections", async ({ page }) => {
+test("MANTIQ identity is consistent on login and all console sections", async ({ page }) => {
   await mockApi(page, { signedIn: false })
   await page.goto("/")
-  await expect(page).toHaveTitle(/Mantik/)
-  await expect(page.getByRole("img", { name: "Mantik Industrial Safety" })).toBeVisible()
+  await expect(page).toHaveTitle(/MANTIQ/)
+  await expect(page.getByRole("img", { name: "MANTIQ Industrial Safety" })).toBeVisible()
   await expect(page.locator("body")).not.toContainText(/nexora/i)
   await page.getByLabel("اسم المستخدم", { exact: true }).fill("site.admin")
   await page.getByLabel("كلمة المرور", { exact: true }).fill("PilotTest!2026")
@@ -285,7 +285,7 @@ test("Mantik identity is consistent on login and all console sections", async ({
     "المراقبة المباشرة",
   ]) {
     await navigate(page, tab)
-    await expect(page).toHaveTitle(/Mantik/)
+    await expect(page).toHaveTitle(/MANTIQ/)
     await expect(page.locator("body")).not.toContainText(/nexora/i)
   }
 })

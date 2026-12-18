@@ -160,6 +160,24 @@ export function parseTs(value: string): Date {
   if (!trimmed) return new Date(NaN)
   return new Date(/Z$|[+-]\d{2}:?\d{2}$/.test(trimmed) ? trimmed : trimmed.replace(" ", "T") + "Z")
 }
+/**
+ * A calendar day written the way the report header writes it ("19 ديسمبر 2026").
+ *
+ * The native date input renders its own text in the browser's locale, which put 12/19/2026
+ * in the middle of an Arabic screen. The value stays ISO for the API; only the reading of it
+ * is Arabic.
+ */
+export function formatDayLabel(value: string): string {
+  if (!value) return ""
+  const date = new Date(`${value}T12:00:00`)
+  if (Number.isNaN(date.getTime())) return value
+  return new Intl.DateTimeFormat(LOCALE, {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(date)
+}
+
 export function formatDate(value: string): string {
   const date = parseTs(value)
   return Number.isNaN(+date)
