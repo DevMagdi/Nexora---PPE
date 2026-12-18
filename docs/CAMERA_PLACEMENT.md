@@ -41,24 +41,19 @@ whether the worker is seen. It does not fix whether the helmet is recognised. On
 benchmark the missing-vest alert is the stronger of the two negative rules (35 of 61 at the
 alert floor against 4 of 24 for the helmet on the shipped weights).
 
-## A capped workforce is a blind spot
+## A capped head may be missed
 
-Measured on a welding bay with the worker filling the frame: the checkpoint emits **Hardhat 0.46
-and NO-Hardhat 0.39 on the same head**, and the product requires 0.60 for a negative. So a cloth
-cap, a hairnet or a bumped helmet reads as neither protection nor a violation, and the helmet
-rule stays silent on a floor where nobody is wearing a hard hat.
+In one welding-bay frame, the checkpoint scored **Hardhat 0.46 and NO-Hardhat 0.39 on the
+same capped head**. The positive score was below the 0.50 display floor, and the negative
+score was below the 0.60 alert floor. The system did not show a hard hat or raise a missing
+hard hat alert for that head. In one held-out example of an uncovered head, the same
+checkpoint scored **NO-Hardhat 0.87**, above the alert floor. These are two observations,
+not a measured detection rate for capped or bare heads.
 
-The model catches **bare heads** (0.87 on a genuinely uncovered head in the held-out set). It
-does not catch **the wrong head covering**. Two consequences for a site walk:
-
-- Ask what the crew actually wears. If the answer is caps under welding helmets, the helmet rule
-  will read zero all shift and that zero means nothing.
-- Do not fix this by lowering `DETECTION_NEGATIVE_CONFIDENCE`. The 0.39 is the model hedging
-  between two classes on the same pixels, not a claim; at 0.39 it would also fire on welding
-  helmets, hairnets and dark hair.
-
-The honest fix is a cap/cloth-headwear class in the next retrain. Until then, say it out loud at
-handover, because a silent helmet rule on a capped floor looks exactly like compliance.
+Ask what the crew wears and verify head protection during the site walk. Do not lower
+`DETECTION_NEGATIVE_CONFIDENCE` to compensate: a low score on one frame does not establish
+that a lower threshold will detect caps reliably. Zero alerts does not show that the crew
+is wearing compliant head protection.
 
 ## Lens and distance
 
