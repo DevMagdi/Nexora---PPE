@@ -21,9 +21,7 @@ from app.db.models import AlertSuppression
 EMPTY = {"last_hour": 0, "last_day": 0}
 
 
-async def suppression_counts(
-    db: AsyncSession, camera_ids: list[int]
-) -> dict[int, dict[str, int]]:
+async def suppression_counts(db: AsyncSession, camera_ids: list[int]) -> dict[int, dict[str, int]]:
     """Suppressed alerts per camera, for the last hour and the last day."""
     counts = {camera_id: dict(EMPTY) for camera_id in camera_ids}
     if not camera_ids:
@@ -36,7 +34,9 @@ async def suppression_counts(
             AlertSuppression.camera_id,
             func.coalesce(
                 func.sum(
-                    case((AlertSuppression.bucket >= hour_ago, AlertSuppression.suppressed), else_=0)
+                    case(
+                        (AlertSuppression.bucket >= hour_ago, AlertSuppression.suppressed), else_=0
+                    )
                 ),
                 0,
             ),

@@ -80,7 +80,7 @@ def test_the_rearm_window_is_counted_as_its_own_reason(monkeypatch):
     assert len(checker.check(1, [detection()], ["helmet"])) == 1
 
     now[0] = 109
-    checker.check(1, [], ["helmet"])             # the incident cleared
+    checker.check(1, [], ["helmet"])  # the incident cleared
     now[0] = 115
     checker.check(1, [detection()], ["helmet"])  # it comes back
     for moment in (123, 131, 139, 147, 155, 163, 171):

@@ -364,9 +364,7 @@ class CameraManager:
     # Lifecycle
     # ------------------------------------------------------------------
 
-    async def _seed_repeat_rules(
-        self, camera_id: int, enabled_classes: list[str] | None
-    ) -> None:
+    async def _seed_repeat_rules(self, camera_id: int, enabled_classes: list[str] | None) -> None:
         """Rebuild the cooldown from the newest delivered alert for this camera and rule.
 
         The in-memory ledger already survives a stop, a reconnect and a read failure. This
