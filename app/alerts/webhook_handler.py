@@ -58,6 +58,9 @@ class WebhookHandler(AlertHandler):
             "zone": violation.zone,
             "anchored": violation.anchored,
             "frame_path": violation.frame_path,
+            # Present when the event is real but something about it could not be done, such as
+            # an evidence frame that could not be written. Absent on a normal alert.
+            "reason": violation.reason,
         }
         try:
             resp = await shared_client().post(self.url, json=payload, timeout=self.timeout)

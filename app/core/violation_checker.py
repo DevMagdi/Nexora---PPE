@@ -29,6 +29,9 @@ class ViolationEvent:
     # False when the camera gate is set to unanchored and no person box was found for this
     # detection: the alert has to say so instead of implying the person stood in a zone.
     anchored: bool = True
+    # Set when the event is real but something about it could not be done: today, the
+    # evidence frame could not be written. A reason code, translated by the screen.
+    reason: str | None = None
 
 
 @dataclass

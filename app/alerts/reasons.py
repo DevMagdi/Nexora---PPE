@@ -31,6 +31,9 @@ HANDLER_FAILED = "handler_failed"
 # Not the channel's fault, and still a reason a person must be able to read: the violation row
 # itself failed to save, or the alert queue was full and the alert was dropped.
 PERSIST_FAILED = "violation_not_saved"
+# The violation was saved but its evidence frame was not: a full disk, a permissions mistake on
+# the frames directory. The alert still goes out, and it says it arrives without a picture.
+EVIDENCE_NOT_SAVED = "evidence_not_saved"
 QUEUE_FULL = "alert_queue_full"
 
 REASON_CODES: tuple[str, ...] = (
@@ -50,6 +53,7 @@ REASON_CODES: tuple[str, ...] = (
     HANDLER_RAISED,
     HANDLER_FAILED,
     PERSIST_FAILED,
+    EVIDENCE_NOT_SAVED,
     QUEUE_FULL,
 )
 
