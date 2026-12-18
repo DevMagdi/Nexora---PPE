@@ -134,7 +134,7 @@ def collect(client: Client, expected_sha256: str | None) -> tuple[list[Check], d
     checks: list[Check] = []
     facts: dict[str, Any] = {}
 
-    health = client.get("/api/v1/health")
+    health = client.get("/api/v1/ready")
     checks.append(
         Check(
             "api_healthy",
