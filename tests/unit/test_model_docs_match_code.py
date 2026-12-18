@@ -8,6 +8,7 @@ cheap and they fail the moment a document drifts back to the old claim.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from app.core.model_policy import ALLOWED_SUFFIXES, MODEL_FILENAME, MODEL_POLICY_STATEMENT
@@ -25,10 +26,109 @@ def test_every_accepted_suffix_is_documented():
         assert suffix in README
 
 
-def test_the_docs_no_longer_call_ppe_pt_the_only_accepted_name():
-    assert "the only checkpoint the application accepts" not in MODEL_README
-    assert "هذا هو الاسم الوحيد المقبول" not in README
-    assert "`ppe.pt` فقط" not in POLICY
+# A claim that the filename is the gate, in any wording. Literal phrase lists were the
+# hole here: they caught the sentences that had been removed and nothing that said the
+# same thing differently, which is how "the file name is checked before and after
+# resolve()" could have sat in Model/README.md while this file passed.
+_FILENAME_GATE_CLAIM = re.compile(
+    r"("
+    r"only\s+(?:the\s+)?(?:accepted|checkpoint|file|filename|file\s*name|name)\b"
+    r"|sole\s+(?:accepted\s+)?(?:checkpoint|file)\b"
+    r"|(?:file\s*name|filename|name)\s+(?:is|must\s+be|has\s+to\s+be)\s+checked"
+    r"|checked\s+(?:before|after)\s+and\s+(?:before|after)"
+    r"|must\s+be\s+(?:named\s+|called\s+)?`?ppe\.pt"
+    r"|has\s+to\s+be\s+(?:named\s+)?`?ppe\.pt"
+    r"|\bthe\s+only\s+name\s+accepted\b"
+    r"|only\s+[\w`./-]+(?:\s+[\w`./-]+){0,3}\s+is\s+accepted"
+    r"|الاسم\s+الوحيد\s+المقبول"
+    r"|اسم\s+الملف\s+المقبول"
+    r"|الملف\s+المقبول\s+الوحيد"
+    r"|بنفس\s+اسم\s+الملف"
+    r"|يجب\s+أن\s+يكون\s+اسمه"
+    r"|لا\s+يُقبل\s+إلا"
+    r")",
+    re.IGNORECASE,
+)
+
+# A sentence that denies the claim ("not the only accepted name", "no longer") is the
+# document doing the right thing, so it is not a finding.
+_NEGATION = re.compile(r"(\bnot\b|n't\b|\bnever\b|\bno longer\b|غير|ليس|بدون|لا\s)", re.IGNORECASE)
+
+MODEL_POLICY_DOCS = (
+    ROOT / "README.md",
+    ROOT / "Model" / "README.md",
+    ROOT / "docs" / "PPE_WEIGHT_POLICY.md",
+    ROOT / "docs" / "INDUSTRIAL_GUIDE_AR.md",
+    ROOT / "docs" / "VALIDATION_REPORT.md",
+    ROOT / "docs" / "CHANGE_MANIFEST.md",
+    ROOT / "docs" / "THROUGHPUT.md",
+)
+
+
+def _sentences(text: str) -> list[str]:
+    flat = re.sub(r"\s+", " ", text)
+    # A sentence ends at . ! ? even when a closing quote or backtick follows it; otherwise
+    # one sentence swallows the next and a later "not" can hide an earlier claim.
+    return [part for part in re.split(r"(?<=[.!?])[`\"']?\s+", flat) if part.strip()]
+
+
+def _denied(sentence: str, match: re.Match[str]) -> bool:
+    """True when the clause the claim sits in denies it ("not the only accepted name").
+
+    Only the text between the previous clause boundary and the claim counts: a "not"
+    later in the sentence is about something else.
+    """
+    boundaries = [sentence.rfind(sep, 0, match.start()) for sep in (". ", "; ", ": ", ", ")]
+    start = max(boundaries) + 1 if max(boundaries) >= 0 else 0
+    return bool(_NEGATION.search(sentence[start : match.start()]))
+
+
+def _filename_gate_claims(text: str) -> list[str]:
+    findings: list[str] = []
+    for sentence in _sentences(text):
+        for match in _FILENAME_GATE_CLAIM.finditer(sentence):
+            if not _denied(sentence, match):
+                findings.append(sentence.strip()[:200])
+                break
+    return findings
+
+
+def test_no_document_claims_the_filename_is_the_gate():
+    """Any wording of the old rule fails, not only the five sentences that were removed."""
+    for path in MODEL_POLICY_DOCS:
+        claims = _filename_gate_claims(path.read_text(encoding="utf-8"))
+        assert claims == [], (
+            f"{path.relative_to(ROOT)} still claims the filename is the gate: {claims}"
+        )
+
+
+def test_the_claim_detector_recognises_the_old_sentence_and_its_variants():
+    """The detector itself is tested: a guard that cannot see the claim proves nothing."""
+    old = (
+        "Install the approved `ppe.pt` artifact in this directory (`Model/ppe.pt`). It is the "
+        "only checkpoint the application accepts: the file name is checked before and after "
+        "`resolve()`, and any unified name aborts startup."
+    )
+    assert _filename_gate_claims(old)
+
+    variants = [
+        "Only Model/ppe.pt is accepted.",
+        "The file name is checked before and after resolve().",
+        "The checkpoint must be named ppe.pt.",
+        "هذا هو الاسم الوحيد المقبول.",
+        "ضع الملف في Model/ppe.pt أو مساراً مطلقاً بنفس اسم الملف.",
+        "يجب أن يكون اسمه ppe.pt.",
+    ]
+    for variant in variants:
+        assert _filename_gate_claims(variant), variant
+
+    # And the sentences this work wrote are not findings.
+    for allowed in (
+        "`Model/ppe.pt` is only the default value of `PPE_MODEL_PATH`, not the only accepted name.",
+        "The filename itself is not a gate: a newly trained export can stay `best.pt`.",
+        "أما اسم الملف نفسه فليس بوابة، و`ppe.pt` هو الافتراضي فقط.",
+    ):
+        assert _filename_gate_claims(allowed) == [], allowed
 
 
 def test_the_onnx_option_names_its_dependency_and_its_class_map():
@@ -79,21 +179,6 @@ def test_the_throughput_artifact_records_hardware_and_camera_counts():
     assert "scripts/benchmark_inference.py" in throughput
     for artifact in ("throughput_fp32.json", "throughput_int8.json"):
         assert (ROOT / "docs" / "benchmarks" / artifact).is_file()
-
-
-def test_no_document_still_states_the_old_filename_rule():
-    """Every document that named ppe.pt as the only file has been corrected."""
-    stale = [
-        "اسم ملف مقبول واحد",
-        "الملف المقبول الوحيد",
-        "the only accepted file",
-        "one accepted filename",
-        "بنفس اسم الملف",
-    ]
-    for path in (ROOT / "docs").rglob("*.md"):
-        text = path.read_text(encoding="utf-8")
-        for phrase in stale:
-            assert phrase not in text, f"{path.relative_to(ROOT)} still says {phrase!r}"
 
 
 def test_no_document_names_the_constant_that_is_not_read_at_runtime():
