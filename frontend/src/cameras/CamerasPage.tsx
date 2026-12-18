@@ -6,27 +6,18 @@ import { Empty, InlineError } from "@/components/Feedback"
 import Modal from "@/components/Modal"
 import CameraForm from "@/cameras/CameraForm"
 import ZoneEditor from "@/cameras/ZoneEditor"
+import ZoneGateDrops from "@/cameras/ZoneGateDrops"
 import { CONNECTION_LABEL, SOURCE_LABEL, sourceIsBusy } from "@/cameras/sources"
-import { badgeState, badgeTone } from "@/cameras/health"
+import { badgeState, badgeTone, HEALTH_LABEL, statusLabel } from "@/cameras/health"
 import { getErrorMessage } from "@/lib/utils"
 import { confirmCameraView, deleteCamera, startCamera, stopCamera } from "@/lib/api"
 import { RULE_LABEL, cameraCount } from "@/lib/formatters"
-import type { Camera, CameraHealthState, Site, SystemMeta } from "@/types"
-
-const HEALTH_LABEL: Record<CameraHealthState, string> = {
-  ok: "سليمة",
-  degraded: "تحتاج مراجعة",
-  blind: "لا تبث فيديو",
-  off: "متوقفة",
-}
+import type { Camera, Site, SystemMeta } from "@/types"
 
 /** The badge takes the worse of the health snapshot and the connection state. */
 function HealthBadge({ camera }: { camera: Camera }) {
   const state = badgeState(camera)
-  const label =
-    state && state !== "ok"
-      ? HEALTH_LABEL[state]
-      : (CONNECTION_LABEL[camera.connection_status] ?? (camera.is_running ? "متصلة" : "متوقفة"))
+  const label = statusLabel(camera)
   return (
     <span className={`badge absolute start-4 top-4 ${badgeTone(camera, state)}`}>
       <span className="status-dot" />
@@ -246,6 +237,7 @@ export default function CamerasPage({
                     </span>
                   ))}
                 </div>
+                <ZoneGateDrops camera={camera} />
                 {(camera.rules_the_checkpoint_cannot_raise?.length ?? 0) > 0 && (
                   <p className="source-help mb-5" role="status">
                     لا تنبيه من الوزن المُحمّل لهذه القواعد:{" "}

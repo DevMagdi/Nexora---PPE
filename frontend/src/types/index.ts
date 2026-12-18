@@ -103,6 +103,10 @@ export interface Camera {
   dvr_stream: "main" | "sub" | null
   health: CameraHealth | null
   zones_stale: boolean
+  // PPE detections this camera's work-zone gate threw away in the last hour and the last day.
+  // Absent from a backend that does not count them, which is not the same as a zero.
+  zone_gate_dropped_last_hour?: number
+  zone_gate_dropped_last_day?: number
   // Enabled rules the loaded checkpoint can never raise. Accepted, not refused: the rule
   // is kept for a later checkpoint, but the screen must not let it read as a quiet site.
   rules_the_checkpoint_cannot_raise?: RuleKey[]
@@ -385,4 +389,15 @@ export interface AlertFailureSummary {
   previous_7_days: number
   recent: AlertFailure[]
   by_handler: Record<string, number>
+  /**
+   * Per camera, detections the zone gate threw away. A failure of geometry, not of delivery:
+   * the API sends only the cameras that dropped something, so every row here is a real count.
+   */
+  zone_gate?: ZoneGateDrop[]
+}
+
+export interface ZoneGateDrop {
+  camera: string
+  last_hour: number
+  last_day: number
 }
