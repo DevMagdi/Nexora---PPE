@@ -58,20 +58,35 @@ def test_the_lens_table_matches_the_pixel_budget_script():
 
 
 def test_the_dead_rules_in_the_documents_are_the_ones_the_weights_produce():
-    """Two lists, not one count: gloves displays, boots and goggles show nothing."""
-    report = capability_report(SHIPPED_MODEL_CLASSES)
-    cannot_alert = report["rules_that_cannot_alert"]
-    cannot_display = report["rules_that_cannot_display"]
-    assert cannot_alert == ["gloves", "boots", "goggles"]
-    assert cannot_display == ["boots", "goggles"]
+    """Both checkpoints, because the kit has to state the one the site actually runs.
+
+    The default checkpoint can raise every rule; the October fallback cannot raise three of
+    them and cannot display two. A kit that prints only the fallback's list tells an installer
+    on the default model that working rules are dead.
+    """
+    from app.core.ppe import PRODUCT_MODEL_CLASSES
+
+    default = capability_report(PRODUCT_MODEL_CLASSES)
+    fallback = capability_report(SHIPPED_MODEL_CLASSES)
+    assert default["rules_that_cannot_alert"] == []
+    assert fallback["rules_that_cannot_alert"] == ["gloves", "boots", "goggles"]
+    assert fallback["rules_that_cannot_display"] == ["boots", "goggles"]
 
     kit = INSTALL_KIT.read_text(encoding="utf-8")
-    block = re.search(r"```json\n(.*?)\n```", kit, re.DOTALL)
-    assert block, "the install kit must carry the capability block an installer reads"
-    payload = json.loads(block.group(1))
-    assert payload["rules_that_cannot_alert"] == cannot_alert
-    assert payload["rules_that_cannot_display"] == cannot_display
-    assert payload["missing_product_classes"] == report["missing_product_classes"]
+    blocks = re.findall(r"```json\n(.*?)\n```", kit, re.DOTALL)
+    payloads = [json.loads(block) for block in blocks if "rules_that_cannot_alert" in block]
+    assert payloads, "the install kit must carry the capability blocks an installer reads"
+    assert any(
+        payload["rules_that_cannot_alert"] == default["rules_that_cannot_alert"]
+        and payload["missing_product_classes"] == default["missing_product_classes"]
+        for payload in payloads
+    ), "the kit must state what the default checkpoint can do"
+    assert any(
+        payload["rules_that_cannot_alert"] == fallback["rules_that_cannot_alert"]
+        and payload["rules_that_cannot_display"] == fallback["rules_that_cannot_display"]
+        and payload["missing_product_classes"] == fallback["missing_product_classes"]
+        for payload in payloads
+    ), "the kit must state what the October fallback cannot do"
 
     # The distinction has to be said in words as well, in both places an installer reads.
     for text in (kit, RUNBOOK.read_text(encoding="utf-8")):

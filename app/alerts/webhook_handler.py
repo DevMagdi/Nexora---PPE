@@ -46,21 +46,21 @@ class WebhookHandler(AlertHandler):
 
     async def send(self, violation: ViolationEvent) -> bool:
         payload = {
-            "violation_id": violation.violation_id,
+            "violation_id": getattr(violation, "violation_id", None),
             "camera_id": violation.camera_id,
             "violation_type": violation.violation_type,
             "confidence": round(violation.confidence, 4),
             # The moment the evidence frame was captured, not the moment the POST left: a
             # receiver that stamps its own arrival time cannot tell a retry from a new event.
-            "timestamp": (violation.occurred_at or datetime.now(UTC)).isoformat(),
+            "timestamp": (getattr(violation, "occurred_at", None) or datetime.now(UTC)).isoformat(),
             # The area the worker stood in. Without it a receiver can only say "camera 4",
             # which is the question a supervisor's radio call has to answer next.
-            "zone": violation.zone,
-            "anchored": violation.anchored,
+            "zone": getattr(violation, "zone", None),
+            "anchored": getattr(violation, "anchored", True),
             "frame_path": violation.frame_path,
             # Present when the event is real but something about it could not be done, such as
             # an evidence frame that could not be written. Absent on a normal alert.
-            "reason": violation.reason,
+            "reason": getattr(violation, "reason", None),
         }
         try:
             resp = await shared_client().post(self.url, json=payload, timeout=self.timeout)
