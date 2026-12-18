@@ -32,6 +32,8 @@ CHANNEL_LABELS: dict[str, str] = {
     # channel was reached, and they appear beside the same Arabic reasons as the rest.
     "db": "قاعدة البيانات",
     "queue": "طابور التنبيهات",
+    # The event was saved but its evidence frame was not: a full disk or a permissions mistake.
+    "evidence": "صورة الدليل",
 }
 
 

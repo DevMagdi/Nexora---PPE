@@ -24,9 +24,7 @@ async def test_a_violation_survives_an_unwritable_evidence_directory(tmp_path, m
     os.chmod(frames, 0o500)
 
     monkeypatch.setattr(manager_module.settings, "FRAMES_DIR", str(frames), raising=False)
-    monkeypatch.setattr(
-        manager_module.settings, "ALERT_DISPLAY_SECONDS", 5, raising=False
-    )
+    monkeypatch.setattr(manager_module.settings, "ALERT_DISPLAY_SECONDS", 5, raising=False)
 
     saved: list = []
     dispatched: list = []
