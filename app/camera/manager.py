@@ -364,7 +364,6 @@ class CameraManager:
     # Lifecycle
     # ------------------------------------------------------------------
 
-    @staticmethod
     async def _seed_repeat_rules(
         self, camera_id: int, enabled_classes: list[str] | None
     ) -> None:
@@ -412,6 +411,7 @@ class CameraManager:
         except Exception as exc:
             logger.debug("Could not seed repeat rules (%s)", type(exc).__name__)
 
+    @staticmethod
     async def _load_persisted_state(camera_id: int) -> dict:
         """Health state that outlives a restart: view reference and stale-zone flag."""
         try:
@@ -446,6 +446,11 @@ class CameraManager:
         zones_stale: bool = False,
         probe_uri: str | None = None,
     ) -> bool:
+        # Every path that brings a camera up goes through here, including the automatic
+        # resume after a service restart. A restart must not hand out a second alert for an
+        # incident that was already reported.
+        await self._seed_repeat_rules(camera_id, enabled_classes)
+
         async with self._get_lock(camera_id):
             if (
                 camera_id in self._entries
@@ -594,9 +599,6 @@ class CameraManager:
         zones_stale: bool = False,
         probe_uri: str | None = None,
     ) -> bool:
-        # A service restart must not hand out a second alert for an incident already reported.
-        await self._seed_repeat_rules(camera_id, enabled_classes)
-
         existing = self._entries.get(camera_id)
         if existing and existing.task and not existing.task.done():
             if self.is_running(camera_id):
