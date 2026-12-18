@@ -13,7 +13,7 @@ import cv2
 from app.alerts.base import AlertHandler
 from app.alerts.dispatcher import AlertDispatcher
 from app.alerts.email_handler import EmailHandler
-from app.alerts.reasons import PERSIST_FAILED, QUEUE_FULL
+from app.alerts.reasons import EVIDENCE_NOT_SAVED, PERSIST_FAILED, QUEUE_FULL
 from app.alerts.telegram_handler import TelegramHandler, telegram_configured
 from app.alerts.webhook_handler import SlackWebhookHandler, WebhookHandler
 from app.alerts.whatsapp_handler import WhatsAppCloudHandler, whatsapp_configured
@@ -682,11 +682,27 @@ class CameraManager:
             return
 
         loop = asyncio.get_running_loop()
-        rel_path = await self._save_violation_frame(loop, entry.camera_id, frame)
+        # A frame that cannot be written is a real failure on a real site (a full disk, a
+        # permissions mistake on the frames directory), and it must not take the event with it:
+        # an operator who is told "worker without a helmet, no picture" can still walk over
+        # there, while an event that is silently dropped reads as a safe site.
+        rel_path: str | None = None
+        evidence_failed = False
+        try:
+            rel_path = await self._save_violation_frame(loop, entry.camera_id, frame)
+        except Exception as exc:
+            evidence_failed = True
+            logger.error(
+                "Camera %d evidence frame not saved (%s); the violation is recorded and "
+                "alerted without it",
+                entry.camera_id,
+                type(exc).__name__,
+            )
         entry.alert_sent_until = time.time() + settings.ALERT_DISPLAY_SECONDS
 
         for violation in violations:
             violation.frame_path = rel_path
+            violation.reason = EVIDENCE_NOT_SAVED if evidence_failed else None
 
             violation_id = await save_violation(violation)
             violation.violation_id = violation_id
@@ -697,6 +713,16 @@ class CameraManager:
                 # A code, like every other writer into this column: the screen translates it.
                 error_msg=None if violation_id is not None else PERSIST_FAILED,
             )
+
+            if evidence_failed:
+                # The failure summary is where an officer looks when a shift produced fewer
+                # alerts than it should have; a lost picture has to appear there too.
+                await record_alert_log(
+                    violation_id=violation_id,
+                    handler_type="evidence",
+                    success=False,
+                    error_msg=EVIDENCE_NOT_SAVED,
+                )
 
             await self._enqueue_alert(violation)
 
