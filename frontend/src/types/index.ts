@@ -394,6 +394,16 @@ export interface AlertFailureSummary {
    * the API sends only the cameras that dropped something, so every row here is a real count.
    */
   zone_gate?: ZoneGateDrop[]
+  // Per camera, alerts the cooldown or the rearm window held back. Not a delivered alert and
+  // not a delivery failure: a decision not to tell anyone, counted so a quiet screen says so.
+  suppressed?: SuppressedAlerts[]
+  suppressed_by_reason?: Record<string, number>
+}
+
+export interface SuppressedAlerts {
+  camera: string
+  last_hour: number
+  last_day: number
 }
 
 export interface ZoneGateDrop {

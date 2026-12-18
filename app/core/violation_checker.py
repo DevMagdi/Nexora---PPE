@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 from app.core.config import settings
@@ -34,11 +34,33 @@ class ViolationEvent:
     reason: str | None = None
 
 
+SUPPRESSED_BY_COOLDOWN = "cooldown"
+SUPPRESSED_BY_REARM = "rearm"
+
+
+@dataclass(frozen=True)
+class Suppression:
+    """A violation the repeat rules held back.
+
+    Real evidence, no alert sent: the cooldown or the rearm window decided not to tell anyone.
+    Counted so an operator can tell a quiet night from a night they were not told about.
+    """
+
+    camera_id: int
+    rule: str
+    reason: str
+
+
 @dataclass
 class _RuleState:
     first_seen: float
     last_seen: float
     last_alert: float = float("-inf")
+    # When this rule was last counted as suppressed, per reason, so one held-back incident
+    # counts once per cooldown per reason rather than once per processed frame. A rule that
+    # moves from the cooldown into the rearm window is two different decisions and is counted
+    # as each, not collapsed into the first.
+    suppressed_at: dict[str, float] = field(default_factory=dict)
     # When this rule was last seen absent. An incident has to clear before it can alert
     # again, so one person standing in the wrong place for an hour is one alert, not one
     # per cooldown. Without this the supervisor mutes the channel, which is the same as
@@ -65,6 +87,11 @@ class ViolationChecker:
         # may fire. A positive value additionally requires the rule to have cleared.
         self.rearm_seconds = rearm_seconds
         self._states: dict[tuple[int, str], _RuleState] = {}
+        # Deliveries that already happened, kept apart from the per-frame evidence state.
+        # A camera that stops and starts, or drops a frame and reconnects, is not a new shift:
+        # wiping this was how two alerts 45 seconds apart both went out.
+        self._delivered: dict[tuple[int, str], float] = {}
+        self._pending_suppressions: list[Suppression] = []
 
     def check(
         self,
@@ -102,7 +129,11 @@ class ViolationChecker:
                         state.clear_since = now
                 continue
             if state is None:
-                state = _RuleState(now, now)
+                # Seed the cooldown from the delivery ledger: the evidence has to be rebuilt
+                # after a reset, but the fact that we already told someone has not changed.
+                state = _RuleState(
+                    now, now, last_alert=self._delivered.get(state_key, float("-inf"))
+                )
                 self._states[state_key] = state
             elif (
                 state.first_seen == float("inf")
@@ -110,12 +141,17 @@ class ViolationChecker:
             ):
                 state.first_seen = now
             state.last_seen = now
-            if (
-                now - state.first_seen >= self.persist_seconds
-                and now - state.last_alert >= self.cooldown_seconds
-                and self._rearmed(state, now)
-            ):
+            if now - state.first_seen >= self.persist_seconds:
+                blocked = None
+                if now - state.last_alert < self.cooldown_seconds:
+                    blocked = SUPPRESSED_BY_COOLDOWN
+                elif not self._rearmed(state, now):
+                    blocked = SUPPRESSED_BY_REARM
+                if blocked is not None:
+                    self._note_suppression(state_key, blocked, now)
+                    continue
                 state.last_alert = now
+                self._delivered[state_key] = now
                 state.clear_since = None
                 best = max(evidence, key=lambda d: d.confidence)
                 events.append(
@@ -135,6 +171,44 @@ class ViolationChecker:
             return True
         return state.clear_since is not None and now - state.clear_since >= self.rearm_seconds
 
+    def _note_suppression(self, key: tuple[int, str], reason: str, now: float) -> None:
+        """Count a held-back alert, once per cooldown per camera and rule."""
+        state = self._states[key]
+        if now - state.suppressed_at.get(reason, float("-inf")) < self.cooldown_seconds:
+            return
+        state.suppressed_at[reason] = now
+        self._pending_suppressions.append(Suppression(key[0], key[1], reason))
+
+    def drain_suppressions(self) -> list[Suppression]:
+        """Take the suppressions recorded since the last call; the caller writes them down."""
+        pending, self._pending_suppressions = self._pending_suppressions, []
+        return pending
+
+    def seed_last_delivery(self, camera_id: int, rule: str, seconds_ago: float) -> None:
+        """Remember a delivery from before this process started.
+
+        The manager calls this when a camera comes up, from the newest violation of that camera
+        and rule in the database, so a service restart cannot hand out a second alert for an
+        incident that was already reported.
+        """
+        if seconds_ago < 0:
+            return
+        key = (camera_id, rule)
+        at = time.monotonic() - seconds_ago
+        if at > self._delivered.get(key, float("-inf")):
+            self._delivered[key] = at
+
     def reset(self, camera_id: int) -> None:
+        """Forget the evidence for a camera, never the fact that an alert already went out.
+
+        Called on stop, on every read failure and on every reconnect. Clearing the delivery
+        ledger here is what let a restarted camera deliver a second alert inside the cooldown.
+        """
         for key in [key for key in self._states if key[0] == camera_id]:
             self._states.pop(key, None)
+
+    def forget(self, camera_id: int) -> None:
+        """Forget everything about a camera, delivery ledger included (tests, deletion)."""
+        self.reset(camera_id)
+        for key in [key for key in self._delivered if key[0] == camera_id]:
+            self._delivered.pop(key, None)

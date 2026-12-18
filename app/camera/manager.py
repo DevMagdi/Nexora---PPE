@@ -365,6 +365,53 @@ class CameraManager:
     # ------------------------------------------------------------------
 
     @staticmethod
+    async def _seed_repeat_rules(
+        self, camera_id: int, enabled_classes: list[str] | None
+    ) -> None:
+        """Rebuild the cooldown from the newest delivered alert for this camera and rule.
+
+        The in-memory ledger already survives a stop, a reconnect and a read failure. This
+        covers the one thing it cannot: a restart of the process. The evidence window still
+        has to be rebuilt from live frames, and the rearm still has to see the incident clear;
+        only the fact that we already told someone is carried across.
+        """
+        try:
+            from sqlalchemy import func, select
+
+            from app.core.ppe import PPE_CLASSES, sanitize_enabled_classes
+            from app.db.models import Violation
+            from app.db.session import AsyncSessionLocal
+
+            rules = sanitize_enabled_classes(enabled_classes)
+            negatives = {PPE_CLASSES[rule]["negative"]: rule for rule in rules}
+            if not negatives:
+                return
+            async with AsyncSessionLocal() as session:
+                rows = (
+                    await session.execute(
+                        select(Violation.violation_type, func.max(Violation.timestamp))
+                        .where(Violation.camera_id == camera_id)
+                        .group_by(Violation.violation_type)
+                    )
+                ).all()
+            now = datetime.now(UTC).replace(tzinfo=None)
+            for violation_type, last_at in rows:
+                rule = negatives.get(str(violation_type))
+                if rule is None or last_at is None:
+                    continue
+                seconds_ago = (now - last_at).total_seconds()
+                # Older than a day cannot matter: both windows are minutes, not hours.
+                if 0 <= seconds_ago <= 86400:
+                    self._checker.seed_last_delivery(camera_id, rule, seconds_ago)
+                    logger.info(
+                        "Camera %d rule %s: last alert was %.0fs ago; cooldown carried over",
+                        camera_id,
+                        rule,
+                        seconds_ago,
+                    )
+        except Exception as exc:
+            logger.debug("Could not seed repeat rules (%s)", type(exc).__name__)
+
     async def _load_persisted_state(camera_id: int) -> dict:
         """Health state that outlives a restart: view reference and stale-zone flag."""
         try:
@@ -547,6 +594,9 @@ class CameraManager:
         zones_stale: bool = False,
         probe_uri: str | None = None,
     ) -> bool:
+        # A service restart must not hand out a second alert for an incident already reported.
+        await self._seed_repeat_rules(camera_id, enabled_classes)
+
         existing = self._entries.get(camera_id)
         if existing and existing.task and not existing.task.done():
             if self.is_running(camera_id):
@@ -775,6 +825,54 @@ class CameraManager:
         except Exception as exc:
             logger.warning(
                 "Camera %d zone-gate drop count not saved (%s); continuing",
+                entry.camera_id,
+                type(exc).__name__,
+            )
+
+    async def _record_suppressions(self, entry: _CameraEntry, suppressions: list) -> None:
+        """Write down the alerts the cooldown or the rearm window decided not to send.
+
+        A suppressed alert is not a delivered one: it lands in its own table so a screen can
+        count it without ever inflating the delivered totals. Never raises - a counting failure
+        must not stop the frame loop.
+        """
+        if not suppressions:
+            return
+        try:
+            from sqlalchemy import select
+
+            from app.db.models import AlertSuppression
+            from app.db.session import AsyncSessionLocal
+
+            bucket = datetime.now(UTC).replace(second=0, microsecond=0, tzinfo=None)
+            async with AsyncSessionLocal() as session:
+                for item in suppressions:
+                    row = (
+                        await session.execute(
+                            select(AlertSuppression).where(
+                                AlertSuppression.camera_id == item.camera_id,
+                                AlertSuppression.rule == item.rule,
+                                AlertSuppression.reason == item.reason,
+                                AlertSuppression.bucket == bucket,
+                            )
+                        )
+                    ).scalar_one_or_none()
+                    if row is None:
+                        session.add(
+                            AlertSuppression(
+                                camera_id=item.camera_id,
+                                rule=item.rule,
+                                reason=item.reason,
+                                bucket=bucket,
+                                suppressed=1,
+                            )
+                        )
+                    else:
+                        row.suppressed = row.suppressed + 1
+                await session.commit()
+        except Exception as exc:
+            logger.warning(
+                "Camera %d suppressed-alert count not saved (%s); continuing",
                 entry.camera_id,
                 type(exc).__name__,
             )
@@ -1193,6 +1291,9 @@ class CameraManager:
                 if zones_confirmed
                 else []
             )
+            # Alerts the repeat rules held back are real evidence with no alert sent; count them
+            # so the screen can say so instead of reading as a calm night.
+            await self._record_suppressions(entry, checker.drain_suppressions())
             if violations:
                 evidence = annotate_frame(frame, display_detections, [], already_resolved=True)
                 try:
