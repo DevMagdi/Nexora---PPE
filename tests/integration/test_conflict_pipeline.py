@@ -64,7 +64,7 @@ async def test_model_meta_disables_missing_negative_vest_but_keeps_positive(test
         vest = next(rule for rule in data.get("rules", data.get("items")) if rule["key"] == "vest")
         assert vest["positive_supported"] is True and vest["negative_supported"] is False
     data = (await test_client.get("/api/v1/meta/system")).json()
-    assert data["platform_name"] == "Mantik PPE"
+    assert data["platform_name"] == "MANTIQ PPE"
     assert data["negative_confidence"] == 0.60
     assert data["effective_negative_confidence"] == 0.60
     assert data["conflict_policy"]["negative_clear_margin"] == 0.15

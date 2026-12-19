@@ -6,7 +6,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_user_facing_identity_is_mantik_while_existing_storage_and_cookies_stay_compatible():
+def test_user_facing_identity_is_mantiq_while_existing_storage_and_cookies_stay_compatible():
     for name in [
         "frontend/index.html",
         "frontend/src/components/Brand.tsx",
@@ -17,7 +17,7 @@ def test_user_facing_identity_is_mantik_while_existing_storage_and_cookies_stay_
         "app/alerts/webhook_handler.py",
     ]:
         text = (ROOT / name).read_text()
-        assert "mantik" in text.lower()
+        assert "mantiq" in text.lower()
         # Hook module paths are internal compatibility names, not visible copy.
         text = text.replace("@/hooks/useNexora", "")
         assert "nexora" not in text.lower(), name
@@ -37,7 +37,7 @@ def test_user_facing_identity_is_mantik_while_existing_storage_and_cookies_stay_
     assert 'archive="mantik-postgres-' in (ROOT / "scripts/backup_postgres.sh").read_text()
 
 
-async def test_email_and_slack_deliver_mantik_identity_without_real_external_services(monkeypatch):
+async def test_email_and_slack_deliver_mantiq_identity_without_real_external_services(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -59,7 +59,7 @@ async def test_email_and_slack_deliver_mantik_identity_without_real_external_ser
     event = ViolationEvent(44, "NO-Hardhat", 0.9)
     assert await email_handler.EmailHandler().send(event) is True
     message = send.await_args.args[0]
-    assert message["Subject"] == "Mantik PPE Alert: NO-Hardhat on Camera 44"
+    assert message["Subject"] == "MANTIQ PPE Alert: NO-Hardhat on Camera 44"
     assert "nexora" not in message.as_string().lower()
     client = SimpleNamespace(
         post=AsyncMock(return_value=SimpleNamespace(raise_for_status=lambda: None))
@@ -71,6 +71,6 @@ async def test_email_and_slack_deliver_mantik_identity_without_real_external_ser
         is True
     )
     text = client.post.await_args.kwargs["json"]["text"]
-    assert "Mantik PPE Violation Alert" in text
+    assert "MANTIQ PPE Violation Alert" in text
     assert "#44" in text and "NO-Hardhat" in text and "90%" in text
     assert "nexora" not in text.lower()

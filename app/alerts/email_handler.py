@@ -75,7 +75,7 @@ class EmailHandler(AlertHandler):
         message["From"] = sender
         message["To"] = receiver
         message["Subject"] = (
-            f"Mantik PPE Alert: {violation.violation_type} on Camera {violation.camera_id}"
+            f"MANTIQ PPE Alert: {violation.violation_type} on Camera {violation.camera_id}"
         )
 
         body = (
