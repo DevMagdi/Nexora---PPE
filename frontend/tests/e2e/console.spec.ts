@@ -125,7 +125,7 @@ test("alerts can be reviewed, resolved and exported with server filters", async 
   await expect(page.locator("tbody tr")).toHaveCount(3)
   const download = page.waitForEvent("download")
   await page.getByRole("button", { name: "تصدير CSV" }).click()
-  expect((await download).suggestedFilename()).toBe("mantik-industrial-events.csv")
+  expect((await download).suggestedFilename()).toBe("mantiq-industrial-events.csv")
 })
 
 test("site settings and role provisioning expose only industrial options", async ({ page }) => {
