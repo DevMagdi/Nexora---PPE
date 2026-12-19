@@ -1390,7 +1390,12 @@ class CameraManager:
                     frame = None
                 if frame is None:
                     if getattr(entry.source, "exhausted", False):
+                        # The clip ended because it was finished, not because the camera died:
+                        # health must say so, or the watchdog reports a critical silence for a
+                        # source that was only ever asked for one pass.
                         self._states[camera_id] = ("completed", None)
+                        if entry.health is not None:
+                            await self._announce_health(entry, entry.health.note_completed())
                         await self._broadcast(camera_id, {"source_status": "completed"})
                         logger.info("Camera %d video processing completed", camera_id)
                         break

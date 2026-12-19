@@ -7,6 +7,7 @@ export const HEALTH_LABEL: Record<CameraHealthState, string> = {
   degraded: "تحتاج مراجعة",
   blind: "لا تبث فيديو",
   off: "متوقفة",
+  completed: "انتهى المقطع",
 }
 
 // One camera, two sources that describe it: the health snapshot the worker publishes and
@@ -17,6 +18,8 @@ export const HEALTH_LABEL: Record<CameraHealthState, string> = {
 const SEVERITY: Record<CameraHealthState, number> = {
   ok: 0,
   off: 0,
+  // A finished one-off clip delivered every frame it had; it is not a fault.
+  completed: 0,
   degraded: 1,
   blind: 2,
 }
@@ -27,8 +30,9 @@ const CONNECTION_FAULT: ConnectionStatus[] = ["retrying"]
 
 export function badgeState(camera: Camera): CameraHealthState | null {
   const health = camera.health?.state
-  // Stopped on purpose is not a fault, whatever the connection row says.
+  // Stopped on purpose, or finished on purpose, is not a fault, whatever the connection row says.
   if (health === "off") return "off"
+  if (health === "completed") return "completed"
   const connection: CameraHealthState = CONNECTION_FAULT.includes(camera.connection_status)
     ? "degraded"
     : "ok"

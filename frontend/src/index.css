@@ -921,6 +921,14 @@
    carries the report and nothing else: no navigation, no controls, no dark dashboard
    chrome behind a table that has to stay readable on paper. */
 @media print {
+  /* The report can end mid-page; the dashboard's dark canvas must not show through the
+     rest of the sheet. Paint the page itself, not only the containers inside it. */
+  html,
+  body,
+  #root {
+    background: var(--print-paper) !important;
+    color: var(--print-ink) !important;
+  }
   .sidebar,
   .topbar,
   .print\:hidden {

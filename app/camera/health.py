@@ -29,6 +29,9 @@ OK = "ok"
 DEGRADED = "degraded"
 BLIND = "blind"
 OFF = "off"
+# A one-shot source (an uploaded clip) that delivered every frame it had. It is finished on
+# purpose, so its silence is not a lost stream and must never be announced as one.
+COMPLETED = "completed"
 
 # The visibility window. A camera that keeps producing PPE boxes while person boxes
 # collapse has stopped being able to see at distance, and its quiet must not read as a safe
@@ -96,6 +99,7 @@ class HealthTracker:
         self._visibility: deque[tuple[int, int]] = deque(maxlen=VISIBILITY_WINDOW_FRAMES)
         self.blind_to_persons = False
         self.stopped = False
+        self.completed = False
 
         self._lost = False
         self._lost_at: float | None = None
@@ -111,6 +115,7 @@ class HealthTracker:
         self.frame_at = now
         self.frame_wall_at = datetime.now(UTC).timestamp()
         self.stopped = False
+        self.completed = False
         if self._lost:
             outage = now - (self._lost_at or now)
             self._lost = False
@@ -146,7 +151,7 @@ class HealthTracker:
 
     def check(self, now: float) -> list[HealthEvent]:
         """Watchdog tick: has the camera gone quiet?"""
-        if self.stopped or self.frame_at is None:
+        if self.stopped or self.completed or self.frame_at is None:
             return []
         age = now - self.frame_at
         if age >= self.stale_seconds and not self._lost:
@@ -164,6 +169,29 @@ class HealthTracker:
                 )
             ]
         return []
+
+    def note_completed(self) -> list[HealthEvent]:
+        """The clip that was uploaded finished, and every frame in it was analysed.
+
+        An operator uploads a clip to see what happened; the source exists for that one pass.
+        Reporting its end as a critical silence would put a red alarm on a camera nobody asked
+        to watch, in the same panel the supervisor reads for real outages.
+        """
+        if self.completed:
+            return []
+        self.completed = True
+        self._lost = False
+        self._lost_at = None
+        return [
+            HealthEvent(
+                kind="stream_completed",
+                severity=SEVERITY_INFO,
+                message=(
+                    "انتهى المقطع المرفوع، واكتمل تحليله. هذا مصدر لمرة واحدة، ولا يُنتظر منه بث حيّ."
+                ),
+                details={},
+            )
+        ]
 
     def note_view(self, changed: bool, fraction: float | None = None) -> list[HealthEvent]:
         if not changed or self.view_changed:
@@ -295,11 +323,13 @@ class HealthTracker:
     # ------------------------------------------------------------------
 
     def is_blind(self, now: float) -> bool:
-        if self.stopped or self.frame_at is None:
+        if self.stopped or self.completed or self.frame_at is None:
             return False
         return self._lost or (now - self.frame_at) >= self.stale_seconds
 
     def state(self, now: float) -> str:
+        if self.completed:
+            return COMPLETED
         if self.stopped:
             return OFF
         if self.frame_at is None:
@@ -314,6 +344,11 @@ class HealthTracker:
 
     def reasons(self, now: float) -> list[str]:
         found: list[str] = []
+        if self.completed:
+            found.append(
+                "انتهى المقطع المرفوع واكتمل تحليله. هذا مصدر لمرة واحدة، ولا يُنتظر منه بث حيّ."
+            )
+            return found
         if self.stopped:
             found.append("الكاميرا متوقفة بأمر المشغّل، ولا تُحتسب مخالفاتها الآن.")
             return found

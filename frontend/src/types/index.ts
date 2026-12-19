@@ -66,7 +66,7 @@ export interface SitePayload {
   kind: SiteKind
   location: string
 }
-export type CameraHealthState = "ok" | "degraded" | "blind" | "off"
+export type CameraHealthState = "ok" | "degraded" | "blind" | "off" | "completed"
 export interface CameraHealth {
   state: CameraHealthState
   reasons: string[]
