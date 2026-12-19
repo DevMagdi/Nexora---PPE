@@ -130,9 +130,21 @@ def _validate_video(path: Path) -> None:
         width, height = cap.get(cv2.CAP_PROP_FRAME_WIDTH), cap.get(cv2.CAP_PROP_FRAME_HEIGHT)
         if not math.isfinite(width * height) or width * height > settings.MAX_IMAGE_PIXELS:
             raise ValueError("Video resolution exceeds the configured pixel limit")
-        ok, frame = cap.read()
-        if not ok or frame is None:
-            raise ValueError("Video has no decodable frame")
+        # One readable frame is not enough. A clip cut mid-GOP or copied straight off an NVR
+        # can open, report a duration, and still hand the worker nothing it can decode, which
+        # used to surface ten seconds later as a vague start failure. Prove a short run of
+        # frames decodes here, while the operator is still on the upload screen.
+        decoded = 0
+        for _ in range(5):
+            ok, frame = cap.read()
+            if not ok or frame is None:
+                break
+            decoded += 1
+        if decoded < 3:
+            raise ValueError(
+                "تعذّر فك ترميز أول إطارات الملف. أعد تصديره H.264 داخل MP4 "
+                "(بدون نسخ مباشر من الـDVR) ثم ارفعه من جديد."
+            )
     finally:
         cap.release()
 

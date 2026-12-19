@@ -630,12 +630,17 @@ class CameraManager:
                 settings.CAMERA_FIRST_FRAME_TIMEOUT_SECONDS,
             )
             message = (
-                (
-                    self.get_last_error(camera_id)
-                    if self.get_connection_status(camera_id) == "error"
-                    else None
-                )
-                or "فُتح المصدر لكن لم يصل إطار فيديو في المهلة المحددة؛ راجع العنوان والمصادقة وتوفّر الفيديو."
+                self.get_last_error(camera_id)
+                if self.get_connection_status(camera_id) == "error"
+                else None
+            ) or (
+                # A clip has no address and no authentication to check; what goes wrong
+                # there is the encoding, and the operator needs to be told which fix to try.
+                "فُتح الملف لكن لم يصل منه إطار صالح في المهلة المحددة. الملف غالبًا "
+                "مُصدَّر بنسخ مباشر من الـDVR أو بترميز لا يفكّه العارض؛ أعد تصديره "
+                "H.264 داخل MP4 ثم ارفعه من جديد."
+                if source_type == "file"
+                else "فُتح المصدر لكن لم يصل إطار فيديو في المهلة المحددة؛ راجع العنوان والمصادقة وتوفّر الفيديو."
             )
             await self.stop_camera(camera_id)
             self._states[camera_id] = ("error", message)
