@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import hashlib
+import logging
 import re
 import subprocess
 import time
@@ -240,6 +241,9 @@ async def test_mjpeg_reads_multiple_native_jpegs_with_real_http_auth(
     media_server, auth_mode, caplog
 ):
     media_server.auth_mode = auth_mode
+    # httpx logs its request line at INFO; at caplog's default level nothing is captured and the
+    # credential assertion below would pass without proving anything.
+    caplog.set_level(logging.INFO, logger="httpx")
     frame = np.full((36, 64, 3), (30, 80, 140), np.uint8)
     ok, jpeg = cv2.imencode(".jpg", frame)
     assert ok
@@ -260,6 +264,10 @@ async def test_mjpeg_reads_multiple_native_jpegs_with_real_http_auth(
     finally:
         await source.release()
     assert "FixtureSecret" not in caplog.text and "operator:" not in caplog.text
+    # The credential goes, the endpoint stays: the log still says which camera source failed.
+    # httpx drops the userinfo from the URL it logs here (the source passes auth as a header),
+    # so this line never carried the secret; it is the endpoint that used to be lost.
+    assert "/video.mjpg" in caplog.text
     assert source._http is None and source._response is None
 
 

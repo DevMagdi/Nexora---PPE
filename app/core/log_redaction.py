@@ -23,10 +23,10 @@ REDACTED = "***REDACTED***"
 
 # Telegram bot API: the token sits in the path, between "bot" and the method name.
 _TELEGRAM_BOT = re.compile(r"(/bot)(\d+):[A-Za-z0-9_-]{10,}(/)")
-# Any userinfo inside a URL, which is how RTSP and HTTP credentials travel.
-_URL_USERINFO = re.compile(
-    r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.-]*://)(?P<user>[^/\s:@]+):(?P<pw>[^/\s@]+)@"
-)
+# Any userinfo inside a URL, which is how RTSP and HTTP credentials travel. The whole userinfo
+# goes, not just the password: a camera credential is one thing, and the camera client's own
+# contract is that neither half reaches a log line.
+_URL_USERINFO = re.compile(r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.-]*://)(?P<userinfo>[^/\s@]+)@")
 # Query parameters whose value is a credential. Case-insensitive, and the value ends at & or #.
 _SECRET_QUERY = re.compile(
     r"(?i)(?P<key>[?&](?:token|access_token|api_key|apikey|key|secret|password|passwd|sig|signature)=)"
@@ -65,7 +65,7 @@ def redact(text: str) -> str:
     if not text:
         return text
     text = _TELEGRAM_BOT.sub(lambda m: f"{m.group(1)}{m.group(2)}:{REDACTED}{m.group(3)}", text)
-    text = _URL_USERINFO.sub(lambda m: f"{m.group('scheme')}{m.group('user')}:{REDACTED}@", text)
+    text = _URL_USERINFO.sub(lambda m: f"{m.group('scheme')}{REDACTED}@", text)
     text = _SECRET_QUERY.sub(lambda m: f"{m.group('key')}{REDACTED}", text)
     text = _AUTH_HEADER.sub(lambda m: f"{m.group('key')}{m.group('scheme')} {REDACTED}", text)
     return text

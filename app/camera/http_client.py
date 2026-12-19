@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import logging
-import re
 import socket
 from urllib.parse import unquote, urlsplit
 
@@ -17,14 +16,6 @@ from app.core.config import settings
 
 class SourceError(RuntimeError):
     """Only application-authored, non-sensitive messages may reach camera status."""
-
-
-class _RedactHTTPURLs(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        # httpx emits request URLs at INFO, including query strings. Never retain them.
-        record.msg = re.sub(r"https?://[^\s\"']+", "[media endpoint]", record.getMessage())
-        record.args = ()
-        return True
 
 
 def _origin(uri: str) -> tuple[str, str | None, int]:
@@ -40,10 +31,10 @@ class MediaHTTPClient:
         if root.username is not None:
             auth = httpx.DigestAuth if auth_mode == "digest" else httpx.BasicAuth
             self.auth = auth(unquote(root.username), unquote(root.password or ""))
-        logger = logging.getLogger("httpx")
-        if not any(isinstance(f, _RedactHTTPURLs) for f in logger.filters):
-            logger.addFilter(_RedactHTTPURLs())
-        # Raw HTTP protocol debugging can contain authentication headers.
+        # httpx request lines are redacted process-wide by app.core.log_redaction, so a camera
+        # URL keeps its host, path and status and loses only the credential. httpcore's DEBUG
+        # output is the one place left: it prints the whole response header list, cookies
+        # included, so it stays at WARNING.
         logging.getLogger("httpcore").setLevel(logging.WARNING)
         self.client = httpx.AsyncClient(
             trust_env=False,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 
 import httpx
@@ -33,8 +34,9 @@ def test_rtsp_password_is_redacted_and_the_host_survives() -> None:
         "opening source rtsp://admin:SuperSecret1@10.0.0.14:554/Streaming/Channels/101"
     )
     assert "SuperSecret1" not in cleaned
-    assert "rtsp://admin:" in cleaned
-    assert "10.0.0.14:554" in cleaned
+    # A camera credential is one thing: neither half of it is worth keeping in a log line.
+    assert "admin" not in cleaned
+    assert "rtsp://***REDACTED***@10.0.0.14:554/Streaming/Channels/101" in cleaned
 
 
 def test_webhook_query_secret_is_redacted() -> None:
@@ -90,8 +92,9 @@ def test_a_url_object_argument_is_redacted() -> None:
     assert "200 OK" in rendered
 
 
-def test_a_real_httpx_request_line_is_redacted() -> None:
-    """The line httpx actually emits, through the client, not a hand-built record."""
+@contextlib.contextmanager
+def _httpx_log_lines():
+    """Capture the lines httpx itself emits, with only the redaction filter installed."""
     logger = logging.getLogger("httpx")
     saved_level = logger.level
     saved_propagate = logger.propagate
@@ -110,13 +113,11 @@ def test_a_real_httpx_request_line_is_redacted() -> None:
     logger.disabled = False
     logger.propagate = False
     logging.disable(logging.NOTSET)
-    # The camera client installs its own URL filter on this logger when it is constructed, and a
-    # test that built one leaves it behind. Replace the list so this test sees its own filter.
+    # The camera client used to install its own URL filter on this logger and a test that built
+    # one left it behind. Replace the list so this test sees its own filter and nothing else.
     logger.filters = [RedactSecretsFilter()]
     try:
-        transport = httpx.MockTransport(lambda request: httpx.Response(200))
-        with httpx.Client(transport=transport) as client:
-            client.post(f"https://api.telegram.org/bot{TOKEN}/sendPhoto", json={"chat_id": 1})
+        yield captured
     finally:
         logger.removeHandler(handler)
         logger.filters = saved_filters
@@ -125,12 +126,67 @@ def test_a_real_httpx_request_line_is_redacted() -> None:
         logger.disabled = saved_disabled
         logging.disable(saved_disable)
 
+
+def test_a_real_httpx_request_line_is_redacted() -> None:
+    """The line httpx actually emits, through the client, not a hand-built record."""
+    with _httpx_log_lines() as captured:
+        transport = httpx.MockTransport(lambda request: httpx.Response(200))
+        with httpx.Client(transport=transport) as client:
+            client.post(f"https://api.telegram.org/bot{TOKEN}/sendPhoto", json={"chat_id": 1})
+
     line = next((text for text in captured if "HTTP Request" in text), "")
     assert line, captured
     assert TOKEN not in line
     assert "api.telegram.org/bot9263897263:" in line
     assert "/sendPhoto" in line
     assert "200" in line
+
+
+def test_a_camera_url_with_a_password_keeps_host_path_and_status() -> None:
+    with _httpx_log_lines() as captured:
+        transport = httpx.MockTransport(lambda request: httpx.Response(200))
+        with httpx.Client(transport=transport) as client:
+            client.get("http://operator:FixtureSecret%21@10.0.0.14:8080/snapshot?quality=high")
+
+    line = next((text for text in captured if "HTTP Request" in text), "")
+    assert line, captured
+    assert "FixtureSecret" not in line
+    assert "operator" not in line
+    assert "http://***REDACTED***@10.0.0.14:8080/snapshot?quality=high" in line
+    assert "200 OK" in line
+
+
+def test_a_camera_url_with_a_token_in_the_query_keeps_the_rest_of_the_query() -> None:
+    with _httpx_log_lines() as captured:
+        transport = httpx.MockTransport(lambda request: httpx.Response(200))
+        with httpx.Client(transport=transport) as client:
+            client.get(
+                "https://nvr.example.net/axis-cgi/jpg/image.cgi?token=nvr-secret-9f2&camera=4"
+            )
+
+    line = next((text for text in captured if "HTTP Request" in text), "")
+    assert line, captured
+    assert "nvr-secret-9f2" not in line
+    assert "nvr.example.net/axis-cgi/jpg/image.cgi" in line
+    assert "camera=4" in line
+
+
+def test_a_telegram_alert_and_a_camera_snapshot_stay_distinguishable() -> None:
+    """Two httpx calls in one process: the log must say which endpoint each one was."""
+    with _httpx_log_lines() as captured:
+        transport = httpx.MockTransport(lambda request: httpx.Response(200))
+        with httpx.Client(transport=transport) as client:
+            client.post(f"https://api.telegram.org/bot{TOKEN}/sendPhoto", json={"chat_id": 1})
+            client.get("http://operator:FixtureSecret%21@10.0.0.14:8080/snapshot?token=nvr-9f2")
+
+    lines = [text for text in captured if "HTTP Request" in text]
+    assert len(lines) == 2, captured
+    telegram = next(text for text in lines if "POST" in text)
+    camera = next(text for text in lines if "GET" in text)
+    assert "api.telegram.org" in telegram and "/sendPhoto" in telegram
+    assert "10.0.0.14:8080/snapshot" in camera
+    blob = "\n".join(lines)
+    assert TOKEN not in blob and "FixtureSecret" not in blob and "nvr-9f2" not in blob
 
 
 def test_a_child_logger_is_covered_through_the_root_handler() -> None:
