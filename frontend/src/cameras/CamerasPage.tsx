@@ -7,7 +7,13 @@ import Modal from "@/components/Modal"
 import CameraForm from "@/cameras/CameraForm"
 import ZoneEditor from "@/cameras/ZoneEditor"
 import ZoneGateDrops from "@/cameras/ZoneGateDrops"
-import { CONNECTION_LABEL, SOURCE_LABEL, sourceIsBusy } from "@/cameras/sources"
+import {
+  CONNECTION_LABEL,
+  SOURCE_LABEL,
+  sourceAddress,
+  sourceAddressIsUrl,
+  sourceIsBusy,
+} from "@/cameras/sources"
 import { badgeState, badgeTone, HEALTH_LABEL, statusLabel } from "@/cameras/health"
 import { getErrorMessage } from "@/lib/utils"
 import { confirmCameraView, deleteCamera, startCamera, stopCamera } from "@/lib/api"
@@ -206,10 +212,12 @@ export default function CamerasPage({
                   </div>
                 </div>
                 <div
-                  className="latin my-5 truncate rounded-lg bg-muted p-3 text-[10px] text-muted-foreground"
-                  dir="ltr"
+                  className={`my-5 truncate rounded-lg bg-muted p-3 text-[10px] text-muted-foreground ${
+                    sourceAddressIsUrl(camera) ? "latin" : ""
+                  }`}
+                  dir={sourceAddressIsUrl(camera) ? "ltr" : "rtl"}
                 >
-                  {camera.source_uri}
+                  {sourceAddress(camera)}
                 </div>
                 {camera.last_error && (
                   <p className="notice notice-error mb-5" role="alert">

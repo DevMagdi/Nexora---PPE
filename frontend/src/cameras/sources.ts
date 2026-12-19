@@ -63,6 +63,24 @@ export const SOURCE_LABEL = Object.fromEntries(
   ]),
 ) as Record<CameraSourceType, string>
 
+/**
+ * What the camera card prints where the stream address goes.
+ *
+ * The same card serves a live stream and an uploaded clip, and a clip has no address to
+ * print. It used to print the API's placeholder ("Restricted video file") in the middle of
+ * an Arabic card, which reads as an error rather than as "this source is a file".
+ */
+export function sourceAddress(camera: Camera): string {
+  if (camera.source_type === "file") return "ملف فيديو مرفوع — لا يوجد عنوان بث"
+  if (camera.source_type === "usb") return `جهاز USB رقم ${camera.device_index ?? "—"}`
+  return camera.source_uri
+}
+
+/** Whether the address is a URL to show left-to-right, or Arabic text to read right-to-left. */
+export function sourceAddressIsUrl(camera: Camera): boolean {
+  return camera.source_type !== "file" && camera.source_type !== "usb"
+}
+
 export const DVR_STREAM_OPTIONS: { value: "main" | "sub"; label: string }[] = [
   { value: "main", label: "البث الرئيسي — المطلوب للكشف" },
   { value: "sub", label: "البث الفرعي — للعرض فقط، لا يكفي للكشف" },

@@ -104,16 +104,29 @@ export default function UploadsPage({
             <label htmlFor="industrial-upload" className="mb-3 block text-sm text-foreground">
               {mode === "image" ? "اختر صورة من موقع العمل" : "اختر مقطع فيديو من الموقع"}
             </label>
+            {/* The native control prints the browser's own language ("Choose File" /
+                "No file chosen") in the middle of an Arabic screen, so it stays hidden and
+                the button and the chosen-file line are ours. */}
             <input
               ref={input}
               id="industrial-upload"
-              className="w-full text-[11px] text-muted-foreground file:me-3 file:cursor-pointer file:rounded-lg file:border file:border-border file:bg-card file:px-3 file:py-2 file:text-muted-foreground"
+              className="sr-only"
               type="file"
               required
               disabled={mutation.isPending}
               accept={mode === "image" ? "image/jpeg,image/png" : ".mp4,.avi"}
               onChange={(event) => choose(event.target.files?.[0] ?? null)}
             />
+            <label
+              htmlFor="industrial-upload"
+              className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm text-foreground"
+            >
+              <Upload className="size-4" strokeWidth={1.4} />
+              اختيار ملف
+            </label>
+            <p className="mt-2 truncate text-[11px] text-muted-foreground">
+              {file ? file.name : "لم يُختر ملف بعد"}
+            </p>
             <p className="latin mt-3 text-[9px] text-muted-foreground">
               {mode === "image" ? "JPEG / PNG" : "MP4 / AVI"}
               {meta ? ` · MAX ${meta.max_upload_mb} MB` : ""}
