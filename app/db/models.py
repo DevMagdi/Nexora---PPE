@@ -148,6 +148,12 @@ class CameraZone(Base):
     """A work, ignore or restricted area on one camera, with points normalized to the frame."""
 
     __tablename__ = "camera_zones"
+    # The same constraint the migration chain carries. It lives here as well so a SQLite run
+    # of the suite enforces it: without it, a restricted zone passed every unit test and
+    # failed on PostgreSQL, which is exactly the gap this product cannot afford.
+    __table_args__ = (
+        CheckConstraint("kind IN ('work', 'ignore', 'restricted')", name="ck_camera_zones_kind"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     camera_id: Mapped[int] = mapped_column(
