@@ -62,9 +62,10 @@ async def test_viewer_is_read_only(test_client, db_session):
     )
     db_session.add(camera)
     await db_session.commit()
-    for endpoint in ["/cameras", "/violations", "/dashboard", "/sites", "/meta/system"]:
+    for endpoint in ["/cameras", "/violations", "/dashboard", "/sites"]:
         assert (await test_client.get("/api/v1" + endpoint, headers=headers)).status_code == 200
-    for endpoint in ["/auth/users", "/auth/audit-log", "/metrics"]:
+    # /meta/system names the installation's checkpoint and confidence: admin and supervisor.
+    for endpoint in ["/auth/users", "/auth/audit-log", "/metrics", "/meta/system"]:
         assert (await test_client.get("/api/v1" + endpoint, headers=headers)).status_code == 403
     for endpoint, payload in [
         (

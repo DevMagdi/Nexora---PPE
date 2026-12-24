@@ -4,6 +4,7 @@ import asyncio
 
 from app.alerts.base import AlertHandler
 from app.alerts.reasons import HANDLER_RAISED, REASON_CODES, code_for
+from app.core.log_redaction import redact
 from app.core.logging import get_logger
 from app.core.violation_checker import ViolationEvent
 from app.db.repository import record_alert_log
@@ -60,11 +61,14 @@ class AlertDispatcher:
                 error_detail = f"{error_detail} ({reason})"
             logger.error("Handler %s raised (%s)", handler.handler_type, type(exc).__name__)
 
+        # A handler's own words can carry a token, a bot URL or camera credentials: the row
+        # is stored after the same redaction the log goes through, because a stored failure
+        # is read by people and copied into reports.
         await record_alert_log(
             violation_id=violation.violation_id,
             handler_type=handler.handler_type,
             success=success,
             error_msg=error_msg,
-            error_detail=error_detail,
+            error_detail=redact(error_detail) if error_detail else error_detail,
         )
         return success
