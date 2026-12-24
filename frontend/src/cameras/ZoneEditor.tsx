@@ -61,6 +61,9 @@ export default function ZoneEditor({
   const [days, setDays] = useState<number[]>([])
   const [start, setStart] = useState("22:00")
   const [end, setEnd] = useState("06:00")
+  // Which saved zone is being edited. The polygon is not editable here on purpose: redrawing
+  // the ground an alert is measured on is a new zone, and it leaves a create/delete trail.
+  const [editing, setEditing] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Local copy: the camera object handed in is a snapshot, so after a successful save the
   // radio would keep showing the old policy until the whole list refetched.
@@ -111,6 +114,23 @@ export default function ZoneEditor({
       setError(null)
       setLocalGate(saved)
       queryClient.invalidateQueries({ queryKey: ["cameras"] })
+    },
+    onError: (err) => setError(getErrorMessage(err)),
+  })
+
+  const saveEdit = useMutation({
+    mutationFn: (zoneId: number) =>
+      updateCameraZone(camera.id, zoneId, {
+        name: name.trim() || "منطقة",
+        window:
+          kind === "restricted" && windowMode === "hours"
+            ? { mode: "hours", days, start, end }
+            : null,
+      }),
+    onSuccess: () => {
+      setError(null)
+      setEditing(null)
+      queryClient.invalidateQueries({ queryKey: ["camera-zones", camera.id] })
     },
     onError: (err) => setError(getErrorMessage(err)),
   })
@@ -370,6 +390,27 @@ export default function ZoneEditor({
             </p>
           </div>
           {error && <p className="text-xs text-red-400">{error}</p>}
+          {editing !== null && (
+            <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3">
+              <p className="text-xs font-medium">تعديل «{name}»: الاسم والساعات فقط</p>
+              <p className="text-[11px] text-muted-foreground">
+                المضلع لا يتغير من هنا. لتغيير الأرض التي يُقاس عليها التنبيه، احذف المنطقة وارسمها
+                من جديد.
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  disabled={saveEdit.isPending}
+                  onClick={() => saveEdit.mutate(editing)}
+                >
+                  حفظ التعديل
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => setEditing(null)}>
+                  إلغاء
+                </Button>
+              </div>
+            </div>
+          )}
           <Button
             className="w-full"
             disabled={points.length < 3 || save.isPending}
@@ -396,6 +437,24 @@ export default function ZoneEditor({
                     {!zone.is_enabled ? " · موقوفة" : ""}
                   </span>
                   <span className="flex items-center gap-1">
+                    {zone.kind === "restricted" && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setEditing(zone.id)
+                          setName(zone.name)
+                          setKind(zone.kind)
+                          setWindowMode(zone.window?.mode ?? "always")
+                          setDays(zone.window?.days ?? [])
+                          setStart(zone.window?.start ?? "22:00")
+                          setEnd(zone.window?.end ?? "06:00")
+                          setPoints([])
+                        }}
+                      >
+                        تعديل
+                      </Button>
+                    )}
                     <Button
                       variant="ghost"
                       size="sm"
