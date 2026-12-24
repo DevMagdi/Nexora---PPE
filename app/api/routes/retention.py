@@ -40,6 +40,21 @@ class ApprovalBody(BaseModel):
     reason: str = Field(min_length=8, max_length=500)
 
 
+def _approved_values(approval: ApprovalRequest) -> dict:
+    """The retention the approver actually saw, or an empty dict when the row cannot say."""
+    try:
+        stored = json.loads(approval.payload or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(stored, dict):
+        return {}
+    return {
+        "evidence_days": stored.get("evidence_days"),
+        "violations_days": stored.get("violations_days"),
+        "evidence_locked_days": stored.get("evidence_locked_days"),
+    }
+
+
 def _as_response(row: RetentionSetting | None, site_id: int | None) -> dict:
     return {
         "site_id": site_id,
@@ -90,12 +105,14 @@ async def write_retention(
 
     if shortens:
         approval = await db.get(ApprovalRequest, body.approval_id) if body.approval_id else None
+        now = utc_now()
         if (
             approval is None
             or approval.action != SHORTEN_ACTION
             or approval.status != "approved"
             or approval.decided_by is None
             or approval.decided_by == user.id
+            or (approval.expires_at is not None and approval.expires_at <= now)
         ):
             raise HTTPException(
                 status_code=409,
@@ -104,8 +121,28 @@ async def write_retention(
                     "another account approve it, then apply it with that approval id"
                 ),
             )
+        # The approver signed a set of numbers, not an intention. Without this the requester
+        # could have the change approved at thirty days and then apply one day with the same
+        # approval id, which is the whole control defeated.
+        approved_values = _approved_values(approval)
+        requested_values = {
+            "evidence_days": body.evidence_days,
+            "violations_days": body.violations_days,
+            "evidence_locked_days": body.evidence_locked_days,
+        }
+        if approved_values != requested_values:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "This approval was given for different retention values; request the change "
+                    "again with the numbers that were approved"
+                ),
+            )
+        if approval.site_id != user.site_id:
+            # One site's approval never shortens another site's record.
+            raise HTTPException(status_code=404, detail="Approval request not found")
 
-    row = current if current is not None and current.site_id is not None else None
+    row = current if current is not None and current.site_id == user.site_id else None
     if row is None:
         row = RetentionSetting(
             site_id=user.site_id,
@@ -193,6 +230,11 @@ async def approve_shortening(
         raise HTTPException(
             status_code=403, detail="The person who asked for it cannot also approve it"
         )
+    if approval.site_id is not None and user.site_id is not None and approval.site_id != user.site_id:
+        # A site administrator approves its own site's requests, not the plant next door.
+        raise HTTPException(status_code=404, detail="Approval request not found")
+    if approval.expires_at is not None and approval.expires_at <= utc_now():
+        raise HTTPException(status_code=409, detail="This request has expired; ask again")
     approval.status = "approved"
     approval.decided_by = user.id
     approval.decided_at = utc_now()
