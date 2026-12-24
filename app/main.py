@@ -114,13 +114,25 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             settings.BOOTSTRAP_PASSWORD,
         )
 
-    from app.core.detector import PPEDetector
+    from app.core.detector import DeferredDetector, PPEDetector, require_model_file
 
-    logger.info("Loading the industrial PPE checkpoint (%s)...", settings.PPE_MODEL_PATH)
-    # Fail closed if the artifact is absent, fails the SHA-256 pin, or its class contract
-    # is invalid. The identity below is what /api/v1/meta/system reports.
-    app.state.detector = await asyncio.to_thread(PPEDetector)
-    identity = getattr(app.state.detector, "model_identity", None)
+    if settings.PPE_DETECTOR_LAZY:
+        # The artifact still has to be there and still has to pass its pin; only the model
+        # build moves to the first detection.
+        require_model_file(settings.PPE_MODEL_PATH)
+        app.state.detector = DeferredDetector()
+        logger.warning(
+            "PPE_DETECTOR_LAZY is on: the checkpoint at %s loads on the first detection, not "
+            "at boot. Detection is not exercised until then.",
+            settings.PPE_MODEL_PATH,
+        )
+        identity = None
+    else:
+        logger.info("Loading the industrial PPE checkpoint (%s)...", settings.PPE_MODEL_PATH)
+        # Fail closed if the artifact is absent, fails the SHA-256 pin, or its class contract
+        # is invalid. The identity below is what /api/v1/meta/system reports.
+        app.state.detector = await asyncio.to_thread(PPEDetector)
+        identity = getattr(app.state.detector, "model_identity", None)
     if isinstance(identity, dict):
         logger.info(
             "Serving checkpoint %s (%s, sha256=%s, pin=%s)",

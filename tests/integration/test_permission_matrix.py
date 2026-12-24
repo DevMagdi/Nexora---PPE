@@ -27,7 +27,7 @@ ENDPOINTS: list[tuple[str, str, str, str | None]] = [
         "view_reports",
     ),
     ("dashboard", "GET", "/api/v1/dashboard", "view_violations"),
-    ("camera list", "GET", "/api/v1/cameras", None),
+    ("camera list", "GET", "/api/v1/cameras", "view_live"),
     ("camera create", "POST", "/api/v1/cameras", "manage_cameras"),
     ("site list", "GET", "/api/v1/sites", None),
     ("users", "GET", "/api/v1/auth/users", "manage_users"),
