@@ -12,6 +12,12 @@ the frame loop only has to call it:
 - ignore zones win over work zones,
 - a camera with no work zone follows its own mode: `whole_frame` (grandfathered cameras,
   still alerts, and the UI has to say so) or `silent` (new cameras, no zone no alert).
+
+The third kind, a restricted zone, is not part of that PPE decision at all: any person
+inside it is an alert whatever they are wearing, so it is evaluated separately in
+`app/core/restricted.py`. It is defined here so one polygon vocabulary serves the whole
+product. An ignore zone never silences a restricted zone - they answer different questions,
+and letting one cancel the other would leave a forbidden area that looks watched and is not.
 """
 
 from __future__ import annotations
@@ -19,8 +25,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from app.core.zone_windows import ZoneWindow
+
 WORK_ZONE = "work"
 IGNORE_ZONE = "ignore"
+RESTRICTED_ZONE = "restricted"
+ZONE_KINDS: tuple[str, ...] = (WORK_ZONE, IGNORE_ZONE, RESTRICTED_ZONE)
 
 # What a camera does with a PPE box that has no person box to anchor it to a zone. This is
 # a separate axis from zone_mode: zone_mode says what happens when nobody drew a zone, the
@@ -49,10 +59,17 @@ class Zone:
     # The name a supervisor gave the area. It travels with the violation so the alert
     # on their phone says "خط التعبئة", not "المنطقة 3".
     name: str = ""
+    # When a restricted zone is armed. None means round the clock, which is what a work or
+    # ignore zone is by definition: neither has hours.
+    window: ZoneWindow | None = None
 
     def __post_init__(self) -> None:
-        if self.kind not in (WORK_ZONE, IGNORE_ZONE):
-            raise ValueError(f"Unknown zone kind {self.kind!r}; expected work or ignore")
+        if self.kind not in ZONE_KINDS:
+            raise ValueError(
+                f"Unknown zone kind {self.kind!r}; expected one of {', '.join(ZONE_KINDS)}"
+            )
+        if self.window is not None and self.kind != RESTRICTED_ZONE:
+            raise ValueError("Only a restricted zone carries a window of hours")
 
 
 def normalize_polygon(points: Iterable[Sequence[float]]) -> Polygon:
@@ -294,3 +311,71 @@ def dropped_by_gate(raw_detections, kept_detections) -> int:
         for detection in raw_detections
         if detection.class_name.upper().startswith("NO-") and id(detection) not in kept
     )
+
+
+# ---------------------------------------------------------------------------
+# Two zones that disagree
+# ---------------------------------------------------------------------------
+#
+# A restricted zone and an ignore zone drawn over the same ground are two instructions that
+# cannot both hold: one says every person here is an alert, the other says nothing here is.
+# The detector resolves it the only way that cannot hide a forbidden area - the restricted
+# zone still alerts - but the operator has to be told their drawing contradicts itself,
+# because whichever way it resolved, one of their two intentions is not being carried out.
+
+
+def _orientation(ax: float, ay: float, bx: float, by: float, cx: float, cy: float) -> float:
+    return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+
+
+def _segments_cross(first: tuple[Point, Point], second: tuple[Point, Point]) -> bool:
+    (ax, ay), (bx, by) = first
+    (cx, cy), (dx, dy) = second
+    d1 = _orientation(ax, ay, bx, by, cx, cy)
+    d2 = _orientation(ax, ay, bx, by, dx, dy)
+    d3 = _orientation(cx, cy, dx, dy, ax, ay)
+    d4 = _orientation(cx, cy, dx, dy, bx, by)
+    return (d1 > 0) != (d2 > 0) and (d3 > 0) != (d4 > 0)
+
+
+def _strictly_inside(point: Point, polygon: Polygon) -> bool:
+    """Inside the polygon, with the painted line itself counting as outside.
+
+    Zone membership counts the boundary as inside, which is what an operator standing on the
+    line expects. Overlap detection must not: two zones drawn side by side share that line,
+    and calling adjacent areas a contradiction would warn about a correct drawing every time.
+    """
+    x, y = point
+    for index in range(len(polygon) - 1):
+        x1, y1 = polygon[index]
+        x2, y2 = polygon[index + 1]
+        if _on_segment(x, y, x1, y1, x2, y2):
+            return False
+    return point_in_polygon(point, polygon)
+
+
+def polygons_overlap(first: Polygon, second: Polygon) -> bool:
+    """True when two polygons share ground: a vertex inside the other, or edges crossing."""
+    for polygon, other in ((first, second), (second, first)):
+        for point in polygon[:-1]:
+            if _strictly_inside(point, other):
+                return True
+    for index in range(len(first) - 1):
+        for other_index in range(len(second) - 1):
+            if _segments_cross(
+                (first[index], first[index + 1]), (second[other_index], second[other_index + 1])
+            ):
+                return True
+    return False
+
+
+def zone_conflicts(zones: Sequence[Zone]) -> list[tuple[str, str]]:
+    """Restricted/ignore pairs drawn over the same ground, named for the operator."""
+    restricted = [zone for zone in zones if zone.kind == RESTRICTED_ZONE]
+    ignored = [zone for zone in zones if zone.kind == IGNORE_ZONE]
+    return [
+        (zone.name or "منطقة محظورة", other.name or "منطقة تجاهل")
+        for zone in restricted
+        for other in ignored
+        if polygons_overlap(zone.polygon, other.polygon)
+    ]
