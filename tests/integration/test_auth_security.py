@@ -85,7 +85,9 @@ async def test_initial_password_change_revokes_old_session(anon_client, db_sessi
     await db_session.refresh(user)
     assert user.must_change_password is False
     assert user.token_version == 1
-    allowed = await anon_client.get("/api/v1/violations")
+    # The new session works. A viewer reads live only since the permission model landed, so
+    # the check uses an endpoint every signed-in account may call.
+    allowed = await anon_client.get("/api/v1/auth/me")
     assert allowed.status_code == 200
 
     old_session = await anon_client.get(

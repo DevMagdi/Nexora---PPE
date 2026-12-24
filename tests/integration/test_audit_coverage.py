@@ -64,7 +64,7 @@ async def _actions(db) -> list[str]:
 
 async def test_an_export_is_recorded_with_its_shape(test_client, db_session):
     site, _ = await _site_and_violation(db_session)
-    hse = await _account(db_session, "audit-hse", "hse", site.id)
+    hse = await _account(db_session, "audit-hse", "hse_manager", site.id)
 
     response = await test_client.get(
         f"/api/v1/violations/export?site_id={site.id}", headers=await auth_headers(db_session, hse)
@@ -75,7 +75,7 @@ async def test_an_export_is_recorded_with_its_shape(test_client, db_session):
 
 async def test_a_shift_report_is_recorded(test_client, db_session):
     site, _ = await _site_and_violation(db_session)
-    hse = await _account(db_session, "audit-hse-2", "hse", site.id)
+    hse = await _account(db_session, "audit-hse-2", "hse_manager", site.id)
 
     response = await test_client.get(
         f"/api/v1/reports/shift?site_id={site.id}&day=2026-12-24&shift=morning",

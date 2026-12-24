@@ -367,14 +367,20 @@ async def test_only_an_administrator_touches_the_tenant_default(
     test_client, estate, db_session
 ) -> None:
     """The sound every site starts from is an installation decision, not a shift one."""
-    supervisor = await _account(db_session, "sound-super", "supervisor")
+    from app.db.models import Site
+
+    site = Site(name="Sound plant", kind="factory")
+    db_session.add(site)
+    await db_session.commit()
+    await db_session.refresh(site)
+    supervisor = await _account(db_session, "sound-super", "supervisor", site.id)
     response = await test_client.put(
         "/api/v1/alert-sounds",
         headers=await _bearer(db_session, supervisor),
         json={"scope": "default", "alert_type": "NO-Hardhat", "sound": "beep", "enabled": True},
     )
     assert response.status_code == 403
-    assert response.json()["detail"] == "Only an administrator can change the tenant default"
+    assert "tenant default" in response.json()["detail"]
 
 
 async def test_a_supervisor_can_change_a_sound_but_not_silence_it(

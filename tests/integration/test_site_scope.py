@@ -19,11 +19,14 @@ async def _media_bearer(db, user: User) -> dict[str, str]:
     return await auth_headers(db, user, token_type="media")
 
 
-async def _account(db, name: str, role: str, site_id: int | None = None) -> User:
+async def _account(
+    db, name: str, role: str, site_id: int | None = None, zone: str | None = None
+) -> User:
     user = User(
         username=name,
         role=role,
         site_id=site_id,
+        zone=zone,
         password_hash=hash_password("StrongPass!2026-Local"),
         is_active=True,
         must_change_password=False,
@@ -91,7 +94,9 @@ async def two_sites(db_session):
 async def test_scoped_viewer_gets_404_for_another_site_violation(
     test_client, db_session, two_sites
 ):
-    viewer = await _account(db_session, "site-a-viewer", "viewer", two_sites["site_a"].id)
+    viewer = await _account(
+        db_session, "site-a-viewer", "contractor_user", two_sites["site_a"].id, "خط التعبئة"
+    )
     headers = await _bearer(db_session, viewer)
 
     own = await test_client.get(
@@ -129,7 +134,9 @@ async def test_scoped_supervisor_cannot_resolve_another_site_violation(
 async def test_scoped_viewer_lists_and_exports_only_its_own_site(
     test_client, db_session, two_sites
 ):
-    viewer = await _account(db_session, "site-a-lister", "viewer", two_sites["site_a"].id)
+    # An HSE manager reads the record and may export: the two things this test needs from the
+    # account it then proves is confined to its own site.
+    viewer = await _account(db_session, "site-a-lister", "hse_manager", two_sites["site_a"].id)
     headers = await _bearer(db_session, viewer)
 
     listing = await test_client.get("/api/v1/violations", headers=headers)
@@ -164,7 +171,9 @@ async def test_evidence_image_follows_the_same_site_scope(
         frame_dir.mkdir(parents=True, exist_ok=True)
         (frame_dir / "evidence.jpg").write_bytes(b"\xff\xd8\xff\xd9")
 
-    viewer = await _account(db_session, "site-a-media", "viewer", two_sites["site_a"].id)
+    viewer = await _account(
+        db_session, "site-a-media", "contractor_user", two_sites["site_a"].id, "خط التعبئة"
+    )
     headers = await _media_bearer(db_session, viewer)
     # The shared client carries the administrator's media cookie, which would win over
     # the bearer media token this test needs to authenticate as the scoped viewer.
@@ -210,9 +219,15 @@ async def test_admin_can_assign_and_clear_a_site_scope(test_client, two_sites):
     assert created.json()["site_id"] == two_sites["site_a"].id
 
     user_id = created.json()["id"]
+    # Rule 1: a viewer is a site-scoped role, so the site cannot be taken away from it - that
+    # would leave an account whose role means nothing.
     cleared = await test_client.patch(f"/api/v1/auth/users/{user_id}", json={"site_id": None})
-    assert cleared.status_code == 200
-    assert cleared.json()["site_id"] is None
+    assert cleared.status_code == 422
+    moved = await test_client.patch(
+        f"/api/v1/auth/users/{user_id}", json={"site_id": two_sites["site_b"].id}
+    )
+    assert moved.status_code == 200
+    assert moved.json()["site_id"] == two_sites["site_b"].id
 
     unknown = await test_client.post(
         "/api/v1/auth/users",
@@ -224,7 +239,9 @@ async def test_admin_can_assign_and_clear_a_site_scope(test_client, two_sites):
 async def test_scoped_account_only_lists_and_reads_its_own_cameras(
     test_client, db_session, two_sites
 ):
-    viewer = await _account(db_session, "camera-viewer", "viewer", two_sites["site_a"].id)
+    viewer = await _account(
+        db_session, "camera-viewer", "contractor_user", two_sites["site_a"].id, "خط التعبئة"
+    )
     headers = await _bearer(db_session, viewer)
 
     listed = await test_client.get("/api/v1/cameras", headers=headers)
@@ -264,7 +281,9 @@ async def test_scoped_supervisor_cannot_operate_another_site_camera(
 
 
 async def test_dashboard_counts_only_the_account_site(test_client, db_session, two_sites):
-    viewer = await _account(db_session, "dash-viewer", "viewer", two_sites["site_a"].id)
+    viewer = await _account(
+        db_session, "dash-viewer", "contractor_user", two_sites["site_a"].id, "خط التعبئة"
+    )
     admin = await _account(db_session, "dash-admin", "admin", None)
 
     scoped = await test_client.get(
@@ -286,7 +305,9 @@ async def test_dashboard_counts_only_the_account_site(test_client, db_session, t
 
 
 async def test_stream_rejects_another_site_camera(test_client, db_session, two_sites):
-    viewer = await _account(db_session, "stream-viewer", "viewer", two_sites["site_a"].id)
+    viewer = await _account(
+        db_session, "stream-viewer", "contractor_user", two_sites["site_a"].id, "خط التعبئة"
+    )
     headers = await _media_bearer(db_session, viewer)
     test_client.cookies.delete(media_cookie_name())
 

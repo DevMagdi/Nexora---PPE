@@ -74,15 +74,15 @@ async def test_cli_can_recover_an_installation_without_a_usable_admin(provisioni
     viewer = User(username="old.viewer", password_hash="unusable", role="viewer", is_active=False)
     db.add(viewer)
     await db.commit()
-    user_id, password = await cli._create_user("  Site.Admin  ", "admin")
+    user_id, password = await _new_user(db, "  Site.Admin  ", "platform_admin")
     user = await db.get(User, user_id)
     assert user.username == "site.admin"
-    assert user.role == "admin" and user.is_active and user.must_change_password
+    assert user.role == "platform_admin" and user.is_active and user.must_change_password
     assert verify_password(password, user.password_hash)
     assert user.password_hash != password
     audit = (await db.execute(select(AuditLog))).scalar_one()
     assert audit.action == "user.created_from_cli"
-    assert audit.details == {"role": "admin"}
+    assert audit.details == {"role": "platform_admin"}
     assert password not in str(audit.details)
 
 
@@ -95,15 +95,35 @@ async def test_cli_rejects_invalid_names_or_out_of_scope_roles(provisioning_db, 
     assert (await provisioning_db.execute(select(func.count(User.id)))).scalar_one() == 0
 
 
+async def _new_user(db, name: str, role: str):
+    """Create an account through the CLI with the scope its role needs.
+
+    A viewer, a supervisor or an HSE officer cannot exist without a site since the permission
+    model landed, so the helper makes one and passes it.
+    """
+    from app.core.roles import requires_site
+    from app.db.models import Site
+
+    site_id = None
+    if requires_site(role):
+        site = Site(name=f"{name} plant", kind="factory")
+        db.add(site)
+        await db.commit()
+        await db.refresh(site)
+        site_id = site.id
+    return await cli._create_user(name, role, site_id=site_id)
+
+
 async def test_cli_rejects_duplicate_casefolded_username(provisioning_db):
-    await cli._create_user("shift.viewer", "viewer")
+    db = provisioning_db
+    await _new_user(db, "shift.viewer", "viewer")
     with pytest.raises(ValueError, match="already exists"):
-        await cli._create_user("SHIFT.VIEWER", "supervisor")
+        await _new_user(db, "SHIFT.VIEWER", "site_supervisor")
 
 
 async def test_cli_reset_rotates_credentials_revokes_sessions_and_clears_lockout(provisioning_db):
     db = provisioning_db
-    user_id, old = await cli._create_user("shift.viewer", "viewer")
+    user_id, old = await _new_user(db, "shift.viewer", "viewer")
     user = await db.get(User, user_id)
     user.failed_login_attempts = 4
     user.must_change_password = False
@@ -120,10 +140,10 @@ async def test_cli_reset_rotates_credentials_revokes_sessions_and_clears_lockout
 
 async def test_cli_protects_the_last_admin_then_allows_disable_with_replacement(provisioning_db):
     db = provisioning_db
-    first_id, _ = await cli._create_user("first.admin", "admin")
+    first_id, _ = await _new_user(db, "first.admin", "platform_admin")
     with pytest.raises(ValueError, match="last active administrator"):
         await cli._disable_user("first.admin")
-    await cli._create_user("backup.admin", "admin")
+    await _new_user(db, "backup.admin", "platform_admin")
     await cli._disable_user("FIRST.ADMIN")
     first = await db.get(User, first_id)
     await db.refresh(first)
@@ -137,7 +157,8 @@ async def test_cli_missing_user_is_actionable(provisioning_db, operation):
 
 
 async def test_cli_listing_never_exposes_password_hashes(provisioning_db, capsys):
-    _, password = await cli._create_user("shift.viewer", "viewer")
+    db = provisioning_db
+    _, password = await _new_user(db, "shift.viewer", "viewer")
     await cli._list_users()
     output = capsys.readouterr().out
     assert "shift.viewer" in output and "role=viewer" in output
@@ -339,10 +360,10 @@ async def test_every_catalogue_role_can_be_provisioned_from_the_cli(provisioning
 async def test_a_site_confined_role_is_refused_without_a_site(provisioning_db):
     """The API refuses it; the CLI must not be the way around that rule."""
     with pytest.raises(ValueError, match="must be confined to one site"):
-        await cli._create_user("cli.contractor", "contractor")
+        await cli._create_user("cli.contractor", "contractor_user", None)
     assert (await provisioning_db.execute(select(func.count(User.id)))).scalar_one() == 0
 
 
 async def test_a_site_that_does_not_exist_is_refused(provisioning_db):
     with pytest.raises(ValueError, match="Site 999 not found"):
-        await cli._create_user("cli.contractor", "contractor", 999)
+        await cli._create_user("cli.contractor", "contractor_user", 999)
