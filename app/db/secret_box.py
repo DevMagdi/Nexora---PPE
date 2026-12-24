@@ -22,10 +22,52 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from app.core.config import settings
 
+# v1 bound the blob to nothing but a format marker, so a credential value copied from one
+# camera row to another still opened. v2 puts the camera's id in the associated data, and
+# the tag then fails on any other row.
 MAGIC = b"NXCAM1"
+BOUND_MAGIC = b"NXCAM2"
+# A second magic for values that are not camera credentials (the TOTP seed). Distinct
+# so a seed blob cannot be passed off as a credential blob or the reverse.
+SEED_MAGIC = b"NXSEED1"
 NONCE_SIZE = 12
 TAG_SIZE = 16
 PREFIX = "v1:"
+BOUND_PREFIX = "v2:"
+
+
+def encrypt_text(value: str) -> str:
+    """Encrypt one short secret (a TOTP seed) with the same key, under its own magic."""
+    nonce = secrets.token_bytes(NONCE_SIZE)
+    encryptor = Cipher(algorithms.AES(_key()), modes.GCM(nonce)).encryptor()
+    encryptor.authenticate_additional_data(SEED_MAGIC)
+    ciphertext = encryptor.update(value.encode("utf-8")) + encryptor.finalize()
+    return (
+        PREFIX + base64.urlsafe_b64encode(SEED_MAGIC + nonce + ciphertext + encryptor.tag).decode()
+    )
+
+
+def decrypt_text(value: str | None) -> str:
+    """Inverse of encrypt_text. Raises CredentialError rather than returning garbage."""
+    if not value:
+        return ""
+    if not value.startswith(PREFIX):
+        raise CredentialError("Stored secret uses an unknown format")
+    try:
+        blob = base64.urlsafe_b64decode(value[len(PREFIX) :])
+    except (binascii.Error, ValueError) as exc:
+        raise CredentialError("Stored secret is corrupt") from exc
+    header = len(SEED_MAGIC) + NONCE_SIZE
+    if len(blob) < header + TAG_SIZE or not blob.startswith(SEED_MAGIC):
+        raise CredentialError("Stored secret is corrupt")
+    nonce = blob[len(SEED_MAGIC) : header]
+    ciphertext, tag = blob[header:-TAG_SIZE], blob[-TAG_SIZE:]
+    decryptor = Cipher(algorithms.AES(_key()), modes.GCM(nonce, tag)).decryptor()
+    decryptor.authenticate_additional_data(SEED_MAGIC)
+    try:
+        return (decryptor.update(ciphertext) + decryptor.finalize()).decode("utf-8")
+    except InvalidTag as exc:
+        raise CredentialError("Stored secret cannot be decrypted with this key") from exc
 
 
 class CredentialError(ValueError):
@@ -47,40 +89,71 @@ def _key() -> bytes:
     return key
 
 
-def encrypt_credentials(username: str | None, password: str | None) -> str:
-    """Encrypt the credential pair into one opaque value."""
+def _camera_aad(camera_id: int | str) -> bytes:
+    """The camera id, sealed into the value so it cannot be moved to another camera."""
+    try:
+        number = int(camera_id)
+    except (TypeError, ValueError) as exc:
+        raise CredentialError("Camera credentials must be bound to a camera id") from exc
+    return BOUND_MAGIC + b"|" + str(number).encode("ascii")
+
+
+def credentials_are_bound(value: str | None) -> bool:
+    """True when a stored value is sealed to its camera row (v2), not just to the key (v1)."""
+    return bool(value) and value.startswith(BOUND_PREFIX)
+
+
+def encrypt_credentials(username: str | None, password: str | None, *, camera_id: int | str) -> str:
+    """Encrypt the credential pair into one opaque value bound to this camera row."""
     payload = json.dumps({"username": username or "", "password": password or ""}).encode()
     nonce = secrets.token_bytes(NONCE_SIZE)
     encryptor = Cipher(algorithms.AES(_key()), modes.GCM(nonce)).encryptor()
-    encryptor.authenticate_additional_data(MAGIC)
+    encryptor.authenticate_additional_data(_camera_aad(camera_id))
     ciphertext = encryptor.update(payload) + encryptor.finalize()
-    blob = MAGIC + nonce + ciphertext + encryptor.tag
-    return PREFIX + base64.urlsafe_b64encode(blob).decode()
+    blob = BOUND_MAGIC + nonce + ciphertext + encryptor.tag
+    return BOUND_PREFIX + base64.urlsafe_b64encode(blob).decode()
 
 
-def decrypt_credentials(value: str | None) -> tuple[str, str]:
-    """Return (username, password). Raises CredentialError, never returns garbage."""
+def decrypt_credentials(value: str | None, *, camera_id: int | str) -> tuple[str, str]:
+    """Return (username, password) for this camera. Raises CredentialError, never garbage.
+
+    A value sealed to a different camera is refused: that is the point of the binding, and it
+    is what stops a copy of the database from pointing one plant's camera at another's feed.
+    """
     if not value:
         return "", ""
-    if not value.startswith(PREFIX):
+    if value.startswith(BOUND_PREFIX):
+        magic = BOUND_MAGIC
+        aad = _camera_aad(camera_id)
+        prefix = BOUND_PREFIX
+        mismatch = (
+            "Stored camera credentials do not open for this camera: the key does not match "
+            "or the value belongs to another camera"
+        )
+    elif value.startswith(PREFIX):
+        # Written before the binding existed. Still readable under the same key so a running
+        # installation is not cut off; the rotation script rebinds every row to v2.
+        magic = MAGIC
+        aad = MAGIC
+        prefix = PREFIX
+        mismatch = "Stored camera credentials cannot be decrypted with the configured key"
+    else:
         raise CredentialError("Stored camera credentials use an unknown format")
     try:
-        blob = base64.urlsafe_b64decode(value[len(PREFIX) :])
+        blob = base64.urlsafe_b64decode(value[len(prefix) :])
     except (binascii.Error, ValueError) as exc:
         raise CredentialError("Stored camera credentials are corrupt") from exc
-    header = len(MAGIC) + NONCE_SIZE
-    if len(blob) < header + TAG_SIZE or not blob.startswith(MAGIC):
+    header = len(magic) + NONCE_SIZE
+    if len(blob) < header + TAG_SIZE or not blob.startswith(magic):
         raise CredentialError("Stored camera credentials are corrupt")
-    nonce = blob[len(MAGIC) : header]
+    nonce = blob[len(magic) : header]
     ciphertext, tag = blob[header:-TAG_SIZE], blob[-TAG_SIZE:]
     decryptor = Cipher(algorithms.AES(_key()), modes.GCM(nonce, tag)).decryptor()
-    decryptor.authenticate_additional_data(MAGIC)
+    decryptor.authenticate_additional_data(aad)
     try:
         payload = decryptor.update(ciphertext) + decryptor.finalize()
     except InvalidTag as exc:
-        raise CredentialError(
-            "Stored camera credentials cannot be decrypted with the configured key"
-        ) from exc
+        raise CredentialError(mismatch) from exc
     try:
         data = json.loads(payload)
     except ValueError as exc:

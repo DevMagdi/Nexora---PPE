@@ -1,4 +1,6 @@
-import { Bell, LogOut, Menu, RefreshCw, Volume2, VolumeX } from "lucide-react"
+import { useState } from "react"
+import { Bell, Laptop, LogOut, Menu, RefreshCw, Volume2, VolumeX } from "lucide-react"
+import SessionsPanel from "@/auth/SessionsPanel"
 import { Button } from "@/components/ui/button"
 import { setAudioEnabled, useAudioEnabled } from "@/alerts/useAlertAudio"
 import { canDo } from "@/lib/capabilities"
@@ -32,6 +34,7 @@ export default function Topbar({
   // One cached request shared with the users screen: react-query keys it the same way, so the
   // top bar costs no extra call on a page that already asked.
   const catalogue = useQuery({ queryKey: ["roles"], queryFn: getRoles, staleTime: 300_000 })
+  const [sessions, setSessions] = useState(false)
   const audioOn = useAudioEnabled()
   return (
     <header className="topbar">
@@ -80,6 +83,15 @@ export default function Topbar({
         >
           <RefreshCw className={refreshing ? "" : ""} />
         </Button>
+        <Button
+          variant="outline"
+          size="icon"
+          aria-label="الجلسات النشطة"
+          onClick={() => setSessions(true)}
+        >
+          <Laptop />
+        </Button>
+        <SessionsPanel open={sessions} onClose={() => setSessions(false)} />
         <Button
           variant="outline"
           size="icon"

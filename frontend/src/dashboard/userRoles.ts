@@ -54,8 +54,10 @@ export function assignableRoles(roles: RoleOption[]): RoleOption[] {
  * form preselects is the smallest grant it can give rather than the widest.
  */
 export function createRoleOptions(roles: RoleOption[]): RoleOption[] {
-  const weight = (key: string) => (key === "viewer" ? 0 : 1)
-  return [...assignableRoles(roles)].sort((left, right) => weight(left.key) - weight(right.key))
+  // Least privilege first, by the level the server publishes - not by a role name the screen
+  // would otherwise have to know.
+  const weight = (role: RoleOption) => (typeof role.level === "number" ? role.level : 1)
+  return [...assignableRoles(roles)].sort((left, right) => weight(left) - weight(right))
 }
 
 export function roleLabel(roles: RoleOption[], key: string | null | undefined): string {
@@ -204,9 +206,16 @@ export function catalogueFallbackReason(error: unknown): "missing" | "failed" | 
  * wrong guess here ends the admin's own session.
  */
 export function canEditAccount(
-  me: { id: number } | undefined | null,
-  user: { id: number },
+  me: { id: number; level?: number } | undefined | null,
+  user: { id: number; level?: number },
 ): boolean {
   if (!me) return false
-  return me.id !== user.id
+  // Your own account is not edited from the users screen.
+  if (me.id === user.id) return false
+  // Rule 2, in the screen rather than in a role name: an account at or above your own level
+  // is out of reach. The server refuses it too - this only keeps the control off the page.
+  if (typeof me.level === "number" && typeof user.level === "number") {
+    return me.level > user.level
+  }
+  return true
 }

@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import get_current_user, require_capability
+from app.core.rate_limit import enforce_heavy_limit, get_client_ip
+from app.db.audit import hash_identifier, record_read_event
 from app.db.models import Camera, CameraHealthEvent, Site, User, Violation
 from app.db.session import get_db
 from app.reports.shift import (
@@ -45,12 +47,14 @@ async def list_shifts(user: User = Depends(get_current_user)):
 
 @router.get("/shift", response_model=ShiftReportResponse)
 async def shift_report(
+    request: Request,
     site_id: int = Query(..., ge=1),
     day: date = Query(...),
     shift: str = Query("morning"),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("view_reports")),
 ):
+    await enforce_heavy_limit("reports.shift", user.id, limit=30)
     if shift not in SHIFTS:
         raise HTTPException(
             status_code=422, detail=f"Unknown shift; expected one of {sorted(SHIFTS)}"
@@ -127,6 +131,18 @@ async def shift_report(
             for event, name in health_rows
         ],
         generated_at=datetime.now(UTC),
+    )
+
+    # A report is the shift's record leaving the console: who asked for it is recorded with
+    # the window it covers.
+    await record_read_event(
+        "report.shift_generated",
+        db,
+        actor_user_id=user.id,
+        target_type="site",
+        target_id=site_id,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={"day": day.isoformat(), "shift": shift},
     )
 
     return ShiftReportResponse(

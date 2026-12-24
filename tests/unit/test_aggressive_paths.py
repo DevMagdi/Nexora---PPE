@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import create_access_token
 from app.db.models import AlertLog, Camera, Site, User, Violation
 from app.reports.shift import shift_window
+from tests.conftest import CSRF_HEADERS, CSRF_TOKEN
+from tests.support import auth_headers
 
 
 async def _site(db: AsyncSession, name: str) -> Site:
@@ -41,12 +43,8 @@ async def _camera(db: AsyncSession, site: Site) -> Camera:
     return camera
 
 
-def _headers(user: User) -> dict[str, str]:
-    return {
-        "Authorization": (
-            f"Bearer {create_access_token(str(user.id), token_version=user.token_version)}"
-        )
-    }
+async def _headers(db, user: User) -> dict[str, str]:
+    return await auth_headers(db, user)
 
 
 async def _user(db: AsyncSession, username: str, role: str, site_id: int | None = None) -> User:
@@ -148,12 +146,12 @@ async def test_the_matrix_and_the_routes_agree_on_who_resolves(test_client, db_s
     contractor = await _user(db_session, "contractor9", "contractor", site.id)
 
     resolved = await test_client.post(
-        f"/api/v1/violations/{violation.id}/resolve", headers=_headers(hse)
+        f"/api/v1/violations/{violation.id}/resolve", headers=await _headers(db_session, hse)
     )
     assert resolved.status_code == 200, resolved.text
 
     denied = await test_client.post(
-        f"/api/v1/violations/{violation.id}/resolve", headers=_headers(contractor)
+        f"/api/v1/violations/{violation.id}/resolve", headers=await _headers(db_session, contractor)
     )
     assert denied.status_code == 403
 
@@ -163,7 +161,7 @@ async def test_a_permission_taken_away_mid_flow_stops_the_next_call(
 ) -> None:
     site = await _site(db_session, "مصنع")
     hse = await _user(db_session, "hse10", "hse", site.id)
-    headers = _headers(hse)
+    headers = await _headers(db_session, hse)
 
     first = await test_client.get(
         f"/api/v1/reports/shift?site_id={site.id}&day=2026-12-17&shift=morning", headers=headers
@@ -213,7 +211,7 @@ async def test_resolving_the_same_violation_twice_at_once_resolves_it_once(
     await db_session.commit()
     await db_session.refresh(violation)
     supervisor = await _user(db_session, "sup9", "supervisor", site.id)
-    headers = _headers(supervisor)
+    headers = await _headers(db_session, supervisor)
 
     responses = await asyncio.gather(
         test_client.post(f"/api/v1/violations/{violation.id}/resolve", headers=headers),
@@ -248,7 +246,7 @@ async def test_many_reports_at_once_all_answer_the_same_shift(test_client, db_se
     )
     await db_session.commit()
     hse = await _user(db_session, "hse12", "hse", site.id)
-    headers = _headers(hse)
+    headers = await _headers(db_session, hse)
 
     url = f"/api/v1/reports/shift?site_id={site.id}&day=2026-12-17&shift=morning"
     responses = await asyncio.gather(*(test_client.get(url, headers=headers) for _ in range(8)))
@@ -292,7 +290,10 @@ async def concurrent_client(tmp_path):
     app.state.camera_manager = manager
 
     async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://testserver"
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+        headers=dict(CSRF_HEADERS),
+        cookies={"csrf_token": CSRF_TOKEN},
     ) as client:
         yield client, factory
     await engine.dispose()
@@ -306,7 +307,7 @@ async def test_the_gate_fired_twice_at_once_lands_in_one_of_the_two_states(
         site = await _site(session, "مصنع")
         camera = await _camera(session, site)
         supervisor = await _user(session, "sup10", "supervisor", site.id)
-        headers = _headers(supervisor)
+        headers = await _headers(session, supervisor)
         camera_id = camera.id
     url = f"/api/v1/cameras/{camera_id}/zone-gate"
 

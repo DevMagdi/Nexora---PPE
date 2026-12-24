@@ -41,7 +41,7 @@ def upgrade() -> None:
         clean, username, password = split_uri_credentials(uri)
         if not username and not password:
             continue
-        encrypted = encrypt_credentials(username, password)
+        encrypted = encrypt_credentials(username, password, camera_id=camera_id)
         bind.execute(
             sa.text(
                 "UPDATE cameras SET source_uri = :uri, source_credentials_enc = :enc WHERE id = :id"

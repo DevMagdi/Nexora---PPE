@@ -13,7 +13,8 @@ import {
   updateCameraZone,
 } from "@/lib/api"
 import { getErrorMessage } from "@/lib/utils"
-import type { Camera, ZoneKind } from "@/types"
+import { VEST_COLOURS, defaultTolerance, vestColour } from "./vestColours"
+import type { Camera, VestColour, ZoneKind } from "@/types"
 
 // ISO weekdays, the numbering the API stores. The site works Sunday to Thursday, so the
 // list starts on Sunday: an operator looking for "الجمعة" should not count from Monday.
@@ -61,6 +62,10 @@ export default function ZoneEditor({
   const [days, setDays] = useState<number[]>([])
   const [start, setStart] = useState("22:00")
   const [end, setEnd] = useState("06:00")
+  // The colour a restricted zone accepts, and how far a reading may sit from it. Both only
+  // matter for a restricted zone, and the API refuses them anywhere else.
+  const [vest, setVest] = useState<VestColour>("blue")
+  const [tolerance, setTolerance] = useState<number>(defaultTolerance("blue"))
   // Which saved zone is being edited. The polygon is not editable here on purpose: redrawing
   // the ground an alert is measured on is a new zone, and it leaves a create/delete trail.
   const [editing, setEditing] = useState<number | null>(null)
@@ -88,6 +93,8 @@ export default function ZoneEditor({
           kind === "restricted" && windowMode === "hours"
             ? { mode: "hours", days, start, end }
             : null,
+        vest_colour: kind === "restricted" ? vest : null,
+        vest_tolerance_degrees: kind === "restricted" ? tolerance : null,
       }),
     onSuccess: () => {
       setPoints([])
@@ -126,6 +133,8 @@ export default function ZoneEditor({
           kind === "restricted" && windowMode === "hours"
             ? { mode: "hours", days, start, end }
             : null,
+        vest_colour: kind === "restricted" ? vest : null,
+        vest_tolerance_degrees: kind === "restricted" ? tolerance : null,
       }),
     onSuccess: () => {
       setError(null)
@@ -355,6 +364,62 @@ export default function ZoneEditor({
                     </p>
                   </>
                 )}
+                <div className="space-y-2 border-t border-red-500/20 pt-3">
+                  <label className="field-label" htmlFor="zone-vest">
+                    لون الفيست المسموح داخل المنطقة
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <span
+                      aria-hidden
+                      className="size-4 shrink-0 rounded-full border border-border"
+                      style={{ background: vestColour(vest)?.swatch ?? "#64748b" }}
+                    />
+                    <select
+                      id="zone-vest"
+                      className="field"
+                      value={vest}
+                      onChange={(event) => {
+                        const next = event.target.value as VestColour
+                        setVest(next)
+                        // A new colour starts at its own tolerance: the yellows need a tighter
+                        // one than green or purple, so carrying the old number over would be
+                        // either too loose or too strict for no reason.
+                        setTolerance(defaultTolerance(next))
+                      }}
+                    >
+                      {VEST_COLOURS.map((colour) => (
+                        <option key={colour.value} value={colour.value}>
+                          {colour.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <label className="field-label" htmlFor="zone-tolerance">
+                    سماحية اللون: {tolerance}°
+                  </label>
+                  <input
+                    id="zone-tolerance"
+                    type="range"
+                    min={5}
+                    max={60}
+                    step={1}
+                    className="w-full accent-red-500"
+                    value={tolerance}
+                    onChange={(event) => setTolerance(Number(event.target.value))}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    السماحية هي مقدار اختلاف درجة اللون المسموح به قبل أن يُعتبر لونًا آخر. الرقم
+                    الأعلى أسمح في الإضاءة الضعيفة، لكنه يقرّب اللون من جاره: الأصفر الفسفوري
+                    والأخضر الليموني، والكحلي والأزرق، والأسود والرمادي. ابدأ بالرقم الافتراضي
+                    للون، ولا ترفعه إلا إذا كانت إضاءة الموقع تجعل الفيست الصحيح يُقرأ لونًا آخر.
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    هذه الطبقة تحتاج شخصًا بحجم كافٍ في الصورة: الصندوق أقصر من ٤٠ بكسل لا يكفي
+                    لقراءة لون الفيست بثقة. في هذه الحالة تكون النتيجة «غير محدد» مع السبب، ولا
+                    تُحتسب «مصرح». كاميرا بعيدة عن المدخل تُظهر الأشخاص أصغر من ذلك، فالتثبيت
+                    القريب من نقطة الدخول هو شرط عمل هذه الطبقة.
+                  </p>
+                </div>
                 <p className="text-[11px] text-muted-foreground">
                   التنبيه لا يعرف هوية الشخص: يسجّل المكان والوقت وصورة الدليل، ويصل للمشرف على
                   تلجرام وواتساب. هذا ليس تصريح دخول ولا استثناء لأحد.
@@ -392,7 +457,7 @@ export default function ZoneEditor({
           {error && <p className="text-xs text-red-400">{error}</p>}
           {editing !== null && (
             <div className="space-y-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3">
-              <p className="text-xs font-medium">تعديل «{name}»: الاسم والساعات فقط</p>
+              <p className="text-xs font-medium">تعديل «{name}»: الاسم والساعات ولون الفيست</p>
               <p className="text-[11px] text-muted-foreground">
                 المضلع لا يتغير من هنا. لتغيير الأرض التي يُقاس عليها التنبيه، احذف المنطقة وارسمها
                 من جديد.
@@ -431,7 +496,9 @@ export default function ZoneEditor({
                   <span>
                     {zone.name} · {ZONE_KIND_LABELS[zone.kind]} ·{" "}
                     {zone.kind === "restricted"
-                      ? `${zone.window?.summary ?? "على مدار اليوم"} · `
+                      ? `${zone.window?.summary ?? "على مدار اليوم"} · فيست ${
+                          vestColour(zone.vest_colour)?.label ?? "غير محدد"
+                        } (±${zone.vest_tolerance_degrees ?? "افتراضي"}°) · `
                       : ""}
                     {zone.polygon.length - 1} نقطة
                     {!zone.is_enabled ? " · موقوفة" : ""}
@@ -449,6 +516,9 @@ export default function ZoneEditor({
                           setDays(zone.window?.days ?? [])
                           setStart(zone.window?.start ?? "22:00")
                           setEnd(zone.window?.end ?? "06:00")
+                          const colour = zone.vest_colour ?? "blue"
+                          setVest(colour)
+                          setTolerance(zone.vest_tolerance_degrees ?? defaultTolerance(colour))
                           setPoints([])
                         }}
                       >

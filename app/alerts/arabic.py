@@ -21,6 +21,9 @@ VIOLATION_LABELS: dict[str, str] = {
     # because it is the same kind of record - a place, a time and a picture - and the
     # supervisor's phone should not need a second app to read it.
     "restricted_zone": "دخول منطقة محظورة",
+    "restricted_zone_authorized": "دخول شخص مصرح",
+    "restricted_zone_unauthorized": "دخول شخص غير مصرح",
+    "restricted_zone_undetermined": "دخول — تعذّر تحديد التصريح",
     "NO-Hardhat": "بدون خوذة سلامة",
     "NO-Safety Vest": "بدون سترة عاكسة",
     "NO-Gloves": "بدون قفازات",
@@ -97,6 +100,12 @@ RESTRICTED_VIOLATION_TYPE = "restricted_zone"
 
 
 def violation_header(violation_type: str) -> str:
+    if violation_type == "restricted_zone_unauthorized":
+        return "⛔ دخول شخص غير مصرح"
+    if violation_type == "restricted_zone_authorized":
+        return "✅ دخول شخص مصرح"
+    if violation_type == "restricted_zone_undetermined":
+        return "❔ دخول — تعذّر تحديد التصريح"
     if violation_type == RESTRICTED_VIOLATION_TYPE:
         # The label already is the sentence; the zone line below it says where.
         return "⛔ دخول منطقة محظورة"

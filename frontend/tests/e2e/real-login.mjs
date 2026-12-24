@@ -14,6 +14,8 @@
  */
 import { request } from "@playwright/test"
 
+import { totpCode } from "./totp.mjs"
+
 const baseURL = process.env.PLAYWRIGHT_BASE_URL
 const username = process.env.REAL_USERNAME ?? "site.admin"
 const password = process.env.REAL_PASSWORD
@@ -27,7 +29,11 @@ for (const [name, value] of Object.entries({ baseURL, password, statePath })) {
 }
 
 const context = await request.newContext({ baseURL, ignoreHTTPSErrors: true })
-const response = await context.post("/api/v1/auth/login", { form: { username, password } })
+// The bootstrap account is an admin, so the password alone is not enough: the second factor
+// is the code for the seed the serving stage gave that account.
+const response = await context.post("/api/v1/auth/login", {
+  form: { username, password, totp_code: totpCode() },
+})
 if (!response.ok()) {
   console.error(`real-login: ${username} could not sign in (HTTP ${response.status()})`)
   console.error((await response.text()).slice(0, 500))

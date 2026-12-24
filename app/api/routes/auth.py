@@ -1,28 +1,51 @@
 from __future__ import annotations
 
+import uuid
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core import totp
 from app.core.auth import (
+    SETUP_SESSION_KIND,
+    SETUP_TOKEN_EXPIRE_MINUTES,
+    access_cookie_name,
     clear_session_cookies,
+    clear_setup_cookie,
+    create_access_token,
+    decode_token_payload,
     get_authenticated_user,
+    get_current_user,
+    get_setup_user,
     hash_password,
+    require_capability,
     require_roles,
     set_media_cookie,
     set_session_cookies,
+    set_setup_cookie,
+    setup_cookie_name,
     verify_password,
 )
 from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.password_policy import generate_password, validate_password
 from app.core.rate_limit import get_client_ip
-from app.core.roles import ADMIN, ROLE_LABELS, ROLES, capabilities, requires_site
-from app.db.audit import add_audit_event, hash_identifier
-from app.db.models import AuditLog, Site, User, utc_now
+from app.core.roles import (
+    PLATFORM_ADMIN,
+    ROLE_LABELS,
+    ROLE_LEVELS,
+    ROLES,
+    capabilities,
+    normalise_role,
+    requires_2fa,
+    requires_site,
+)
+from app.db.audit import add_audit_event, hash_identifier, record_read_event
+from app.db.models import AuditLog, Site, User, UserSession, utc_now
+from app.db.secret_box import CredentialError, decrypt_text, encrypt_text
 from app.db.session import get_db
 from app.schemas.auth import (
     AuditLogResponse,
@@ -31,6 +54,8 @@ from app.schemas.auth import (
     PasswordChangeRequest,
     RoleOption,
     RolesResponse,
+    SessionResponse,
+    TotpEnrolRequest,
     UserCreateRequest,
     UserIssuedResponse,
     UserResponse,
@@ -52,10 +77,15 @@ async def _validate_site(db: AsyncSession, site_id: int | None) -> None:
 
 
 def _user_response(user: User) -> UserResponse:
+    from app.core.roles import level as role_level
+
     return UserResponse(
         id=user.id,
         username=user.username,
         role=user.role,
+        level=role_level(user.role),
+        zone=user.zone,
+        access_expires_at=user.access_expires_at,
         site_id=user.site_id,
         is_active=user.is_active,
         must_change_password=user.must_change_password,
@@ -83,7 +113,7 @@ def _generate_user_password(username: str) -> str:
     raise RuntimeError("Unable to generate a valid initial password")
 
 
-def _audit(
+async def _audit(
     db: AsyncSession,
     request: Request,
     action: str,
@@ -93,7 +123,7 @@ def _audit(
     target_id: str | int | None = None,
     details: dict | None = None,
 ) -> None:
-    add_audit_event(
+    await add_audit_event(
         db,
         action,
         actor_user_id=actor_user_id,
@@ -114,11 +144,63 @@ def _log_failed_login(username_hash: str, ip_hash: str, reason: str) -> None:
     )
 
 
+async def _open_session(db: AsyncSession, request: Request, user: User) -> UserSession:
+    """Record the device this login comes from, so it can be listed and cut on its own."""
+    session = UserSession(
+        id=str(uuid.uuid4()),
+        user_id=user.id,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        user_agent=(request.headers.get("user-agent") or "").strip()[:200] or None,
+    )
+    db.add(session)
+    await db.flush()
+    return session
+
+
+def _session_id_from_request(request: Request) -> str | None:
+    token = request.cookies.get(access_cookie_name(), "")
+    if not token:
+        header = request.headers.get("authorization", "")
+        token = header[7:] if header.lower().startswith("bearer ") else ""
+    if not token:
+        return None
+    try:
+        return decode_token_payload(token).get("sid")
+    except HTTPException:
+        return None
+
+
+def _setup_session_id(request: Request) -> str | None:
+    """The setup session behind the enrolment cookie, if the request carries one."""
+    token = request.cookies.get(setup_cookie_name(), "")
+    if not token:
+        header = request.headers.get("authorization", "")
+        token = header[7:] if header.lower().startswith("bearer ") else ""
+    if not token:
+        return None
+    try:
+        return decode_token_payload(token, expected_type="totp_setup").get("sid")
+    except HTTPException:
+        return None
+
+
+def _totp_secret_of(user: User) -> str | None:
+    if not user.totp_secret_enc:
+        return None
+    try:
+        return decrypt_text(user.totp_secret_enc)
+    except CredentialError:
+        # A seed that cannot be decrypted (key rotated or lost) is not a reason to let the
+        # account in: it has to enrol again.
+        return None
+
+
 @router.post("/login", response_model=LoginResponse)
 async def login(
     request: Request,
     response: Response,
     form: OAuth2PasswordRequestForm = Depends(),
+    totp_code: str | None = Form(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     client_ip = get_client_ip(request)
@@ -146,7 +228,7 @@ async def login(
     if user and user.locked_until and user.locked_until > now:
         # Keep locked-account and unknown-account failures externally indistinguishable.
         verify_password("invalid", DUMMY_PASSWORD_HASH)
-        _audit(
+        await _audit(
             db,
             request,
             "auth.login_failed",
@@ -171,6 +253,27 @@ async def login(
     else:
         verify_password("invalid", DUMMY_PASSWORD_HASH)
 
+    if user is not None and user.is_active and password_is_valid:
+        from app.core.roles import SERVICE_ACCOUNT, normalise_role
+
+        if normalise_role(user.role) == SERVICE_ACCOUNT:
+            # A service account is a token, not a person. It has no password to sign in with
+            # and nothing to enrol, so the login is refused before anything is issued.
+            await _audit(
+                db,
+                request,
+                "auth.login_failed",
+                actor_user_id=user.id,
+                target_type="user",
+                target_id=user.id,
+                details={"reason": "service_account"},
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Service accounts authenticate with a token, not a login",
+            )
+
     if user is None or not user.is_active or not password_is_valid:
         if user is not None:
             recent_failure = (
@@ -183,7 +286,7 @@ async def login(
             if user.failed_login_attempts >= settings.LOGIN_LOCKOUT_ATTEMPTS:
                 user.locked_until = now + timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
                 user.failed_login_attempts = 0
-        _audit(
+        await _audit(
             db,
             request,
             "auth.login_failed",
@@ -199,19 +302,99 @@ async def login(
             detail="Incorrect username or password",
         )
 
+    # The second factor, before any cookie is issued. An account that must present one and
+    # has not enrolled yet gets a setup token that can reach the enrolment endpoint only.
+    if requires_2fa(user.role):
+        secret = _totp_secret_of(user)
+        if not user.totp_confirmed_at or not secret:
+            secret = totp.generate_secret()
+            user.totp_secret_enc = encrypt_text(secret)
+            user.totp_confirmed_at = None
+            user.totp_last_counter = None
+            user.failed_login_attempts = 0
+            user.last_failed_login_at = None
+            user.locked_until = None
+            await _audit(
+                db,
+                request,
+                "auth.totp_setup_started",
+                actor_user_id=user.id,
+                target_type="user",
+                target_id=user.id,
+            )
+            setup_session = UserSession(
+                id=str(uuid.uuid4()),
+                user_id=user.id,
+                kind=SETUP_SESSION_KIND,
+                expires_at=utc_now() + timedelta(minutes=SETUP_TOKEN_EXPIRE_MINUTES),
+                ip_hash=hash_identifier(get_client_ip(request)),
+                user_agent=(request.headers.get("user-agent") or "").strip()[:200] or None,
+            )
+            db.add(setup_session)
+            await db.commit()
+            set_setup_cookie(
+                response,
+                create_access_token(
+                    str(user.id),
+                    token_type="totp_setup",
+                    token_version=user.token_version,
+                    session_id=setup_session.id,
+                ),
+            )
+            return LoginResponse(
+                authenticated=False,
+                must_change_password=user.must_change_password,
+                totp_setup_required=True,
+                totp_secret=secret,
+                totp_provisioning_uri=totp.provisioning_uri(secret, user.username),
+            )
+
+        matched = totp.verify(secret, totp_code or "", last_counter=user.totp_last_counter)
+        if matched is None:
+            # A wrong or missing code counts against the same lockout as a wrong password:
+            # otherwise the six digits could be brute-forced at full speed.
+            recent_failure = (
+                user.last_failed_login_at is not None
+                and now - user.last_failed_login_at
+                <= timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
+            )
+            user.failed_login_attempts = user.failed_login_attempts + 1 if recent_failure else 1
+            user.last_failed_login_at = now
+            if user.failed_login_attempts >= settings.LOGIN_LOCKOUT_ATTEMPTS:
+                user.locked_until = now + timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
+                user.failed_login_attempts = 0
+            await _audit(
+                db,
+                request,
+                "auth.login_failed",
+                actor_user_id=user.id,
+                target_type="user",
+                target_id=user.id,
+                details={"reason": "totp_invalid"},
+            )
+            await db.commit()
+            _log_failed_login(username_hash, ip_hash, "totp_invalid")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Incorrect authentication code",
+            )
+        user.totp_last_counter = matched
+
     user.failed_login_attempts = 0
     user.last_failed_login_at = None
     user.locked_until = None
-    _audit(
+    session = await _open_session(db, request, user)
+    await _audit(
         db,
         request,
         "auth.login_succeeded",
         actor_user_id=user.id,
         target_type="user",
         target_id=user.id,
+        details={"session_id": session.id, "second_factor": requires_2fa(user.role)},
     )
     await db.commit()
-    set_session_cookies(response, user)
+    set_session_cookies(response, user, session.id)
     return LoginResponse(must_change_password=user.must_change_password)
 
 
@@ -222,15 +405,22 @@ async def logout(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_authenticated_user),
 ):
-    # Revoke all tokens for the account, including any copied media session.
-    user.token_version += 1
-    _audit(
+    # Only this device is signed out: the point of a session list is that the laptop at home
+    # keeps working when the tablet on site signs out.
+    session_id = _session_id_from_request(request)
+    if session_id:
+        session = await db.get(UserSession, session_id)
+        if session is not None and session.user_id == user.id and session.revoked_at is None:
+            session.revoked_at = utc_now()
+            session.revoked_reason = "logout"
+    await _audit(
         db,
         request,
         "auth.logout",
         actor_user_id=user.id,
         target_type="user",
         target_id=user.id,
+        details={"session_id": session_id},
     )
     await db.commit()
     clear_session_cookies(response)
@@ -238,12 +428,128 @@ async def logout(
 
 @router.post("/media-token", status_code=204)
 async def renew_media_token(
+    request: Request,
     response: Response,
     user: User = Depends(get_authenticated_user),
 ):
     if user.must_change_password:
         raise HTTPException(status_code=403, detail="Password change required")
-    set_media_cookie(response, user)
+    set_media_cookie(response, user, _session_id_from_request(request))
+
+
+@router.post("/totp/enrol", response_model=LoginResponse)
+async def enrol_totp(
+    body: TotpEnrolRequest,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_setup_user),
+):
+    """Confirm the authenticator and open the first real session for this account.
+
+    Reached only with a setup token, which a correct password alone issues and which expires
+    in ten minutes. Nothing else in the product accepts it.
+    """
+    if user.totp_confirmed_at is not None:
+        raise HTTPException(status_code=409, detail="Two-factor authentication is already set up")
+    secret = _totp_secret_of(user)
+    if not secret:
+        raise HTTPException(status_code=409, detail="Start the login again to get a new secret")
+    matched = totp.verify(secret, body.code)
+    if matched is None:
+        await _audit(
+            db,
+            request,
+            "auth.totp_enrol_failed",
+            actor_user_id=user.id,
+            target_type="user",
+            target_id=user.id,
+        )
+        await db.commit()
+        raise HTTPException(status_code=400, detail="The code does not match")
+
+    user.totp_confirmed_at = utc_now()
+    user.totp_last_counter = matched
+    # The setup session is spent: the token that reached this route cannot be used again.
+    setup_session_id = _setup_session_id(request)
+    if setup_session_id:
+        setup_session = await db.get(UserSession, setup_session_id)
+        if setup_session is not None and setup_session.user_id == user.id:
+            setup_session.revoked_at = utc_now()
+            setup_session.revoked_reason = "enrolment_completed"
+    session = await _open_session(db, request, user)
+    await _audit(
+        db,
+        request,
+        "auth.totp_enrolled",
+        actor_user_id=user.id,
+        target_type="user",
+        target_id=user.id,
+        details={"session_id": session.id},
+    )
+    await db.commit()
+    clear_setup_cookie(response)
+    set_session_cookies(response, user, session.id)
+    return LoginResponse(must_change_password=user.must_change_password)
+
+
+@router.get("/sessions", response_model=list[SessionResponse])
+async def list_sessions(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    current = _session_id_from_request(request)
+    rows = (
+        (
+            await db.execute(
+                select(UserSession)
+                .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+                .order_by(UserSession.last_seen_at.desc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [
+        SessionResponse(
+            id=row.id,
+            created_at=row.created_at,
+            last_seen_at=row.last_seen_at,
+            user_agent=row.user_agent,
+            current=row.id == current,
+        )
+        for row in rows
+    ]
+
+
+@router.delete("/sessions/{session_id}", status_code=204)
+async def revoke_session(
+    session_id: str,
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Cut one device. Someone else's session answers 404, the same as one that is not there."""
+    session = await db.get(UserSession, session_id)
+    if session is None or session.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Session not found")
+    if session.revoked_at is None:
+        session.revoked_at = utc_now()
+        session.revoked_reason = "revoked_by_user"
+        await _audit(
+            db,
+            request,
+            "auth.session_revoked",
+            actor_user_id=user.id,
+            target_type="user",
+            target_id=user.id,
+            details={"session_id": session.id},
+        )
+        await db.commit()
+    if session_id == _session_id_from_request(request):
+        clear_session_cookies(response)
 
 
 @router.get("/me", response_model=MeResponse)
@@ -267,7 +573,7 @@ async def change_password(
     user: User = Depends(get_authenticated_user),
 ):
     if not verify_password(body.current_password, user.password_hash):
-        _audit(
+        await _audit(
             db,
             request,
             "auth.password_change_failed",
@@ -294,7 +600,7 @@ async def change_password(
     user.failed_login_attempts = 0
     user.last_failed_login_at = None
     user.locked_until = None
-    _audit(
+    await _audit(
         db,
         request,
         "auth.password_changed",
@@ -302,9 +608,21 @@ async def change_password(
         target_type="user",
         target_id=user.id,
     )
+    # The device that changed the password keeps working, on a session of its own: the old
+    # session row is not reused, because its tokens are dead the moment the version moved.
+    session = await _open_session(db, request, user)
+    await _audit(
+        db,
+        request,
+        "auth.session_opened",
+        actor_user_id=user.id,
+        target_type="user",
+        target_id=user.id,
+        details={"session_id": session.id, "reason": "password_changed"},
+    )
     await db.commit()
     await db.refresh(user)
-    set_session_cookies(response, user)
+    set_session_cookies(response, user, session.id)
     return LoginResponse(must_change_password=False)
 
 
@@ -320,7 +638,9 @@ def role_catalogue() -> RolesResponse:
             RoleOption(
                 key=role,
                 label_ar=ROLE_LABELS[role],
-                assignable=role != ADMIN,
+                # A platform administrator is provisioned by the CLI, never by a screen.
+                assignable=normalise_role(role) != PLATFORM_ADMIN,
+                level=ROLE_LEVELS[role],
             )
             for role in ROLES
         ]
@@ -341,11 +661,29 @@ async def list_roles(user: User = Depends(require_roles(*ROLES))):
 @router.get("/users", response_model=list[UserResponse])
 async def list_users(
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_roles("admin")),
+    admin: User = Depends(require_capability("manage_users")),
 ):
     query = select(User)
     result = await db.execute(query.order_by(User.id))
     return [_user_response(user) for user in result.scalars().all()]
+
+
+def _refuse_unless_outranks(actor: User, target_role: str) -> None:
+    """Rule 2: an administrator may not create or promote an account at or above itself.
+
+    Without this a site administrator can mint a platform administrator, which makes every
+    other boundary in the product decorative.
+    """
+    from app.core.roles import level, normalise_role
+
+    if level(actor.role) <= level(target_role):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"A {normalise_role(actor.role) or actor.role} account cannot create or change "
+                f"an account at level {level(target_role)} or above"
+            ),
+        )
 
 
 @router.post("/users", response_model=UserIssuedResponse, status_code=201)
@@ -353,13 +691,14 @@ async def create_user(
     body: UserCreateRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_roles("admin")),
+    admin: User = Depends(require_capability("manage_users")),
 ):
     username = body.username.strip().casefold()
     existing = await db.execute(select(User.id).where(func.lower(User.username) == username))
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=409, detail="Username already exists")
 
+    _refuse_unless_outranks(admin, body.role)
     await _validate_site(db, body.site_id)
     _require_site_for_role(body.role, body.site_id)
     password = _generate_user_password(username)
@@ -373,7 +712,7 @@ async def create_user(
     )
     db.add(user)
     await db.flush()
-    _audit(
+    await _audit(
         db,
         request,
         "user.created",
@@ -394,12 +733,27 @@ async def update_user(
     body: UserUpdateRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_roles("admin")),
+    admin: User = Depends(require_capability("manage_users")),
 ):
     user = await db.get(User, user_id, with_for_update=True)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
-    if user.id == admin.id and (body.is_active is False or body.role not in (None, "admin")):
+    from app.core.roles import level, normalise_role
+
+    # Rule 2 applies to editing too: an account at or above the actor's level is out of reach,
+    # and a role change must land strictly below it.
+    if level(user.role) >= level(admin.role) and user.id != admin.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="That account is at or above your level",
+        )
+    if body.role is not None and body.role != user.role:
+        _refuse_unless_outranks(admin, body.role)
+
+    if user.id == admin.id and (
+        body.is_active is False
+        or normalise_role(body.role or user.role) != normalise_role(user.role)
+    ):
         raise HTTPException(
             status_code=400, detail="You cannot deactivate or demote your own admin account"
         )
@@ -435,7 +789,7 @@ async def update_user(
 
     if changes:
         user.token_version += 1
-        _audit(
+        await _audit(
             db,
             request,
             "user.updated",
@@ -466,7 +820,7 @@ async def reset_user_password(
     user.failed_login_attempts = 0
     user.last_failed_login_at = None
     user.locked_until = None
-    _audit(
+    await _audit(
         db,
         request,
         "user.password_reset",
@@ -482,10 +836,13 @@ async def reset_user_password(
 
 @router.get("/audit-log", response_model=list[AuditLogResponse])
 async def get_audit_log(
+    request: Request,
     page: int = 1,
     page_size: int = 50,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_roles("admin")),
+    # The trail is read by the accounts the table gives view_audit: the platform operator, a
+    # site's administrator, the HSE manager and the auditor.
+    user: User = Depends(require_capability("view_audit")),
 ):
     if page < 1 or page_size < 1 or page_size > 200:
         raise HTTPException(status_code=422, detail="Invalid pagination values")
@@ -494,6 +851,17 @@ async def get_audit_log(
         .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
+    )
+    # Reading the record is itself a record: who looked at the audit trail is a question an
+    # investigation asks, and the HSE officer now has access to it as well as the admin.
+    await record_read_event(
+        "audit.read",
+        db,
+        actor_user_id=user.id,
+        target_type="audit_log",
+        target_id=None,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={"page": page, "page_size": page_size},
     )
     return [
         AuditLogResponse(

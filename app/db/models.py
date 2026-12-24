@@ -31,7 +31,15 @@ class User(Base):
     __tablename__ = "users"
     __table_args__ = (
         CheckConstraint(
-            "role IN ('admin', 'supervisor', 'hse', 'site_manager', 'contractor', 'viewer')",
+            "role IN ("
+            "'platform_admin', 'site_admin', 'hse_manager', 'hse_officer', 'site_supervisor',"
+            " 'viewer', 'auditor', 'portfolio_owner', 'contractor_admin', 'contractor_user',"
+            " 'service_account',"
+            # The six names the product used before the model was widened. They stay allowed
+            # until the migration has rewritten every row, and they resolve through the alias
+            # table in app/core/roles.py in the meantime.
+            " 'admin', 'supervisor', 'hse', 'site_manager', 'contractor'"
+            ")",
             name="ck_users_role_allowed",
         ),
     )
@@ -45,13 +53,53 @@ class User(Base):
     site_id: Mapped[int | None] = mapped_column(
         Integer, ForeignKey("sites.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    # The second half of the scope for the roles that cannot exist without one: an HSE officer
+    # or a contractor works in a zone, not across the whole plant.
+    zone: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # Contractor accounts carry an end date, and the login refuses after it without anybody
+    # having to remember to switch the account off.
+    access_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     token_version: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     failed_login_attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     last_failed_login_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     locked_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # The second factor: an encrypted TOTP seed, when it was confirmed, and the counter of
+    # the last code accepted so a code cannot be used twice inside its window.
+    totp_secret_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    totp_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    totp_last_counter: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+
+
+class UserSession(Base):
+    """One signed-in device.
+
+    A session exists so that revoking one device does not sign out the rest of the site: the
+    access and media tokens minted for it carry its id, and a revoked session's tokens stop
+    being accepted on the next request.
+    """
+
+    __tablename__ = "user_sessions"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # "access" is a signed-in device. "totp_setup" is the short-lived row that exists between
+    # a correct password and a confirmed authenticator: only the enrolment route accepts it,
+    # and it expires on its own.
+    kind: Mapped[str] = mapped_column(String(20), default="access", nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    # Bumped at most once a minute by the authentication dependency; the session list shows
+    # it so a person can recognise a device they are not using.
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revoked_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
 
 class AuditLog(Base):
@@ -66,9 +114,26 @@ class AuditLog(Base):
     target_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # The chain: this row's seal, and the seal of the row before it.
+    prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    entry_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=utc_now, nullable=False, index=True
     )
+
+
+class AuditChainHead(Base):
+    """The one row every audit writer locks before appending.
+
+    Serialising on a database row is what keeps the chain from forking: two requests that
+    write at the same instant queue on this row, and each chains onto the other's entry.
+    """
+
+    __tablename__ = "audit_chain_head"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Site(Base):
@@ -176,6 +241,12 @@ class CameraZone(Base):
     window_days: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
     window_start: Mapped[str | None] = mapped_column(String(5), nullable=True)  # HH:MM
     window_end: Mapped[str | None] = mapped_column(String(5), nullable=True)  # HH:MM
+    # The vest colour this area allows, from the closed palette in app/core/vest_colour.py.
+    # NULL means the authorisation layer is off for this zone and an entry is reported
+    # plainly, exactly as before.
+    vest_colour: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Degrees of hue either side of that colour that still count as the same colour.
+    vest_tolerance_degrees: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     camera: Mapped[Camera] = relationship("Camera", back_populates="zones")
@@ -351,3 +422,113 @@ class AlertSuppression(Base):
     suppressed: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
 
     camera: Mapped[Camera] = relationship("Camera")
+
+
+class ServiceAccountToken(Base):
+    """A token for an account that is not a person.
+
+    A service account has no password and cannot sign in; it holds tokens, each with the
+    capabilities it was issued for, an expiry and a revocation date. The value itself is never
+    stored: only its hash, so a database copy cannot be replayed against the API.
+    """
+
+    __tablename__ = "service_account_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    # The capabilities this token may use, as a JSON list. Empty means none.
+    capabilities: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class DetectionRule(Base):
+    """A rule that decides what counts as a violation, and whether it is live yet.
+
+    Separation of duties is the point: the safety manager proposes, the site administrator
+    approves, and a proposed rule changes nothing about detection until it is approved.
+    """
+
+    __tablename__ = "detection_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    site_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("sites.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    zone: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    # What the rule does, as JSON: classes, thresholds, hours. Kept opaque here so the rule
+    # engine can grow without a migration per option.
+    definition: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="proposed", nullable=False)
+    proposed_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    proposed_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    approved_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    rejected_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('proposed', 'approved', 'rejected')",
+            name="ck_detection_rules_status",
+        ),
+    )
+
+
+class ApprovalRequest(Base):
+    """Two people for one action.
+
+    The request records what would happen and who asked. It does nothing until a different
+    account with the approval capability accepts it, and it expires so a forgotten request
+    cannot be approved weeks later against a changed world.
+    """
+
+    __tablename__ = "approval_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    action: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    target_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    target_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    site_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    payload: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    requested_by: Mapped[int] = mapped_column(Integer, nullable=False)
+    requested_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    decided_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'rejected', 'expired')",
+            name="ck_approval_requests_status",
+        ),
+    )
+
+
+class RetentionSetting(Base):
+    """How long evidence is kept, per site, with the installation default when no row exists.
+
+    The default is three years and evidence is sealed for seven: the record cannot be deleted
+    or shortened by one person, which is why changing it goes through the approval table.
+    """
+
+    __tablename__ = "retention_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    site_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("sites.id", ondelete="CASCADE"), nullable=True, unique=True
+    )
+    evidence_days: Mapped[int] = mapped_column(Integer, default=1095, nullable=False)
+    violations_days: Mapped[int] = mapped_column(Integer, default=1095, nullable=False)
+    evidence_locked_days: Mapped[int] = mapped_column(Integer, default=2555, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utc_now, onupdate=utc_now, nullable=False
+    )
+    updated_by: Mapped[int | None] = mapped_column(Integer, nullable=True)

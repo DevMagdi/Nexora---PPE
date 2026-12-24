@@ -23,6 +23,8 @@ export interface RoleOption {
   description_ar?: string | null
   /** The server's own answer to "may an administrator hand this role out". */
   assignable?: boolean
+  /** Seniority from the permission table; the screen orders and compares by this. */
+  level?: number
 }
 export type RangeKey = "24h" | "7d"
 export type TabKey =
@@ -40,6 +42,23 @@ export type CameraSourceType = "dvr" | "rtsp" | "rtsps" | "http_mjpeg" | "hls" |
 export type ConnectionStatus =
   "starting" | "running" | "retrying" | "stopped" | "completed" | "error"
 export type RuleKey = "helmet" | "vest" | "gloves" | "boots" | "goggles"
+
+/** One signed-in device, as the session list shows it. */
+export interface AccountSession {
+  id: string
+  created_at: string
+  last_seen_at: string
+  user_agent: string | null
+  current: boolean
+}
+
+export interface LoginResponse {
+  authenticated: boolean
+  must_change_password: boolean
+  totp_setup_required?: boolean
+  totp_secret?: string | null
+  totp_provisioning_uri?: string | null
+}
 
 export interface MeResponse {
   id: number
@@ -137,6 +156,26 @@ export interface ZoneWindowInput {
   end: string | null
 }
 
+/**
+ * A vest colour the detector knows. The server validates the same list; an unknown name is
+ * refused there, so a typo in a request cannot silently arm a zone with no colour.
+ */
+export type VestColour =
+  | "blue"
+  | "navy"
+  | "hi_vis_yellow"
+  | "yellow"
+  | "lime"
+  | "green"
+  | "orange"
+  | "red"
+  | "brown"
+  | "purple"
+  | "pink"
+  | "white"
+  | "grey"
+  | "black"
+
 export interface CameraZone {
   id: number
   camera_id: number
@@ -146,6 +185,10 @@ export interface CameraZone {
   is_enabled: boolean
   /** Null for a work or ignore zone, and for a restricted zone armed round the clock. */
   window: ZoneWindow | null
+  /** The vest colour that passes this zone. Null on a work or ignore zone. */
+  vest_colour: VestColour | null
+  /** How far the measured hue may sit from that colour. Null means the colour's default. */
+  vest_tolerance_degrees: number | null
 }
 export interface CameraSourceFields {
   source_uri?: string

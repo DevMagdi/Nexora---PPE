@@ -23,6 +23,7 @@ class RecordingManager:
 
     def __init__(self) -> None:
         self.calls: list[dict] = []
+        self.zone_calls: list[tuple] = []
         self.last_error = None
 
     async def start_camera(
@@ -38,6 +39,11 @@ class RecordingManager:
             }
         )
         return True
+
+    def set_zones(self, camera_id, zones):
+        # The route hands the worker the stored zones after a start; kept apart from the start
+        # calls so a test can still count them.
+        self.zone_calls.append((camera_id, zones))
 
     def get_last_error(self, camera_id):
         return None

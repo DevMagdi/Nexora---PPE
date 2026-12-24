@@ -68,7 +68,10 @@ async def test_the_openable_uri_still_carries_the_credentials(test_client, db_se
 
     assert camera.source_uri == "rtsp://192.168.10.20:554/live"
     assert SECRET in effective_source_uri(camera)
-    assert decrypt_credentials(camera.source_credentials_enc) == ("operator", SECRET)
+    assert decrypt_credentials(camera.source_credentials_enc, camera_id=camera.id) == (
+        "operator",
+        SECRET,
+    )
 
 
 async def test_editing_the_uri_keeps_the_stored_password(test_client, db_session, key):
@@ -84,7 +87,10 @@ async def test_editing_the_uri_keeps_the_stored_password(test_client, db_session
     camera = await db_session.get(Camera, camera_id)
     await db_session.refresh(camera)
     assert camera.source_uri == "rtsp://192.168.10.20:554/hallway"
-    assert decrypt_credentials(camera.source_credentials_enc) == ("operator", SECRET)
+    assert decrypt_credentials(camera.source_credentials_enc, camera_id=camera.id) == (
+        "operator",
+        SECRET,
+    )
 
 
 async def test_clearing_credentials_removes_them(test_client, db_session, key):
@@ -157,6 +163,37 @@ async def test_a_row_that_cannot_be_decrypted_fails_only_that_camera(tmp_path, m
 
 def test_the_credential_error_never_quotes_the_value(key):
     with pytest.raises(CredentialError) as excinfo:
-        decrypt_credentials("v1:bm90LWEtcmVhbC12YWx1ZQ==")
+        decrypt_credentials("v1:bm90LWEtcmVhbC12YWx1ZQ==", camera_id=1)
 
     assert "bm90" not in str(excinfo.value)
+
+
+async def test_a_credential_copied_to_another_camera_does_not_open(test_client, db_session, key):
+    """The binding the row carries, proved through the path the worker uses to open a camera."""
+    first = (await test_client.post("/api/v1/cameras", json=PAYLOAD)).json()
+    second = (
+        await test_client.post(
+            "/api/v1/cameras",
+            json={
+                **PAYLOAD,
+                "name": "Dock camera",
+                "source_uri": "rtsp://192.168.10.21:554/live",
+            },
+        )
+    ).json()
+
+    stolen = (
+        await db_session.execute(
+            text("SELECT source_credentials_enc FROM cameras WHERE id = :id"),
+            {"id": first["id"]},
+        )
+    ).scalar_one()
+    await db_session.execute(
+        text("UPDATE cameras SET source_credentials_enc = :enc WHERE id = :id"),
+        {"enc": stolen, "id": second["id"]},
+    )
+    await db_session.commit()
+
+    row = await db_session.get(Camera, second["id"])
+    with pytest.raises(CredentialError):
+        effective_source_uri(row)

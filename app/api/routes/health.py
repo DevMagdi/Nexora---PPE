@@ -42,15 +42,14 @@ async def ready(request: Request):
     manager: CameraManager | None = getattr(request.app.state, "camera_manager", None)
     cameras = manager.health_snapshot() if manager is not None else None
 
-    body = {
-        "status": "ok" if database_ok and cameras is not None else "unavailable",
-        "database": "ok" if database_ok else "unavailable",
-        "camera_manager": "ok" if cameras is not None else "unavailable",
-        "cameras": cameras,
-    }
-    if not database_ok or cameras is None:
-        return JSONResponse(status_code=503, content=body)
-    return body
+    # The public answer is one word: whether the process can serve. The detail - which
+    # dependency is down, how many workers are alive - is an installation's business, not
+    # something an unauthenticated caller should be able to read, so it lives behind the
+    # authenticated metrics endpoint.
+    healthy = database_ok and cameras is not None
+    if not healthy:
+        return JSONResponse(status_code=503, content={"status": "unavailable"})
+    return {"status": "ok"}
 
 
 @router.get("/metrics/prometheus")

@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.auth import create_access_token
 from app.db.models import Camera, Site, User
+from tests.support import session_token
 
 
 async def _camera_with_embedded_credentials(db: AsyncSession) -> Camera:
@@ -34,12 +34,8 @@ async def _camera_with_embedded_credentials(db: AsyncSession) -> Camera:
     return camera
 
 
-def _headers(user: User) -> dict[str, str]:
-    return {
-        "Authorization": (
-            f"Bearer {create_access_token(str(user.id), token_version=user.token_version)}"
-        )
-    }
+async def _headers(db, user: User) -> dict[str, str]:
+    return {"Authorization": f"Bearer {await session_token(db, user)}"}
 
 
 async def test_no_role_is_shown_credentials_in_a_camera_address(test_client, db_session) -> None:
@@ -71,7 +67,7 @@ async def test_a_read_only_account_gets_the_same_redacted_address(test_client, d
     await db_session.commit()
     await db_session.refresh(hse)
 
-    response = await test_client.get("/api/v1/cameras", headers=_headers(hse))
+    response = await test_client.get("/api/v1/cameras", headers=await _headers(db_session, hse))
     assert response.status_code == 200, response.text
     shown = response.json()[0]["source_uri"]
     assert "sup3r-secret" not in shown and "@" not in shown

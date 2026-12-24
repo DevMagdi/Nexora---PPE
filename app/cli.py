@@ -111,7 +111,7 @@ async def _create_user(username: str, role: str, site_id: int | None = None) -> 
         )
         db.add(user)
         await db.flush()
-        add_audit_event(
+        await add_audit_event(
             db,
             "user.created_from_cli",
             target_type="user",
@@ -140,7 +140,7 @@ async def _reset_password(username: str) -> str:
         user.failed_login_attempts = 0
         user.last_failed_login_at = None
         user.locked_until = None
-        add_audit_event(
+        await add_audit_event(
             db,
             "user.password_reset_from_cli",
             target_type="user",
@@ -160,10 +160,18 @@ async def _disable_user(username: str) -> None:
         user = result.scalar_one_or_none()
         if user is None:
             raise ValueError("User not found")
-        if user.role == "admin" and user.is_active:
+        from app.core.roles import LEGACY_ROLE_ALIASES, PLATFORM_ADMIN
+
+        # The last administrator is protected by what the role means, not by the string it was
+        # written with: after the catalogue widened, an installation whose admins are stored as
+        # platform_admin would otherwise lose its only one without a word.
+        admin_names = (PLATFORM_ADMIN,) + tuple(
+            old for old, new_role in LEGACY_ROLE_ALIASES.items() if new_role == PLATFORM_ADMIN
+        )
+        if user.role in admin_names and user.is_active:
             active_admins = await db.execute(
                 select(func.count(User.id)).where(
-                    User.role == "admin",
+                    User.role.in_(admin_names),
                     User.is_active.is_(True),
                     User.id != user.id,
                 )
@@ -174,7 +182,7 @@ async def _disable_user(username: str) -> None:
                 )
         user.is_active = False
         user.token_version += 1
-        add_audit_event(
+        await add_audit_event(
             db,
             "user.disabled_from_cli",
             target_type="user",

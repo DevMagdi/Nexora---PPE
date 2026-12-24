@@ -15,11 +15,9 @@ async def test_ready_reports_database_and_workers(test_client):
     r = await test_client.get("/api/v1/ready")
 
     assert r.status_code == 200
-    body = r.json()
-    assert body["status"] == "ok"
-    assert body["database"] == "ok"
-    assert body["camera_manager"] == "ok"
-    assert body["cameras"]["workers"] == 0
+    # One word: whether the process can serve. Which dependency is down, and how the workers
+    # are doing, is an installation's business and lives behind authenticated metrics.
+    assert r.json() == {"status": "ok"}
 
 
 async def test_ready_fails_when_the_database_does_not_answer(test_client, monkeypatch):
@@ -37,9 +35,7 @@ async def test_ready_fails_when_the_database_does_not_answer(test_client, monkey
     r = await test_client.get("/api/v1/ready")
 
     assert r.status_code == 503
-    body = r.json()
-    assert body["status"] == "unavailable"
-    assert body["database"] == "unavailable"
+    assert r.json() == {"status": "unavailable"}
     # no connection strings, paths or driver detail leaks out of a probe
     assert "gone" not in r.text
 
@@ -50,7 +46,7 @@ async def test_ready_is_anonymous_so_a_probe_can_call_it(anon_client):
     # A container probe has no login. It must never be told "unauthorized": the
     # answer is about state (200 ready, 503 not ready), not about credentials.
     assert r.status_code in (200, 503)
-    assert "database" in r.json()
+    assert set(r.json()) == {"status"}
 
 
 async def test_health_stays_a_plain_liveness_probe(test_client):

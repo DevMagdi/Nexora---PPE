@@ -12,11 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import apply_site_scope
 from app.core.alert_sounds import EXTRA_ALERT_TYPES
-from app.core.auth import get_current_user, require_capability
+from app.core.auth import require_capability
 from app.core.config import settings
 from app.core.ppe import PPE_CLASSES
-from app.core.rate_limit import get_client_ip
-from app.db.audit import add_audit_event, hash_identifier
+from app.core.rate_limit import enforce_heavy_limit, get_client_ip
+from app.db.audit import add_audit_event, hash_identifier, record_read_event
 from app.db.models import Camera, User, Violation, utc_now
 from app.db.session import get_db
 from app.schemas.violation import ViolationListResponse, ViolationResponse
@@ -89,7 +89,7 @@ async def list_violations(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_capability("view_violations")),
 ):
     q = select(Violation).join(Camera, Camera.id == Violation.camera_id)
     q = q.order_by(Violation.timestamp.desc(), Violation.id.desc())
@@ -110,6 +110,7 @@ async def list_violations(
 
 @router.get("/export")
 async def export_violations(
+    request: Request,
     camera_id: int | None = Query(None, gt=0),
     site_id: int | None = Query(None, gt=0),
     event_status: Literal["all", "open", "resolved"] = Query("all", alias="status"),
@@ -117,7 +118,7 @@ async def export_violations(
     from_dt: datetime | None = Query(None, alias="from"),
     to_dt: datetime | None = Query(None, alias="to"),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_capability("export_data")),
 ):
     q = select(Violation).join(Camera, Camera.id == Violation.camera_id)
     q = q.order_by(Violation.timestamp.desc(), Violation.id.desc())
@@ -133,6 +134,7 @@ async def export_violations(
                 "Narrow the date range or add a site or camera filter."
             ),
         )
+    await enforce_heavy_limit("violations.export", user.id, limit=10)
     violations = (await db.execute(q)).scalars().all()
 
     output = io.StringIO()
@@ -162,6 +164,23 @@ async def export_violations(
                 _spreadsheet_safe(violation.frame_path or ""),
             ]
         )
+
+    # An export is a copy of the record leaving the building; it is written down who took it.
+    await record_read_event(
+        "violations.exported",
+        db,
+        actor_user_id=user.id,
+        target_type="violation",
+        target_id=None,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={
+            "rows": len(violations),
+            "camera_id": camera_id,
+            "site_id": site_id,
+            "status": event_status,
+            "violation_type": violation_type,
+        },
+    )
 
     output.seek(0)
     return StreamingResponse(
@@ -193,7 +212,7 @@ async def _get_scoped_violation(violation_id: int, db: AsyncSession, user: User)
 async def get_violation(
     violation_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_capability("view_violations")),
 ):
     return _to_response(await _get_scoped_violation(violation_id, db, user))
 
@@ -208,7 +227,7 @@ async def resolve_violation(
     violation = await _get_scoped_violation(violation_id, db, user)
     if violation.resolved_at is None:
         violation.resolved_at = utc_now()
-        add_audit_event(
+        await add_audit_event(
             db,
             "violation.resolved",
             actor_user_id=user.id,

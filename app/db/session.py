@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncGenerator
+from pathlib import Path
 
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -36,18 +37,63 @@ AsyncSessionLocal = async_sessionmaker(
 )
 
 
+def migration_database_url() -> str:
+    """The URL migrations run as: the migration role when one is configured.
+
+    The serving role reads and writes rows; the migration role owns the schema. Splitting them
+    means the process that answers requests cannot drop the table it is reading.
+    """
+    return settings.MIGRATION_DATABASE_URL or settings.DATABASE_URL
+
+
+def to_sync_url(url: str) -> str:
+    """Alembic needs a synchronous driver for the same database."""
+    if url.startswith("sqlite+aiosqlite"):
+        return url.replace("sqlite+aiosqlite", "sqlite", 1)
+    if url.startswith("postgresql+asyncpg"):
+        return url.replace("postgresql+asyncpg", "postgresql+psycopg2", 1)
+    if url.startswith("mssql+aioodbc"):
+        return url.replace("mssql+aioodbc", "mssql+pyodbc", 1)
+    return url
+
+
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
     async with AsyncSessionLocal() as session:
         yield session
 
 
 async def init_db() -> None:
-    """Verify tables after Alembic has applied versioned schema migrations.
+    """Verify the schema the migrations applied is the one this build expects.
 
-    create_all creates absent tables only; it never upgrades an existing schema.
-    Production startup must run upgrade_database before this helper.
+    The application no longer creates tables: a deployment applies the migrations with the
+    migration role, and the application's own role only reads and writes rows. A role that can
+    create a table can also drop one, which is not a right the serving process needs.
+
+    What this does instead is compare the version the database reports with the head this
+    build ships, and refuse to start when they differ. A container that boots against an old
+    schema and fails later on a missing column is worse than one that refuses to boot.
     """
-    from app.db.models import Base
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import text
 
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
+    config = Config(str(Path(__file__).resolve().parents[2] / "alembic.ini"))
+    expected = ScriptDirectory.from_config(config).get_current_head()
+    async with engine.connect() as conn:
+        try:
+            current = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar()
+        except Exception:
+            # A database with no version table has never been migrated. In production that is
+            # a refusal; in development and tests the schema comes from the models, and a
+            # refusal there would only make the local loop harder than the deployment.
+            if settings.APP_ENV == "prod":
+                raise RuntimeError(
+                    "the database has no migration history: run `alembic upgrade head` with "
+                    "the migration role before starting the application"
+                ) from None
+            return
+    if current != expected:
+        raise RuntimeError(
+            f"database schema is at {current or 'no revision'} but this build expects "
+            f"{expected}: run `alembic upgrade head` with the migration role before starting"
+        )

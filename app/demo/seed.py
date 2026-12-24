@@ -444,7 +444,7 @@ async def seed_demo(
             # that banner would be the product claiming a delivery it cannot make.
 
             batch = batch_id(plan.anchor)
-            add_audit_event(
+            await add_audit_event(
                 db,
                 DEMO_SEED_ACTION,
                 target_type="demo_seed",
@@ -520,7 +520,7 @@ async def purge_demo(
             )
         removed = await _delete_demo_rows(db, frames)
         if removed[0] or removed[5]:
-            add_audit_event(
+            await add_audit_event(
                 db,
                 DEMO_PURGE_ACTION,
                 target_type="demo_seed",

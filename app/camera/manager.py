@@ -232,6 +232,8 @@ class CameraManager:
                                 if getattr(row, "kind", "") == "restricted"
                                 else None
                             ),
+                            vest_colour=getattr(row, "vest_colour", None),
+                            vest_tolerance_degrees=getattr(row, "vest_tolerance_degrees", None),
                         )
                     )
         except Exception as exc:
@@ -1387,6 +1389,7 @@ class CameraManager:
                             entry.zones,
                             frame.shape[1],
                             frame.shape[0],
+                            frame=frame,
                         ),
                     ),
                 ]

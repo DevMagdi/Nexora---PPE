@@ -62,6 +62,10 @@ class Zone:
     # When a restricted zone is armed. None means round the clock, which is what a work or
     # ignore zone is by definition: neither has hours.
     window: ZoneWindow | None = None
+    # The vest colour this restricted area allows, and how far from it still counts as that
+    # colour. None means the authorisation layer is off for this zone.
+    vest_colour: str | None = None
+    vest_tolerance_degrees: int | None = None
 
     def __post_init__(self) -> None:
         if self.kind not in ZONE_KINDS:
@@ -70,6 +74,8 @@ class Zone:
             )
         if self.window is not None and self.kind != RESTRICTED_ZONE:
             raise ValueError("Only a restricted zone carries a window of hours")
+        if self.vest_colour is not None and self.kind != RESTRICTED_ZONE:
+            raise ValueError("Only a restricted zone carries a vest colour")
 
 
 def normalize_polygon(points: Iterable[Sequence[float]]) -> Polygon:

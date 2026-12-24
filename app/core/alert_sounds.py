@@ -62,6 +62,14 @@ DEFAULT_ALERT_SOUNDS: dict[str, str] = {
     # Entry into a restricted area is the one alert where somebody is somewhere they must not
     # be: it gets the loudest built-in sound rather than sharing one with a PPE rule.
     "restricted_zone": "alarm",
+    # An authorised entry is recorded, not shouted: the quiet chime, and an operator who
+    # wants silence can mute this type alone in the sound settings.
+    "restricted_zone_authorized": "chime",
+    # The four verdicts of one zone are the sounds an operator must never confuse with each
+    # other, so they hold four different built-in sounds even though the catalogue is shared
+    # with the PPE rules.
+    "restricted_zone_unauthorized": "siren",
+    "restricted_zone_undetermined": "pulse",
     "NO-Hardhat": "siren",
     "NO-Safety Vest": "chime",
     "NO-Gloves": "beep",
@@ -88,6 +96,12 @@ EXTRA_ALERT_TYPES: dict[str, tuple[str, str]] = {
     # A restricted zone (app/core/restricted.py): any person inside it is the event, whatever
     # they are wearing. It is not a PPE class, so it is named here and nowhere else.
     "restricted_zone": ("دخول منطقة محظورة", "Restricted area entry"),
+    "restricted_zone_authorized": ("دخول شخص مصرح", "Authorised entry"),
+    "restricted_zone_unauthorized": ("دخول شخص غير مصرح", "Unauthorised entry"),
+    "restricted_zone_undetermined": (
+        "دخول — تعذّر تحديد التصريح",
+        "Entry, authorisation undetermined",
+    ),
 }
 
 SCOPES = ("default", "site", "camera")

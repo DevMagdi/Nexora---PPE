@@ -5,6 +5,7 @@ import os
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from alembic import command
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.alerts.channels import assert_delivery_configured, delivery_state
+from app.core import csrf
 from app.core.auth import ensure_jwt_secret_strength, get_current_user_media
 from app.core.config import settings
 from app.core.logging import configure_root_logger, get_logger
@@ -39,7 +41,8 @@ def _upgrade_database_sync() -> None:
     except Exception as exc:
         # Surface missing DB drivers / bad URLs as an actionable message instead
         # of a raw SQLAlchemy traceback (e.g. MSSQL without aioodbc/pyodbc).
-        raise RuntimeError(database_startup_hint(settings.DATABASE_URL, exc)) from exc
+        hint_url = settings.MIGRATION_DATABASE_URL or settings.DATABASE_URL
+        raise RuntimeError(database_startup_hint(hint_url, exc)) from exc
 
 
 async def upgrade_database() -> None:
@@ -185,6 +188,35 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Shutdown complete")
 
 
+# One evidence-view row per person and file per minute: enough to answer who looked, not
+# enough for a page of thumbnails to become a page of audit rows.
+_EVIDENCE_AUDIT_WINDOW = timedelta(minutes=1)
+_evidence_audit_seen: dict[tuple[int, str], datetime] = {}
+
+
+async def _record_evidence_view(db, request: Request, user: User, path: str) -> None:
+    from app.core.rate_limit import get_client_ip
+    from app.db.audit import hash_identifier, record_read_event
+
+    now = datetime.now(UTC)
+    key = (user.id, path)
+    last = _evidence_audit_seen.get(key)
+    if last is not None and now - last < _EVIDENCE_AUDIT_WINDOW:
+        return
+    _evidence_audit_seen[key] = now
+    if len(_evidence_audit_seen) > 5000:
+        _evidence_audit_seen.clear()
+    await record_read_event(
+        "evidence.viewed",
+        db,
+        actor_user_id=user.id,
+        target_type="frame",
+        target_id=path,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={"path": request.url.path},
+    )
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Mantik Industrial PPE API",
@@ -231,6 +263,14 @@ def create_app() -> FastAPI:
         ):
             return JSONResponse(status_code=400, content={"detail": "HTTPS is required"})
 
+        # Every request that changes something carries the double-submit token, in every
+        # environment: a check that only runs in production is a check nobody has tested.
+        if csrf.needs_check(request) and not csrf.verify(request):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "CSRF token missing or invalid"},
+            )
+
         origin = request.headers.get("origin")
         if (
             settings.APP_ENV == "prod"
@@ -241,6 +281,10 @@ def create_app() -> FastAPI:
             return JSONResponse(status_code=403, content={"detail": "Untrusted request origin"})
 
         response = await call_next(request)
+        if not request.cookies.get(csrf.CSRF_COOKIE):
+            # First response of a session hands the page its token. The page reads it and
+            # sends it back in the header on the next write.
+            csrf.set_csrf_cookie(response, request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         if settings.APP_ENV != "dev":
             response.headers["X-Frame-Options"] = "DENY"
@@ -282,7 +326,9 @@ def create_app() -> FastAPI:
     from app.api.routes.cameras import router as cameras_router
     from app.api.routes.health import router as health_router
     from app.api.routes.meta import router as meta_router
+    from app.api.routes.provider_access import router as provider_access_router
     from app.api.routes.reports import router as reports_router
+    from app.api.routes.retention import router as retention_router
     from app.api.routes.stream import router as stream_router
     from app.api.routes.violations import router as violations_router
 
@@ -296,12 +342,15 @@ def create_app() -> FastAPI:
     app.include_router(violations_router, prefix="/api/v1")
     app.include_router(reports_router, prefix="/api/v1")
     app.include_router(stream_router, prefix="/api/v1")
+    app.include_router(provider_access_router, prefix="/api/v1")
+    app.include_router(retention_router, prefix="/api/v1")
 
     os.makedirs(settings.FRAMES_DIR, exist_ok=True)
 
     @app.get("/frames/{file_path:path}", tags=["frames"])
     async def get_violation_frame(
         file_path: str,
+        request: Request,
         user: User = Depends(get_current_user_media),
         db: AsyncSession = Depends(get_db),
     ):
@@ -325,6 +374,11 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="Frame not found") from None
         if not resolved.is_file():
             raise HTTPException(status_code=404, detail="Frame not found")
+
+        # Looking at the evidence is part of the record: an investigation asks who saw the
+        # picture, not only who resolved the violation. Throttled per person and file so a
+        # gallery of thumbnails does not write a row per tile.
+        await _record_evidence_view(db, request, user, normalized)
 
         return FileResponse(
             resolved,

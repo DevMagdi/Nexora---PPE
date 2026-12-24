@@ -98,3 +98,44 @@ async def test_zone_mode_is_switchable_and_validated(test_client, db_session) ->
         f"/api/v1/cameras/{camera.id}/zone-mode", json={"zone_mode": "sometimes"}
     )
     assert rejected.status_code == 422
+
+
+async def test_a_vest_colour_change_is_audited_with_both_values(test_client, db_session) -> None:
+    """Whoever may change the colour that opens a restricted zone must be answerable for it.
+
+    The audit row has to say what the colour was as well as what it became: "changed the
+    colour" without the old value cannot answer the question an incident asks.
+    """
+    from sqlalchemy import select
+
+    from app.db.models import AuditLog
+
+    camera = await _camera(db_session)
+    created = await test_client.post(
+        f"/api/v1/cameras/{camera.id}/zones",
+        json={
+            "name": "غرفة الكاشير",
+            "kind": "restricted",
+            "polygon": [[0.1, 0.2], [0.6, 0.2], [0.6, 0.9], [0.1, 0.9]],
+            "vest_colour": "blue",
+            "vest_tolerance_degrees": 18,
+        },
+    )
+    assert created.status_code == 201, created.text
+    zone_id = created.json()["id"]
+
+    updated = await test_client.patch(
+        f"/api/v1/cameras/{camera.id}/zones/{zone_id}",
+        json={"vest_colour": "hi_vis_yellow", "vest_tolerance_degrees": 8},
+    )
+    assert updated.status_code == 200, updated.text
+
+    rows = (
+        (await db_session.execute(select(AuditLog).where(AuditLog.action == "camera_zone_update")))
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1
+    changed = rows[0].details["changed"]
+    assert changed["vest_colour"] == {"from": "blue", "to": "hi_vis_yellow"}
+    assert changed["vest_tolerance_degrees"] == {"from": 18, "to": 8}

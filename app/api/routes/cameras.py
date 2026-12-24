@@ -33,7 +33,7 @@ from app.core.zone_windows import ALWAYS, HOURS, describe, format_clock, window_
 from app.core.zones import Zone, normalize_polygon, zone_conflicts
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import Camera, CameraZone, Site, User
-from app.db.secret_box import encrypt_credentials
+from app.db.secret_box import credentials_are_bound, decrypt_credentials, encrypt_credentials
 from app.db.session import get_db
 from app.schemas.camera import (
     CameraCreate,
@@ -48,6 +48,11 @@ from app.schemas.camera import (
 )
 
 router = APIRouter(prefix="/cameras", tags=["cameras"])
+
+# What a source edit decided about the stored credential pair: ("set", (user, password)),
+# ("keep", None) or ("clear", None). Encryption needs the row id, which a create only has
+# after its first flush, so the decision travels out of the builder unencrypted.
+CREDENTIALS = "_credentials"
 logger = get_logger(__name__)
 
 
@@ -244,7 +249,7 @@ def _source_values(body: CameraCreate | CameraUpdate, existing: Camera | None = 
     uri, credential_user, credential_password = split_uri_credentials(uri)
     onvif = validate_onvif_device_uri(onvif, kind) if network else None
     if credential_user or credential_password:
-        credentials_enc = encrypt_credentials(credential_user, credential_password)
+        credentials = ("set", (credential_user, credential_password))
     elif (
         existing is not None
         and not changed_type
@@ -256,13 +261,13 @@ def _source_values(body: CameraCreate | CameraUpdate, existing: Camera | None = 
         # Editing the path of the same camera must not silently drop the stored
         # password. A different host or port does not inherit it: a credential is
         # never sent to a device it was not entered for.
-        credentials_enc = existing.source_credentials_enc
+        credentials = ("keep", None)
     else:
-        credentials_enc = None
+        credentials = ("clear", None)
     return {
         "source_type": kind,
         "source_uri": uri,
-        "source_credentials_enc": credentials_enc,
+        CREDENTIALS: credentials,
         "device_index": index if kind == "usb" else None,
         "auth_mode": auth_mode,
         "onvif_device_uri": onvif,
@@ -270,12 +275,30 @@ def _source_values(body: CameraCreate | CameraUpdate, existing: Camera | None = 
     }
 
 
-async def _validate_site(db: AsyncSession, site_id: int | None) -> None:
+async def _validate_site(
+    db: AsyncSession, site_id: int | None, user: User, *, creating: bool
+) -> int | None:
+    """Resolve the site a camera write belongs to, and refuse anything outside the account's own.
+
+    A scoped account may only write cameras on its own site. A create that names no site is
+    bound to the account's site instead of being left unscoped, because an unscoped camera is
+    visible to every site; a later attempt to move a camera off the account's site, including
+    to no site at all, is refused rather than reinterpreted.
+    """
+    if user.site_id is not None:
+        if site_id is not None and site_id != user.site_id:
+            raise HTTPException(status_code=403, detail="Camera belongs to another site")
+        if site_id is None and not creating:
+            raise HTTPException(status_code=403, detail="Camera belongs to another site")
+        if await db.get(Site, user.site_id) is None:
+            raise HTTPException(status_code=422, detail="Industrial site not found")
+        return user.site_id
     if site_id is not None and await db.get(Site, site_id) is None:
         raise HTTPException(status_code=422, detail="Industrial site not found")
+    return site_id
 
 
-def _audit(
+async def _audit(
     request: Request,
     db: AsyncSession,
     action: str,
@@ -286,7 +309,7 @@ def _audit(
     details = {"site_id": camera.site_id, "source_type": camera.source_type}
     if changed_fields:
         details["changed_fields"] = changed_fields
-    add_audit_event(
+    await add_audit_event(
         db,
         action,
         actor_user_id=user.id,
@@ -326,22 +349,28 @@ async def create_camera(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("manage_cameras")),
 ):
-    await _validate_site(db, body.site_id)
+    site_id = await _validate_site(db, body.site_id, user, creating=True)
     try:
         source_values = _source_values(body)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    credential_action, credential_pair = source_values.pop(CREDENTIALS)
 
     enabled = sanitize_enabled_classes(body.enabled_classes)
     cam = Camera(
         name=body.name.strip(),
         **source_values,
-        site_id=body.site_id,
+        site_id=site_id,
         enabled_classes=enabled,
     )
     db.add(cam)
     await db.flush()
-    _audit(request, db, "camera.created", user, cam)
+    if credential_action == "set":
+        cam.source_credentials_enc = encrypt_credentials(
+            credential_pair[0], credential_pair[1], camera_id=cam.id
+        )
+        await db.flush()
+    await _audit(request, db, "camera.created", user, cam)
     await db.commit()
     await db.refresh(cam)
 
@@ -384,8 +413,7 @@ async def update_camera(
 
     changes: list[str] = []
     if "site_id" in body.model_fields_set:
-        await _validate_site(db, body.site_id)
-        cam.site_id = body.site_id
+        cam.site_id = await _validate_site(db, body.site_id, user, creating=False)
         changes.append("site_id")
     if body.name is not None:
         cam.name = body.name.strip()
@@ -396,8 +424,20 @@ async def update_camera(
             values = _source_values(body, cam)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
+        credential_action, credential_pair = values.pop(CREDENTIALS)
         for field, value in values.items():
             setattr(cam, field, value)
+        if credential_action == "set":
+            cam.source_credentials_enc = encrypt_credentials(
+                credential_pair[0], credential_pair[1], camera_id=cam.id
+            )
+        elif credential_action == "clear":
+            cam.source_credentials_enc = None
+        elif cam.source_credentials_enc and not credentials_are_bound(cam.source_credentials_enc):
+            # Kept, but written before values were sealed to a row: rebind it now that the
+            # camera id is known, so a later copy of this row cannot open on another camera.
+            username, password = decrypt_credentials(cam.source_credentials_enc, camera_id=cam.id)
+            cam.source_credentials_enc = encrypt_credentials(username, password, camera_id=cam.id)
         changes.extend(sorted(source_changes))
     if body.enabled_classes is not None:
         cam.enabled_classes = sanitize_enabled_classes(body.enabled_classes)
@@ -409,7 +449,7 @@ async def update_camera(
         cam.is_active = False
         cam.last_error = None
     # Record field names only; a changed source URI may contain camera credentials.
-    _audit(request, db, "camera.updated", user, cam, changed_fields=changes)
+    await _audit(request, db, "camera.updated", user, cam, changed_fields=changes)
     await db.commit()
     await db.refresh(cam)
 
@@ -432,7 +472,7 @@ async def delete_camera(
 
     manager: CameraManager = get_camera_manager(request)
     await manager.stop_camera(camera_id)
-    _audit(request, db, "camera.deleted", user, cam)
+    await _audit(request, db, "camera.deleted", user, cam)
     await db.delete(cam)
     await db.commit()
 
@@ -501,7 +541,7 @@ async def start_camera(
         await db.commit()
         raise HTTPException(status_code=400, detail=cam.last_error)
 
-    _audit(request, db, "camera.started", user, cam)
+    await _audit(request, db, "camera.started", user, cam)
     await db.commit()
     return {"status": "started", "camera_id": camera_id}
 
@@ -522,7 +562,7 @@ async def stop_camera(
     await manager.stop_camera(camera_id)
     cam.is_active = False
     cam.last_error = None
-    _audit(request, db, "camera.stopped", user, cam)
+    await _audit(request, db, "camera.stopped", user, cam)
     await db.commit()
     return {"status": "stopped", "camera_id": camera_id}
 
@@ -563,6 +603,8 @@ def _zone_response(zone: CameraZone) -> ZoneResponse:
         polygon=zone.polygon,
         is_enabled=zone.is_enabled,
         window=_window_response(zone),
+        vest_colour=zone.vest_colour,
+        vest_tolerance_degrees=zone.vest_tolerance_degrees,
     )
 
 
@@ -610,6 +652,8 @@ async def _push_zones(db: AsyncSession, camera_id: int, request: Request) -> Non
                 polygon=normalize_polygon(row.polygon),
                 name=row.name,
                 window=window_from_row(row) if row.kind == "restricted" else None,
+                vest_colour=getattr(row, "vest_colour", None),
+                vest_tolerance_degrees=getattr(row, "vest_tolerance_degrees", None),
             )
             for row in rows
         ]
@@ -661,7 +705,7 @@ async def create_zone(
     payload: ZoneCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_capability("manage_cameras")),
+    user: User = Depends(require_capability("manage_zones")),
 ):
     await _zone_camera(db, camera_id, user)
     polygon = normalize_polygon(payload.polygon)
@@ -671,10 +715,12 @@ async def create_zone(
         kind=payload.kind,
         polygon=[list(point) for point in polygon],
         is_enabled=payload.is_enabled,
+        vest_colour=payload.vest_colour,
+        vest_tolerance_degrees=payload.vest_tolerance_degrees,
         **_stored_window(payload.window),
     )
     db.add(zone)
-    add_audit_event(
+    await add_audit_event(
         db,
         "camera_zone_create",
         actor_user_id=user.id,
@@ -685,6 +731,8 @@ async def create_zone(
             "kind": payload.kind,
             "zone": payload.name,
             "window": _stored_window(payload.window)["window_mode"],
+            "vest_colour": payload.vest_colour,
+            "vest_tolerance_degrees": payload.vest_tolerance_degrees,
         },
     )
     await db.commit()
@@ -699,14 +747,14 @@ async def delete_zone(
     zone_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_capability("manage_cameras")),
+    user: User = Depends(require_capability("manage_zones")),
 ):
     await _zone_camera(db, camera_id, user)
     zone = await db.get(CameraZone, zone_id)
     if zone is None or zone.camera_id != camera_id:
         raise HTTPException(status_code=404, detail="Zone not found")
     await db.delete(zone)
-    add_audit_event(
+    await add_audit_event(
         db,
         "camera_zone_delete",
         actor_user_id=user.id,
@@ -727,20 +775,39 @@ async def update_zone(
     payload: ZoneUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_capability("manage_cameras")),
+    user: User = Depends(require_capability("manage_zones")),
 ):
     """Rename a zone, arm or disarm it, or change the hours a restricted zone is armed for."""
     await _zone_camera(db, camera_id, user)
     zone = await db.get(CameraZone, zone_id)
     if zone is None or zone.camera_id != camera_id:
         raise HTTPException(status_code=404, detail="Zone not found")
-    changes: dict = {}
+    # The audit row carries the old and the new value of everything this request changes:
+    # whoever may change the colour of the vest that opens the lock has to be answerable for
+    # what it was before.
+    before = {
+        "name": zone.name,
+        "is_enabled": zone.is_enabled,
+        "vest_colour": zone.vest_colour,
+        "vest_tolerance_degrees": zone.vest_tolerance_degrees,
+        "window_mode": zone.window_mode,
+        "window_days": list(zone.window_days or []),
+        "window_start": zone.window_start,
+        "window_end": zone.window_end,
+    }
     if payload.name is not None:
         zone.name = payload.name
-        changes["name"] = payload.name
     if payload.is_enabled is not None:
         zone.is_enabled = payload.is_enabled
-        changes["is_enabled"] = payload.is_enabled
+    if payload.vest_colour is not None or payload.vest_tolerance_degrees is not None:
+        if zone.kind != "restricted":
+            raise HTTPException(
+                status_code=422, detail="Only a restricted zone carries a vest colour"
+            )
+        if payload.vest_colour is not None:
+            zone.vest_colour = payload.vest_colour
+        if payload.vest_tolerance_degrees is not None:
+            zone.vest_tolerance_degrees = payload.vest_tolerance_degrees
     if payload.window is not None:
         if zone.kind != "restricted":
             raise HTTPException(
@@ -748,15 +815,25 @@ async def update_zone(
             )
         for column, value in _stored_window(payload.window).items():
             setattr(zone, column, value)
-        changes["window"] = _stored_window(payload.window)["window_mode"]
-    add_audit_event(
+    after = {
+        "name": zone.name,
+        "is_enabled": zone.is_enabled,
+        "vest_colour": zone.vest_colour,
+        "vest_tolerance_degrees": zone.vest_tolerance_degrees,
+        "window_mode": zone.window_mode,
+        "window_days": list(zone.window_days or []),
+        "window_start": zone.window_start,
+        "window_end": zone.window_end,
+    }
+    changed = {k: {"from": before[k], "to": after[k]} for k in after if before[k] != after[k]}
+    await add_audit_event(
         db,
         "camera_zone_update",
         actor_user_id=user.id,
         target_type="camera",
         target_id=camera_id,
         ip_hash=hash_identifier(get_client_ip(request)),
-        details={"zone_id": zone_id, **changes},
+        details={"zone_id": zone_id, "zone": zone.name, "changed": changed},
     )
     await db.commit()
     await db.refresh(zone)
@@ -770,11 +847,11 @@ async def set_zone_mode(
     payload: ZoneModeUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_capability("manage_cameras")),
+    user: User = Depends(require_capability("manage_zones")),
 ):
     cam = await _zone_camera(db, camera_id, user)
     cam.zone_mode = payload.zone_mode
-    add_audit_event(
+    await add_audit_event(
         db,
         "camera_zone_mode",
         actor_user_id=user.id,
@@ -795,7 +872,7 @@ async def set_zone_gate_mode(
     payload: ZoneGateUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_capability("manage_cameras")),
+    user: User = Depends(require_capability("manage_zones")),
 ):
     """Choose what this camera does with a PPE box that has no person to anchor it to.
 
@@ -805,7 +882,7 @@ async def set_zone_gate_mode(
     """
     cam = await _zone_camera(db, camera_id, user)
     cam.zone_gate_mode = payload.zone_gate_mode
-    add_audit_event(
+    await add_audit_event(
         db,
         "camera_zone_gate_mode",
         actor_user_id=user.id,

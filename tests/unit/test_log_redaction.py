@@ -238,3 +238,20 @@ def test_numeric_arguments_still_format() -> None:
     rendered = record.getMessage()
     assert TOKEN not in rendered
     assert rendered.startswith("cam=3 score=0.89 ")
+
+
+def test_a_stored_failure_is_redacted_before_it_is_saved():
+    """The alert log is read by people and copied into reports, so it gets the same redaction.
+
+    A handler's own error text can carry a bot URL, a token or camera credentials; storing it
+    raw would put a secret in a table that is exported and read.
+    """
+    from app.alerts.dispatcher import redact
+
+    stored = redact(
+        "POST https://api.telegram.org/bot123456:AAH-secret-token/sendMessage failed; "
+        "rtsp://operator:Hunter2@10.0.0.5/live refused"
+    )
+    assert "AAH-secret-token" not in stored
+    assert "Hunter2" not in stored
+    assert "telegram.org" in stored

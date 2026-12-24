@@ -17,11 +17,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_camera_manager
 from app.api.routes.cameras import _to_response, _validate_site
 from app.camera.source_security import validate_file_uri
-from app.core.auth import require_roles
+from app.core.auth import require_capability
 from app.core.config import settings
 from app.core.frame_annotator import annotate_frame
 from app.core.postprocess import resolve_ppe_conflicts
 from app.core.ppe import display_classes, sanitize_enabled_classes
+from app.core.rate_limit import enforce_heavy_limit
 from app.db.audit import add_audit_event
 from app.db.models import Camera, User
 from app.db.session import get_db
@@ -76,8 +77,9 @@ async def infer_image(
     request: Request,
     file: UploadFile = File(...),
     enabled_classes: str = Form(default="helmet,vest"),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
+    await enforce_heavy_limit("inference.image", user.id, limit=60)
     raw_rules = (await request.form()).get("enabled_classes")
     rules = _rules(raw_rules if isinstance(raw_rules, str) else enabled_classes)
     data = await _image_bytes(file)
@@ -157,11 +159,11 @@ async def upload_video(
     site_id: int | None = Form(default=None, gt=0),
     enabled_classes: str = Form(default="helmet,vest"),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     raw_rules = (await request.form()).get("enabled_classes")
     rules = _rules(raw_rules if isinstance(raw_rules, str) else enabled_classes)
-    await _validate_site(db, site_id)
+    site_id = await _validate_site(db, site_id, user, creating=True)
     if not name.strip():
         raise HTTPException(status_code=422, detail="Video source name is required")
     suffix = Path(file.filename or "").suffix.lower()
@@ -205,7 +207,7 @@ async def upload_video(
         )
         db.add(camera)
         await db.flush()
-        add_audit_event(
+        await add_audit_event(
             db,
             "camera.video_uploaded",
             actor_user_id=user.id,

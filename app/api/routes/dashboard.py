@@ -8,7 +8,7 @@ from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import apply_site_scope, get_camera_manager
-from app.core.auth import get_current_user
+from app.core.auth import require_capability
 from app.db.models import Camera, Site, User, Violation, utc_now
 from app.db.session import get_db
 
@@ -21,7 +21,7 @@ async def dashboard(
     range_key: Literal["24h", "7d"] = Query(default="24h", alias="range"),
     site_id: int | None = Query(default=None, gt=0),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_capability("view_violations")),
 ):
     now = utc_now()
     step = timedelta(hours=1) if range_key == "24h" else timedelta(days=1)

@@ -4,10 +4,11 @@ from fastapi import APIRouter, Depends, Request
 
 from app.camera.dvr import VENDORS
 from app.camera.types import SOURCE_TYPES
-from app.core.auth import get_current_user
+from app.core.auth import get_current_user, require_roles
 from app.core.config import settings
 from app.core.model_status import capability_report, identity
 from app.core.postprocess import NEAR_TIE_MARGIN, NEGATIVE_CLEAR_MARGIN
+from app.core.roles import permission_table
 from app.db.models import User
 
 router = APIRouter(prefix="/meta", tags=["industrial configuration"])
@@ -19,7 +20,12 @@ def ppe_classes(request: Request, user: User = Depends(get_current_user)):
 
 
 @router.get("/system")
-def system_meta(request: Request, user: User = Depends(get_current_user)):
+def system_meta(request: Request, user: User = Depends(require_roles("admin", "supervisor"))):
+    """The installation's own shape - checkpoint, confidence, capability matrix.
+
+    Administrator and supervisor only: it names the model the site runs and what it can and
+    cannot raise, which is operational information about the installation rather than
+    something every viewer needs."""
     detector = getattr(request.app.state, "detector", None)
     classes = capability_report(detector)
     model = identity(detector)
@@ -77,3 +83,14 @@ def system_meta(request: Request, user: User = Depends(get_current_user)):
         else [],
         "onvif_mode": "metadata_only",
     }
+
+
+@router.get("/permissions")
+async def permissions(user: User = Depends(get_current_user)):
+    """The permission table the console renders from.
+
+    One source: the roles, their labels, the scope each one needs, their level, and the
+    capabilities each one holds. The console builds its screens from this, so a role cannot
+    appear in the interface that the server does not enforce.
+    """
+    return permission_table()

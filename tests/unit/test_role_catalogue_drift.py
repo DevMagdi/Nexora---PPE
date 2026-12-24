@@ -95,7 +95,13 @@ def test_the_migration_chain_lands_the_same_roles(tmp_path):
     completed = subprocess.run(
         [sys.executable, "-m", "alembic", "upgrade", "head"],
         cwd=root,
-        env={**os.environ, "DATABASE_URL": f"sqlite:///{database}"},
+        # DATABASE_URL is the async URL the app runs on; alembic converts it to a sync
+        # driver itself, so a bare sqlite:// here is not the shape the app accepts.
+        env={
+            **os.environ,
+            "DATABASE_URL": f"sqlite+aiosqlite:///{database}",
+            "MIGRATION_DATABASE_URL": "",
+        },
         capture_output=True,
         text=True,
         timeout=300,

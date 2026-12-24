@@ -1,5 +1,6 @@
 import axios from "axios"
 import type {
+  AccountSession,
   AlertFailureSummary,
   AlertSoundEntry,
   AlertSoundPayload,
@@ -19,6 +20,7 @@ import type {
   UserAccount,
   Violation,
   ZoneKind,
+  VestColour,
   CameraZone,
   ZoneWindowInput,
   ViolationFilters,
@@ -26,6 +28,17 @@ import type {
 } from "@/types"
 
 export const api = axios.create({ baseURL: "/api/v1", timeout: 30_000, withCredentials: true })
+
+// Every write echoes the CSRF token the server handed this page. The cookie is readable by
+// our own scripts on purpose (the page has to send it back); another origin cannot read it.
+api.interceptors.request.use((config) => {
+  const method = (config.method ?? "get").toLowerCase()
+  if (["post", "put", "patch", "delete"].includes(method)) {
+    const match = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]*)/)
+    if (match?.[1]) config.headers.set("X-CSRF-Token", decodeURIComponent(match[1]))
+  }
+  return config
+})
 
 api.interceptors.response.use(
   (response) => response,
@@ -39,8 +52,24 @@ api.interceptors.response.use(
 export async function me(): Promise<MeResponse> {
   return (await api.get("/auth/me")).data
 }
-export async function login(username: string, password: string): Promise<LoginResponse> {
-  return (await api.post("/auth/login", new URLSearchParams({ username, password }))).data
+export async function login(
+  username: string,
+  password: string,
+  totpCode?: string,
+): Promise<LoginResponse> {
+  const body = new URLSearchParams({ username, password })
+  if (totpCode) body.set("totp_code", totpCode)
+  return (await api.post("/auth/login", body)).data
+}
+/** Confirm the authenticator an admin or supervisor was just given the seed for. */
+export async function enrolTotp(code: string): Promise<LoginResponse> {
+  return (await api.post("/auth/totp/enrol", { code })).data
+}
+export async function getSessions(): Promise<AccountSession[]> {
+  return (await api.get("/auth/sessions")).data
+}
+export async function revokeSession(id: string): Promise<void> {
+  await api.delete(`/auth/sessions/${id}`)
 }
 export async function logout(): Promise<void> {
   await api.post("/auth/logout")
@@ -94,6 +123,8 @@ export async function createCameraZone(
     kind: ZoneKind
     polygon: number[][]
     window?: ZoneWindowInput | null
+    vest_colour?: VestColour | null
+    vest_tolerance_degrees?: number | null
   },
 ): Promise<CameraZone> {
   return (await api.post(`/cameras/${id}/zones`, payload)).data
@@ -102,7 +133,13 @@ export async function createCameraZone(
 export async function updateCameraZone(
   id: number,
   zoneId: number,
-  payload: { name?: string; is_enabled?: boolean; window?: ZoneWindowInput | null },
+  payload: {
+    name?: string
+    is_enabled?: boolean
+    window?: ZoneWindowInput | null
+    vest_colour?: VestColour | null
+    vest_tolerance_degrees?: number | null
+  },
 ): Promise<CameraZone> {
   return (await api.patch(`/cameras/${id}/zones/${zoneId}`, payload)).data
 }

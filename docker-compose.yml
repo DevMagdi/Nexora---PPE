@@ -9,7 +9,11 @@ services:
       APP_ENV: prod
       LOG_LEVEL: INFO
       DB_SQL_ECHO: "false"
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Run scripts/setup_onprem.py first}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      # The serving role: rows only, no DDL. Migrations run as MIGRATION_DATABASE_URL.
+      # The serving role when one is configured, otherwise the single role the installer
+      # already wrote: an existing installation keeps starting.
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Run scripts/setup_onprem.py first}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}}
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
       CORS_ORIGINS: ${CORS_ORIGINS:?Run scripts/setup_onprem.py and set the HTTPS origin}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:?Run scripts/setup_onprem.py and set the HTTPS host}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:?Run scripts/setup_onprem.py to set the trusted Caddy address}
@@ -62,6 +66,17 @@ services:
       start_period: 180s
     security_opt:
       - no-new-privileges:true
+    # The process needs no Linux capability at all: it binds a high port, reads its mounts
+    # and talks to the database. Dropping the whole set means a compromise inside the
+    # container starts with nothing instead of with the defaults.
+    cap_drop:
+      - ALL
+    # An unattended month must not fill the host disk with one container's logs.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     networks:
       cameras:
         gw_priority: 100

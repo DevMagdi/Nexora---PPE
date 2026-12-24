@@ -72,7 +72,7 @@ def test_upgrade_encrypts_an_existing_plaintext_password(tmp_path, monkeypatch, 
     assert SECRET not in uri
     assert uri == "rtsp://192.168.10.20:554/live"
     assert SECRET not in (encrypted or "")
-    assert decrypt_credentials(encrypted) == ("operator", SECRET)
+    assert decrypt_credentials(encrypted, camera_id=1) == ("operator", SECRET)
 
 
 def test_upgrade_refuses_to_run_without_a_key(tmp_path, monkeypatch):
@@ -113,4 +113,4 @@ def test_an_upgraded_database_upgrades_again_without_touching_the_secret(
         ).fetchone()
     engine.dispose()
     assert SECRET not in uri
-    assert decrypt_credentials(encrypted) == ("operator", SECRET)
+    assert decrypt_credentials(encrypted, camera_id=1) == ("operator", SECRET)
