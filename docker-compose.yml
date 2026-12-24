@@ -62,6 +62,17 @@ services:
       start_period: 180s
     security_opt:
       - no-new-privileges:true
+    # The process needs no Linux capability at all: it binds a high port, reads its mounts
+    # and talks to the database. Dropping the whole set means a compromise inside the
+    # container starts with nothing instead of with the defaults.
+    cap_drop:
+      - ALL
+    # An unattended month must not fill the host disk with one container's logs.
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     networks:
       cameras:
         gw_priority: 100
