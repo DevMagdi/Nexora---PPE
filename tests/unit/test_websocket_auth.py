@@ -1,20 +1,47 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
 
 from app.api.routes import stream
 from app.core.auth import create_access_token, media_cookie_name
-from app.db.models import Camera, User
+from app.db.models import Camera, User, UserSession
+
+
+def media_user(**overrides):
+    """A live media credential's account: a role that carries view_live, and a session row.
+
+    The stream asks for the capability the permission table publishes and for the session that
+    minted the token, so a fixture without either is not a valid account any more.
+    """
+    values = {
+        "id": 1,
+        "is_active": True,
+        "must_change_password": False,
+        "token_version": 0,
+        "site_id": None,
+        "zone": None,
+        "role": "viewer",
+    }
+    values.update(overrides)
+    return SimpleNamespace(**values)
+
+
+def session_row(user_id=1, session_id="sess-1", revoked_at=None, expires_at=None):
+    return SimpleNamespace(
+        id=session_id, user_id=user_id, revoked_at=revoked_at, expires_at=expires_at, kind="access"
+    )
 
 
 class FakeDB:
-    def __init__(self, user, camera, events):
+    def __init__(self, user, camera, events, session=None):
         self.user = user
         self.camera = camera
         self.events = events
+        self.session = session if session is not None else session_row(user.id if user else 1)
 
     async def __aenter__(self):
         return self
@@ -28,6 +55,8 @@ class FakeDB:
             return self.user
         if model is Camera:
             return self.camera
+        if model is UserSession:
+            return self.session
         return None
 
 
@@ -97,29 +126,32 @@ class RevokingWebSocket(FakeWebSocket):
 
 
 async def test_active_media_session_detects_revocation_and_deactivation(monkeypatch):
-    user = SimpleNamespace(
-        id=1,
-        is_active=True,
-        must_change_password=False,
-        token_version=3,
-        site_id=None,
-    )
+    user = media_user(token_version=3)
     fake_db = FakeDB(user, None, [])
     monkeypatch.setattr(stream, "AsyncSessionLocal", lambda: fake_db)
 
-    assert await stream._media_session_is_current(user.id, 3) is True
+    assert await stream._media_session_is_current(user.id, 3, "sess-1") is True
     user.token_version += 1
-    assert await stream._media_session_is_current(user.id, 3) is False
+    assert await stream._media_session_is_current(user.id, 3, "sess-1") is False
     user.token_version = 3
     user.is_active = False
-    assert await stream._media_session_is_current(user.id, 3) is False
+    assert await stream._media_session_is_current(user.id, 3, "sess-1") is False
+    user.is_active = True
+
+    # A revoked session ends the stream even though the account and token version are fine.
+    fake_db.session = session_row(revoked_at=datetime.now(UTC).replace(tzinfo=None))
+    assert await stream._media_session_is_current(user.id, 3, "sess-1") is False
+    # So does a session that belongs to somebody else.
+    fake_db.session = session_row(user_id=99)
+    assert await stream._media_session_is_current(user.id, 3, "sess-1") is False
+    # And a missing session row, which is what a token minted before sessions existed looks like.
+    fake_db.session = None
+    assert await stream._media_session_is_current(user.id, 3, "sess-1") is False
 
 
 @pytest.mark.parametrize("token", ["", "not-a-jwt"])
 async def test_websocket_rejects_missing_or_invalid_media_cookie_before_accept(monkeypatch, token):
-    user = SimpleNamespace(
-        id=1, is_active=True, must_change_password=False, token_version=0, site_id=None
-    )
+    user = media_user(is_active=True)
     camera = SimpleNamespace(id=5, site_id=None)
     events = []
     manager = FakeManager(events, [True])
@@ -146,14 +178,12 @@ async def test_websocket_rejects_cross_origin_before_authentication():
 
 
 async def test_websocket_accepts_same_origin_dashboard_served_by_backend(monkeypatch):
-    user = SimpleNamespace(
-        id=1, is_active=True, must_change_password=False, token_version=0, site_id=None
-    )
+    user = media_user(is_active=True)
     camera = SimpleNamespace(id=5, site_id=None)
     events = []
     manager = FakeManager(events, [True, False])
     monkeypatch.setattr(stream, "AsyncSessionLocal", lambda: FakeDB(user, camera, events))
-    token = create_access_token("1", token_type="media", token_version=0)
+    token = create_access_token("1", token_type="media", token_version=0, session_id="sess-1")
     socket = FakeWebSocket(
         origin="http://localhost:8000",
         host="localhost:8000",
@@ -170,15 +200,13 @@ async def test_websocket_accepts_same_origin_dashboard_served_by_backend(monkeyp
 
 
 async def test_websocket_rejects_disabled_user_before_accept(monkeypatch):
-    user = SimpleNamespace(
-        id=1, is_active=False, must_change_password=False, token_version=0, site_id=None
-    )
+    user = media_user(is_active=False)
     camera = SimpleNamespace(id=5, site_id=None)
     events = []
     manager = FakeManager(events, [True])
     fake_db = FakeDB(user, camera, events)
     monkeypatch.setattr(stream, "AsyncSessionLocal", lambda: fake_db)
-    token = create_access_token("1", token_type="media", token_version=0)
+    token = create_access_token("1", token_type="media", token_version=0, session_id="sess-1")
     socket = FakeWebSocket(cookies={media_cookie_name(): token}, events=events, manager=manager)
 
     await stream.websocket_stream(socket, 5)
@@ -188,15 +216,13 @@ async def test_websocket_rejects_disabled_user_before_accept(monkeypatch):
 
 
 async def test_websocket_accepts_only_after_all_auth_checks(monkeypatch):
-    user = SimpleNamespace(
-        id=1, is_active=True, must_change_password=False, token_version=0, site_id=None
-    )
+    user = media_user(is_active=True)
     camera = SimpleNamespace(id=5, site_id=None)
     events = []
     manager = FakeManager(events, [True, False])
     fake_db = FakeDB(user, camera, events)
     monkeypatch.setattr(stream, "AsyncSessionLocal", lambda: fake_db)
-    token = create_access_token("1", token_type="media", token_version=0)
+    token = create_access_token("1", token_type="media", token_version=0, session_id="sess-1")
     socket = FakeWebSocket(cookies={media_cookie_name(): token}, events=events, manager=manager)
 
     await stream.websocket_stream(socket, 5)
@@ -207,16 +233,14 @@ async def test_websocket_accepts_only_after_all_auth_checks(monkeypatch):
 
 
 async def test_active_websocket_closes_after_session_revocation(monkeypatch):
-    user = SimpleNamespace(
-        id=1, is_active=True, must_change_password=False, token_version=0, site_id=None
-    )
+    user = media_user(is_active=True)
     camera = SimpleNamespace(id=5, site_id=None)
     events = []
     manager = FakeManager(events, [True, True])
     fake_db = FakeDB(user, camera, events)
     monkeypatch.setattr(stream, "AsyncSessionLocal", lambda: fake_db)
     monkeypatch.setattr(stream, "MEDIA_SESSION_REVALIDATE_SECONDS", 0)
-    token = create_access_token("1", token_type="media", token_version=0)
+    token = create_access_token("1", token_type="media", token_version=0, session_id="sess-1")
     socket = RevokingWebSocket(
         user=user,
         cookies={media_cookie_name(): token},
@@ -229,3 +253,26 @@ async def test_active_websocket_closes_after_session_revocation(monkeypatch):
     assert socket.accepted is True
     assert socket.close_events == [(1008, "Media session revoked")]
     assert "manager:unsubscribe" in events
+
+
+async def test_websocket_refuses_a_role_without_view_live(monkeypatch):
+    """A live stream is the view_live capability, not "is signed in".
+
+    contractor_user carries view_violations and nothing else; before this check it could open
+    any camera in its own site.
+    """
+    user = media_user(role="contractor_user", site_id=2, zone="A")
+    camera = SimpleNamespace(id=5, site_id=2)
+    events = []
+    manager = FakeManager(events, [True])
+    monkeypatch.setattr(stream, "AsyncSessionLocal", lambda: FakeDB(user, camera, events))
+    token = create_access_token(
+        "1", token_type="media", token_version=0, session_id="sess-1"
+    )
+    socket = FakeWebSocket(cookies={media_cookie_name(): token}, events=events, manager=manager)
+
+    await stream.websocket_stream(socket, 5)
+
+    assert socket.accepted is False
+    assert socket.close_events[0][1] == "Invalid session or camera"
+    assert "manager:is_running" not in events
