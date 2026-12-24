@@ -23,7 +23,8 @@ from sqlalchemy import select
 
 from app.core.auth import hash_password
 from app.core.config import settings
-from app.db.models import Site, User
+from app.db.models import Site, User, utc_now
+from app.db.secret_box import encrypt_text
 from app.db.session import AsyncSessionLocal
 
 SITE_NAME = "مصنع اختبار حقيقي"
@@ -32,6 +33,12 @@ ADMIN_ID = 1
 SUPERVISOR_USERNAME = "line.supervisor"
 # The literal `users-real.spec.ts` signs in with, so it is a fixture, not a secret.
 SUPERVISOR_PASSWORD = "LineSupervisor!2026"
+
+# The two accounts the specs sign in as can arm zones and change the vest colour, so they
+# need a second factor. In a test stack the seed gives them one it knows, so the specs can
+# compute the code instead of a human reading a phone: a fixed base32 seed, confirmed, and
+# printed in the output for anything that needs it. Never use this value outside CI.
+SERVING_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 SUPERVISOR_ID = 2
 
 
@@ -69,6 +76,9 @@ async def main() -> int:
         admin.site_id = None
         admin.is_active = True
         admin.must_change_password = False
+        admin.totp_secret_enc = encrypt_text(SERVING_TOTP_SECRET)
+        admin.totp_confirmed_at = utc_now()
+        admin.totp_last_counter = None
 
         supervisor = await _user(session, SUPERVISOR_USERNAME)
         if supervisor is None:
@@ -80,6 +90,9 @@ async def main() -> int:
         supervisor.site_id = None
         supervisor.is_active = True
         supervisor.must_change_password = False
+        supervisor.totp_secret_enc = encrypt_text(SERVING_TOTP_SECRET)
+        supervisor.totp_confirmed_at = utc_now()
+        supervisor.totp_last_counter = None
 
         await session.commit()
         await session.refresh(admin)
@@ -99,6 +112,7 @@ async def main() -> int:
             json.dumps(
                 {
                     "site": SITE_NAME,
+                    "totp_secret": SERVING_TOTP_SECRET,
                     "users": [
                         {"id": admin.id, "username": admin.username, "role": admin.role},
                         {

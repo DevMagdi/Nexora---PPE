@@ -1,5 +1,7 @@
 import { expect, test } from "@playwright/test"
 
+import { totpCode } from "./totp.mjs"
+
 /**
  * These run against the real FastAPI backend and its real database, not a fixture.
  * PLAYWRIGHT_BASE_URL points at the served stack (the deployed app, or a Vite dev server a
@@ -120,7 +122,7 @@ test("creating an account writes a real row that survives a reload and can sign 
 
   // The credentials the screen showed are a real login, not a row the mock agreed to.
   const fresh = await page.request.post("/api/v1/auth/login", {
-    form: { username, password },
+    form: { username, password, totp_code: totpCode() },
   })
   expect(fresh.status()).toBe(200)
   expect((await fresh.json()).must_change_password).toBe(true)
@@ -154,7 +156,11 @@ test("a real 403 for a supervisor, and the console does not offer the screen", a
 }) => {
   const supervisor = await browser.newContext()
   const response = await supervisor.request.post("/api/v1/auth/login", {
-    form: { username: "line.supervisor", password: "LineSupervisor!2026" },
+    form: {
+      username: "line.supervisor",
+      password: "LineSupervisor!2026",
+      totp_code: totpCode(),
+    },
   })
   expect(response.status()).toBe(200)
   const refused = await supervisor.request.patch("/api/v1/auth/users/1", {
