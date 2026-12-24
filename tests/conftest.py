@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.core.auth import create_access_token, hash_password, media_cookie_name  # noqa: E402
 from app.db.models import Base, User  # noqa: E402
 from app.db.session import get_db  # noqa: E402
+from tests.support import open_session  # noqa: E402
 
 # The suite's database. SQLite by default, PostgreSQL when TEST_DATABASE_URL says so: the
 # deployment ships PostgreSQL, where a migration is a plain ALTER instead of the table copy
@@ -142,9 +143,15 @@ async def test_client(db_session: AsyncSession, test_user: User):
     app.state.detector = mock_detector
     app.state.camera_manager = mock_manager
 
-    token = create_access_token(sub=str(test_user.id), token_version=test_user.token_version)
+    session_id = await open_session(db_session, test_user)
+    token = create_access_token(
+        sub=str(test_user.id), token_version=test_user.token_version, session_id=session_id
+    )
     media_token = create_access_token(
-        sub=str(test_user.id), token_type="media", token_version=test_user.token_version
+        sub=str(test_user.id),
+        token_type="media",
+        token_version=test_user.token_version,
+        session_id=session_id,
     )
     headers = {"Authorization": f"Bearer {token}"}
 

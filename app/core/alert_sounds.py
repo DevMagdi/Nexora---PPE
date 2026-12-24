@@ -65,7 +65,10 @@ DEFAULT_ALERT_SOUNDS: dict[str, str] = {
     # An authorised entry is recorded, not shouted: the quiet chime, and an operator who
     # wants silence can mute this type alone in the sound settings.
     "restricted_zone_authorized": "chime",
-    "restricted_zone_unauthorized": "alarm",
+    # The four verdicts of one zone are the sounds an operator must never confuse with each
+    # other, so they hold four different built-in sounds even though the catalogue is shared
+    # with the PPE rules.
+    "restricted_zone_unauthorized": "siren",
     "restricted_zone_undetermined": "pulse",
     "NO-Hardhat": "siren",
     "NO-Safety Vest": "chime",

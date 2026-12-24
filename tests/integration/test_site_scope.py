@@ -5,20 +5,18 @@ import io
 
 import pytest
 
-from app.core.auth import create_access_token, hash_password, media_cookie_name
+from app.core.auth import hash_password, media_cookie_name
 from app.core.config import settings
 from app.db.models import Camera, Site, User, Violation, utc_now
+from tests.support import auth_headers
 
 
-def _bearer(user: User) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {create_access_token(str(user.id), token_version=user.token_version)}"
-    }
+async def _bearer(db, user: User) -> dict[str, str]:
+    return await auth_headers(db, user)
 
 
-def _media_bearer(user: User) -> dict[str, str]:
-    token = create_access_token(str(user.id), token_type="media", token_version=user.token_version)
-    return {"Authorization": f"Bearer {token}"}
+async def _media_bearer(db, user: User) -> dict[str, str]:
+    return await auth_headers(db, user, token_type="media")
 
 
 async def _account(db, name: str, role: str, site_id: int | None = None) -> User:
@@ -94,7 +92,7 @@ async def test_scoped_viewer_gets_404_for_another_site_violation(
     test_client, db_session, two_sites
 ):
     viewer = await _account(db_session, "site-a-viewer", "viewer", two_sites["site_a"].id)
-    headers = _bearer(viewer)
+    headers = await _bearer(db_session, viewer)
 
     own = await test_client.get(
         f"/api/v1/violations/{two_sites['violation_a'].id}", headers=headers
@@ -114,7 +112,7 @@ async def test_scoped_supervisor_cannot_resolve_another_site_violation(
     supervisor = await _account(
         db_session, "site-a-supervisor", "supervisor", two_sites["site_a"].id
     )
-    headers = _bearer(supervisor)
+    headers = await _bearer(db_session, supervisor)
 
     own = await test_client.post(
         f"/api/v1/violations/{two_sites['violation_a'].id}/resolve", headers=headers
@@ -132,7 +130,7 @@ async def test_scoped_viewer_lists_and_exports_only_its_own_site(
     test_client, db_session, two_sites
 ):
     viewer = await _account(db_session, "site-a-lister", "viewer", two_sites["site_a"].id)
-    headers = _bearer(viewer)
+    headers = await _bearer(db_session, viewer)
 
     listing = await test_client.get("/api/v1/violations", headers=headers)
     assert listing.status_code == 200
@@ -163,7 +161,7 @@ async def test_evidence_image_follows_the_same_site_scope(
         (frame_dir / "evidence.jpg").write_bytes(b"\xff\xd8\xff\xd9")
 
     viewer = await _account(db_session, "site-a-media", "viewer", two_sites["site_a"].id)
-    headers = _media_bearer(viewer)
+    headers = await _media_bearer(db_session, viewer)
     # The shared client carries the administrator's media cookie, which would win over
     # the bearer media token this test needs to authenticate as the scoped viewer.
     test_client.cookies.delete(media_cookie_name())
@@ -183,7 +181,7 @@ async def test_evidence_image_follows_the_same_site_scope(
 
 async def test_unscoped_admin_still_sees_every_site(test_client, db_session, two_sites):
     admin = await _account(db_session, "global-admin", "admin", None)
-    headers = _bearer(admin)
+    headers = await _bearer(db_session, admin)
 
     listing = await test_client.get("/api/v1/violations", headers=headers)
     assert listing.status_code == 200
@@ -223,7 +221,7 @@ async def test_scoped_account_only_lists_and_reads_its_own_cameras(
     test_client, db_session, two_sites
 ):
     viewer = await _account(db_session, "camera-viewer", "viewer", two_sites["site_a"].id)
-    headers = _bearer(viewer)
+    headers = await _bearer(db_session, viewer)
 
     listed = await test_client.get("/api/v1/cameras", headers=headers)
     assert listed.status_code == 200
@@ -242,7 +240,7 @@ async def test_scoped_supervisor_cannot_operate_another_site_camera(
     supervisor = await _account(
         db_session, "camera-supervisor", "supervisor", two_sites["site_a"].id
     )
-    headers = _bearer(supervisor)
+    headers = await _bearer(db_session, supervisor)
     foreign_id = two_sites["camera_b"].id
 
     assert (
@@ -265,8 +263,12 @@ async def test_dashboard_counts_only_the_account_site(test_client, db_session, t
     viewer = await _account(db_session, "dash-viewer", "viewer", two_sites["site_a"].id)
     admin = await _account(db_session, "dash-admin", "admin", None)
 
-    scoped = await test_client.get("/api/v1/dashboard?range=24h", headers=_bearer(viewer))
-    global_view = await test_client.get("/api/v1/dashboard?range=24h", headers=_bearer(admin))
+    scoped = await test_client.get(
+        "/api/v1/dashboard?range=24h", headers=await _bearer(db_session, viewer)
+    )
+    global_view = await test_client.get(
+        "/api/v1/dashboard?range=24h", headers=await _bearer(db_session, admin)
+    )
     assert scoped.status_code == 200 and global_view.status_code == 200
 
     assert scoped.json()["total_cameras"] == 1
@@ -281,7 +283,7 @@ async def test_dashboard_counts_only_the_account_site(test_client, db_session, t
 
 async def test_stream_rejects_another_site_camera(test_client, db_session, two_sites):
     viewer = await _account(db_session, "stream-viewer", "viewer", two_sites["site_a"].id)
-    headers = _media_bearer(viewer)
+    headers = await _media_bearer(db_session, viewer)
     test_client.cookies.delete(media_cookie_name())
 
     foreign = await test_client.get(f"/api/v1/stream/{two_sites['camera_b'].id}", headers=headers)

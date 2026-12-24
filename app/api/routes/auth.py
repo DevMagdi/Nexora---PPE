@@ -545,9 +545,21 @@ async def change_password(
         target_type="user",
         target_id=user.id,
     )
+    # The device that changed the password keeps working, on a session of its own: the old
+    # session row is not reused, because its tokens are dead the moment the version moved.
+    session = await _open_session(db, request, user)
+    _audit(
+        db,
+        request,
+        "auth.session_opened",
+        actor_user_id=user.id,
+        target_type="user",
+        target_id=user.id,
+        details={"session_id": session.id, "reason": "password_changed"},
+    )
     await db.commit()
     await db.refresh(user)
-    set_session_cookies(response, user)
+    set_session_cookies(response, user, session.id)
     return LoginResponse(must_change_password=False)
 
 

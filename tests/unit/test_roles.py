@@ -69,8 +69,8 @@ async def test_a_contractor_account_without_a_site_is_refused(test_client, db_se
 async def test_an_hse_account_reads_reports_but_cannot_create_a_camera(
     test_client, db_session
 ) -> None:
-    from app.core.auth import create_access_token
     from app.db.models import Site, User
+    from tests.support import session_token
 
     site = Site(name="مصنع", kind="factory")
     db_session.add(site)
@@ -87,9 +87,7 @@ async def test_an_hse_account_reads_reports_but_cannot_create_a_camera(
     db_session.add(hse)
     await db_session.commit()
     await db_session.refresh(hse)
-    headers = {
-        "Authorization": f"Bearer {create_access_token(str(hse.id), token_version=hse.token_version)}"
-    }
+    headers = {"Authorization": f"Bearer {await session_token(db_session, hse)}"}
 
     report = await test_client.get(
         f"/api/v1/reports/shift?site_id={site.id}&day=2026-12-17&shift=morning", headers=headers
@@ -111,8 +109,8 @@ async def test_an_hse_account_reads_reports_but_cannot_create_a_camera(
 
 async def test_a_confined_account_is_not_told_about_other_plants(test_client, db_session) -> None:
     """The site picker is a list of names, and a name is information."""
-    from app.core.auth import create_access_token
     from app.db.models import Site, User
+    from tests.support import session_token
 
     mine = Site(name="مصنعي", kind="factory")
     other = Site(name="مصنع آخر", kind="factory")
@@ -132,11 +130,7 @@ async def test_a_confined_account_is_not_told_about_other_plants(test_client, db
     db_session.add(contractor)
     await db_session.commit()
     await db_session.refresh(contractor)
-    headers = {
-        "Authorization": (
-            f"Bearer {create_access_token(str(contractor.id), token_version=contractor.token_version)}"
-        )
-    }
+    headers = {"Authorization": (f"Bearer {await session_token(db_session, contractor)}")}
 
     response = await test_client.get("/api/v1/sites", headers=headers)
     assert response.status_code == 200, response.text

@@ -262,6 +262,12 @@ async def _check_session(db: AsyncSession, payload: dict, user: User) -> None:
 
     session_id = payload.get("sid")
     if not session_id:
+        # Every access or media token the product issues names its session: a token without
+        # one cannot be revoked, listed, or attributed to a device, so it is refused. The one
+        # exception is the enrolment token, which exists before any session does and reaches
+        # nothing but the enrolment endpoint.
+        if payload.get("token_type") != "totp_setup":
+            raise _unauthorized()
         return
     session = await db.get(UserSession, str(session_id))
     if session is None or session.user_id != user.id or session.revoked_at is not None:

@@ -136,9 +136,9 @@ async def test_an_account_confined_to_one_site_cannot_read_another(test_client, 
     await db_session.commit()
     await db_session.refresh(confined)
 
-    from app.core.auth import create_access_token
+    from tests.support import session_token
 
-    token = create_access_token(str(confined.id), token_version=confined.token_version)
+    token = await session_token(db_session, confined)
     headers = {"Authorization": f"Bearer {token}"}
 
     allowed = await test_client.get(

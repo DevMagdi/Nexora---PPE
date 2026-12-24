@@ -11,14 +11,13 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select
 
-from app.core.auth import create_access_token, hash_password
+from app.core.auth import hash_password
 from app.db.models import Camera, Site, User
+from tests.support import auth_headers
 
 
-def _bearer(user: User) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {create_access_token(str(user.id), token_version=user.token_version)}"
-    }
+async def _bearer(db, user: User) -> dict[str, str]:
+    return await auth_headers(db, user)
 
 
 async def _account(db, name: str, role: str, site_id: int | None = None) -> User:
@@ -53,7 +52,7 @@ async def test_create_on_another_site_is_refused(test_client, db_session, sites)
     supervisor = await _account(db_session, "iso-sup", "supervisor", sites["a"].id)
     response = await test_client.post(
         "/api/v1/cameras",
-        headers=_bearer(supervisor),
+        headers=await _bearer(db_session, supervisor),
         json={
             "name": "Gate B",
             "source_type": "rtsp",
@@ -72,7 +71,7 @@ async def test_create_without_a_site_is_bound_to_the_account_site(test_client, d
     supervisor = await _account(db_session, "iso-sup-2", "supervisor", sites["a"].id)
     response = await test_client.post(
         "/api/v1/cameras",
-        headers=_bearer(supervisor),
+        headers=await _bearer(db_session, supervisor),
         json={
             "name": "Gate A",
             "source_type": "rtsp",
@@ -89,7 +88,7 @@ async def test_update_to_no_site_is_refused(test_client, db_session, sites):
     supervisor = await _account(db_session, "iso-sup-3", "supervisor", sites["a"].id)
     created = await test_client.post(
         "/api/v1/cameras",
-        headers=_bearer(supervisor),
+        headers=await _bearer(db_session, supervisor),
         json={
             "name": "Gate A",
             "source_type": "rtsp",
@@ -102,7 +101,7 @@ async def test_update_to_no_site_is_refused(test_client, db_session, sites):
 
     response = await test_client.put(
         f"/api/v1/cameras/{camera_id}",
-        headers=_bearer(supervisor),
+        headers=await _bearer(db_session, supervisor),
         json={"site_id": None},
     )
     assert response.status_code == 403
@@ -119,7 +118,7 @@ async def test_update_to_another_site_is_refused(test_client, db_session, sites)
     supervisor = await _account(db_session, "iso-sup-4", "supervisor", sites["a"].id)
     created = await test_client.post(
         "/api/v1/cameras",
-        headers=_bearer(supervisor),
+        headers=await _bearer(db_session, supervisor),
         json={
             "name": "Gate A",
             "source_type": "rtsp",
@@ -131,7 +130,7 @@ async def test_update_to_another_site_is_refused(test_client, db_session, sites)
 
     response = await test_client.put(
         f"/api/v1/cameras/{camera_id}",
-        headers=_bearer(supervisor),
+        headers=await _bearer(db_session, supervisor),
         json={"site_id": sites["b"].id},
     )
     assert response.status_code == 403
@@ -145,7 +144,7 @@ async def test_video_upload_naming_another_site_is_refused(test_client, db_sessi
     supervisor = await _account(db_session, "iso-sup-5", "supervisor", sites["a"].id)
     response = await test_client.post(
         "/api/v1/inference/video",
-        headers=_bearer(supervisor),
+        headers=await _bearer(db_session, supervisor),
         data={"name": "Clip", "site_id": str(sites["b"].id)},
         files={"file": ("clip.mp4", b"not really a video", "video/mp4")},
     )
@@ -157,7 +156,7 @@ async def test_installation_admin_still_writes_any_site(test_client, db_session,
     admin = await _account(db_session, "iso-admin", "admin", None)
     response = await test_client.post(
         "/api/v1/cameras",
-        headers=_bearer(admin),
+        headers=await _bearer(db_session, admin),
         json={
             "name": "Gate B",
             "source_type": "rtsp",

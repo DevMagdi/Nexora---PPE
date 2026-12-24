@@ -160,7 +160,7 @@ async def test_the_api_lists_failures_with_their_reason_and_counts_them(
 
 
 async def test_a_confined_account_sees_only_its_own_sites_failures(test_client, db_session) -> None:
-    from app.core.auth import create_access_token
+    from tests.support import session_token
 
     _camera, violation = await _fixture_rows(db_session, "مصنعي")
     other_camera, other_violation = await _fixture_rows(db_session, "مصنع آخر")
@@ -218,9 +218,7 @@ async def test_a_confined_account_sees_only_its_own_sites_failures(test_client, 
     db_session.add(confined)
     await db_session.commit()
     await db_session.refresh(confined)
-    headers = {
-        "Authorization": f"Bearer {create_access_token(str(confined.id), token_version=confined.token_version)}"
-    }
+    headers = {"Authorization": f"Bearer {await session_token(db_session, confined)}"}
 
     response = await test_client.get("/api/v1/alerts/failures", headers=headers)
     assert response.status_code == 200, response.text
