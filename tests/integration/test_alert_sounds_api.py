@@ -361,3 +361,67 @@ async def test_every_change_is_audited(test_client, estate, db_session):
     assert details["sound"] == "chime"
     assert details["camera_id"] == estate["camera_a"].id
     assert updated[0].actor_user_id == estate["admin"].id
+
+
+async def test_only_an_administrator_touches_the_tenant_default(
+    test_client, estate, db_session
+) -> None:
+    """The sound every site starts from is an installation decision, not a shift one."""
+    supervisor = await _account(db_session, "sound-super", "supervisor")
+    response = await test_client.put(
+        "/api/v1/alert-sounds",
+        headers=await _bearer(db_session, supervisor),
+        json={"scope": "default", "alert_type": "NO-Hardhat", "sound": "beep", "enabled": True},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"] == "Only an administrator can change the tenant default"
+
+
+async def test_a_supervisor_can_change_a_sound_but_not_silence_it(
+    test_client, estate, db_session
+) -> None:
+    supervisor = await _account(db_session, "sound-super-2", "supervisor", estate["site_a"].id)
+    headers = await _bearer(db_session, supervisor)
+
+    changed = await test_client.put(
+        "/api/v1/alert-sounds",
+        headers=headers,
+        json={
+            "scope": "site",
+            "site_id": estate["site_a"].id,
+            "alert_type": "NO-Hardhat",
+            "sound": "beep",
+            "enabled": True,
+        },
+    )
+    assert changed.status_code == 200, changed.text
+
+    muted = await test_client.put(
+        "/api/v1/alert-sounds",
+        headers=headers,
+        json={
+            "scope": "site",
+            "site_id": estate["site_a"].id,
+            "alert_type": "NO-Hardhat",
+            "sound": "beep",
+            "enabled": False,
+        },
+    )
+    assert muted.status_code == 403
+    assert muted.json()["detail"] == "Only an administrator can silence an alert type"
+
+
+async def test_an_administrator_can_silence_an_alert_type(test_client, estate, db_session) -> None:
+    muted = await test_client.put(
+        "/api/v1/alert-sounds",
+        headers=await _bearer(db_session, estate["admin"]),
+        json={
+            "scope": "camera",
+            "camera_id": estate["camera_a"].id,
+            "alert_type": "NO-Gloves",
+            "sound": "beep",
+            "enabled": False,
+        },
+    )
+    assert muted.status_code == 200, muted.text
+    assert muted.json()["enabled"] is False
