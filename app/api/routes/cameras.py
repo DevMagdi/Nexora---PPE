@@ -705,7 +705,7 @@ async def create_zone(
     payload: ZoneCreate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_capability("manage_cameras")),
+    user: User = Depends(require_capability("manage_zones")),
 ):
     await _zone_camera(db, camera_id, user)
     polygon = normalize_polygon(payload.polygon)
@@ -747,7 +747,7 @@ async def delete_zone(
     zone_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_capability("manage_cameras")),
+    user: User = Depends(require_capability("manage_zones")),
 ):
     await _zone_camera(db, camera_id, user)
     zone = await db.get(CameraZone, zone_id)
@@ -775,7 +775,7 @@ async def update_zone(
     payload: ZoneUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_capability("manage_cameras")),
+    user: User = Depends(require_capability("manage_zones")),
 ):
     """Rename a zone, arm or disarm it, or change the hours a restricted zone is armed for."""
     await _zone_camera(db, camera_id, user)
@@ -847,7 +847,7 @@ async def set_zone_mode(
     payload: ZoneModeUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_capability("manage_cameras")),
+    user: User = Depends(require_capability("manage_zones")),
 ):
     cam = await _zone_camera(db, camera_id, user)
     cam.zone_mode = payload.zone_mode
@@ -872,7 +872,7 @@ async def set_zone_gate_mode(
     payload: ZoneGateUpdate,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_capability("manage_cameras")),
+    user: User = Depends(require_capability("manage_zones")),
 ):
     """Choose what this camera does with a PPE box that has no person to anchor it to.
 
