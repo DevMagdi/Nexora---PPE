@@ -207,7 +207,7 @@ async def upload_video(
         )
         db.add(camera)
         await db.flush()
-        add_audit_event(
+        await add_audit_event(
             db,
             "camera.video_uploaded",
             actor_user_id=user.id,

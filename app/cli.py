@@ -111,7 +111,7 @@ async def _create_user(username: str, role: str, site_id: int | None = None) -> 
         )
         db.add(user)
         await db.flush()
-        add_audit_event(
+        await add_audit_event(
             db,
             "user.created_from_cli",
             target_type="user",
@@ -140,7 +140,7 @@ async def _reset_password(username: str) -> str:
         user.failed_login_attempts = 0
         user.last_failed_login_at = None
         user.locked_until = None
-        add_audit_event(
+        await add_audit_event(
             db,
             "user.password_reset_from_cli",
             target_type="user",
@@ -174,7 +174,7 @@ async def _disable_user(username: str) -> None:
                 )
         user.is_active = False
         user.token_version += 1
-        add_audit_event(
+        await add_audit_event(
             db,
             "user.disabled_from_cli",
             target_type="user",

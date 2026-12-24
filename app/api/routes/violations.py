@@ -227,7 +227,7 @@ async def resolve_violation(
     violation = await _get_scoped_violation(violation_id, db, user)
     if violation.resolved_at is None:
         violation.resolved_at = utc_now()
-        add_audit_event(
+        await add_audit_event(
             db,
             "violation.resolved",
             actor_user_id=user.id,

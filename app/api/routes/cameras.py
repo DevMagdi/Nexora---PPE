@@ -293,7 +293,7 @@ async def _validate_site(
     return site_id
 
 
-def _audit(
+async def _audit(
     request: Request,
     db: AsyncSession,
     action: str,
@@ -304,7 +304,7 @@ def _audit(
     details = {"site_id": camera.site_id, "source_type": camera.source_type}
     if changed_fields:
         details["changed_fields"] = changed_fields
-    add_audit_event(
+    await add_audit_event(
         db,
         action,
         actor_user_id=user.id,
@@ -359,7 +359,7 @@ async def create_camera(
     )
     db.add(cam)
     await db.flush()
-    _audit(request, db, "camera.created", user, cam)
+    await _audit(request, db, "camera.created", user, cam)
     await db.commit()
     await db.refresh(cam)
 
@@ -426,7 +426,7 @@ async def update_camera(
         cam.is_active = False
         cam.last_error = None
     # Record field names only; a changed source URI may contain camera credentials.
-    _audit(request, db, "camera.updated", user, cam, changed_fields=changes)
+    await _audit(request, db, "camera.updated", user, cam, changed_fields=changes)
     await db.commit()
     await db.refresh(cam)
 
@@ -449,7 +449,7 @@ async def delete_camera(
 
     manager: CameraManager = get_camera_manager(request)
     await manager.stop_camera(camera_id)
-    _audit(request, db, "camera.deleted", user, cam)
+    await _audit(request, db, "camera.deleted", user, cam)
     await db.delete(cam)
     await db.commit()
 
@@ -518,7 +518,7 @@ async def start_camera(
         await db.commit()
         raise HTTPException(status_code=400, detail=cam.last_error)
 
-    _audit(request, db, "camera.started", user, cam)
+    await _audit(request, db, "camera.started", user, cam)
     await db.commit()
     return {"status": "started", "camera_id": camera_id}
 
@@ -539,7 +539,7 @@ async def stop_camera(
     await manager.stop_camera(camera_id)
     cam.is_active = False
     cam.last_error = None
-    _audit(request, db, "camera.stopped", user, cam)
+    await _audit(request, db, "camera.stopped", user, cam)
     await db.commit()
     return {"status": "stopped", "camera_id": camera_id}
 
@@ -697,7 +697,7 @@ async def create_zone(
         **_stored_window(payload.window),
     )
     db.add(zone)
-    add_audit_event(
+    await add_audit_event(
         db,
         "camera_zone_create",
         actor_user_id=user.id,
@@ -731,7 +731,7 @@ async def delete_zone(
     if zone is None or zone.camera_id != camera_id:
         raise HTTPException(status_code=404, detail="Zone not found")
     await db.delete(zone)
-    add_audit_event(
+    await add_audit_event(
         db,
         "camera_zone_delete",
         actor_user_id=user.id,
@@ -803,7 +803,7 @@ async def update_zone(
         "window_end": zone.window_end,
     }
     changed = {k: {"from": before[k], "to": after[k]} for k in after if before[k] != after[k]}
-    add_audit_event(
+    await add_audit_event(
         db,
         "camera_zone_update",
         actor_user_id=user.id,
@@ -828,7 +828,7 @@ async def set_zone_mode(
 ):
     cam = await _zone_camera(db, camera_id, user)
     cam.zone_mode = payload.zone_mode
-    add_audit_event(
+    await add_audit_event(
         db,
         "camera_zone_mode",
         actor_user_id=user.id,
@@ -859,7 +859,7 @@ async def set_zone_gate_mode(
     """
     cam = await _zone_camera(db, camera_id, user)
     cam.zone_gate_mode = payload.zone_gate_mode
-    add_audit_event(
+    await add_audit_event(
         db,
         "camera_zone_gate_mode",
         actor_user_id=user.id,

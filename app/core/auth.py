@@ -365,7 +365,7 @@ async def _record_denial(db: AsyncSession, request: Request, user: User, require
     _denial_audit_seen[key] = now
     if len(_denial_audit_seen) > 5000:  # bounded: this is a throttle, not a log
         _denial_audit_seen.clear()
-    add_audit_event(
+    await add_audit_event(
         db,
         "auth.denied",
         actor_user_id=user.id,

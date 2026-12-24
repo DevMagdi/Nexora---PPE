@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Walk the audit trail and report the first row that does not verify.
+
+    python scripts/verify_audit_chain.py
+
+Exits 0 when the trail is intact, 1 when it is not, and prints the row id and the reason so
+the answer is something to act on rather than "the trail is wrong".
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+
+from app.db.audit import verify_audit_chain
+from app.db.session import AsyncSessionLocal
+
+
+async def main() -> int:
+    async with AsyncSessionLocal() as session:
+        ok, bad_id, reason = await verify_audit_chain(session)
+    if ok:
+        print(f"audit chain: {reason}")
+        return 0
+    print(f"audit chain: BROKEN at row {bad_id}: {reason}", file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

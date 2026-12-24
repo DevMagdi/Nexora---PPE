@@ -100,9 +100,26 @@ class AuditLog(Base):
     target_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # The chain: this row's seal, and the seal of the row before it.
+    prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    entry_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime, default=utc_now, nullable=False, index=True
     )
+
+
+class AuditChainHead(Base):
+    """The one row every audit writer locks before appending.
+
+    Serialising on a database row is what keeps the chain from forking: two requests that
+    write at the same instant queue on this row, and each chains onto the other's entry.
+    """
+
+    __tablename__ = "audit_chain_head"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    last_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    last_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
 
 class Site(Base):

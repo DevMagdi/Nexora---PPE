@@ -105,7 +105,7 @@ def _generate_user_password(username: str) -> str:
     raise RuntimeError("Unable to generate a valid initial password")
 
 
-def _audit(
+async def _audit(
     db: AsyncSession,
     request: Request,
     action: str,
@@ -115,7 +115,7 @@ def _audit(
     target_id: str | int | None = None,
     details: dict | None = None,
 ) -> None:
-    add_audit_event(
+    await add_audit_event(
         db,
         action,
         actor_user_id=actor_user_id,
@@ -220,7 +220,7 @@ async def login(
     if user and user.locked_until and user.locked_until > now:
         # Keep locked-account and unknown-account failures externally indistinguishable.
         verify_password("invalid", DUMMY_PASSWORD_HASH)
-        _audit(
+        await _audit(
             db,
             request,
             "auth.login_failed",
@@ -257,7 +257,7 @@ async def login(
             if user.failed_login_attempts >= settings.LOGIN_LOCKOUT_ATTEMPTS:
                 user.locked_until = now + timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
                 user.failed_login_attempts = 0
-        _audit(
+        await _audit(
             db,
             request,
             "auth.login_failed",
@@ -285,7 +285,7 @@ async def login(
             user.failed_login_attempts = 0
             user.last_failed_login_at = None
             user.locked_until = None
-            _audit(
+            await _audit(
                 db,
                 request,
                 "auth.totp_setup_started",
@@ -334,7 +334,7 @@ async def login(
             if user.failed_login_attempts >= settings.LOGIN_LOCKOUT_ATTEMPTS:
                 user.locked_until = now + timedelta(minutes=settings.LOGIN_LOCKOUT_MINUTES)
                 user.failed_login_attempts = 0
-            _audit(
+            await _audit(
                 db,
                 request,
                 "auth.login_failed",
@@ -355,7 +355,7 @@ async def login(
     user.last_failed_login_at = None
     user.locked_until = None
     session = await _open_session(db, request, user)
-    _audit(
+    await _audit(
         db,
         request,
         "auth.login_succeeded",
@@ -384,7 +384,7 @@ async def logout(
         if session is not None and session.user_id == user.id and session.revoked_at is None:
             session.revoked_at = utc_now()
             session.revoked_reason = "logout"
-    _audit(
+    await _audit(
         db,
         request,
         "auth.logout",
@@ -428,7 +428,7 @@ async def enrol_totp(
         raise HTTPException(status_code=409, detail="Start the login again to get a new secret")
     matched = totp.verify(secret, body.code)
     if matched is None:
-        _audit(
+        await _audit(
             db,
             request,
             "auth.totp_enrol_failed",
@@ -449,7 +449,7 @@ async def enrol_totp(
             setup_session.revoked_at = utc_now()
             setup_session.revoked_reason = "enrolment_completed"
     session = await _open_session(db, request, user)
-    _audit(
+    await _audit(
         db,
         request,
         "auth.totp_enrolled",
@@ -509,7 +509,7 @@ async def revoke_session(
     if session.revoked_at is None:
         session.revoked_at = utc_now()
         session.revoked_reason = "revoked_by_user"
-        _audit(
+        await _audit(
             db,
             request,
             "auth.session_revoked",
@@ -544,7 +544,7 @@ async def change_password(
     user: User = Depends(get_authenticated_user),
 ):
     if not verify_password(body.current_password, user.password_hash):
-        _audit(
+        await _audit(
             db,
             request,
             "auth.password_change_failed",
@@ -571,7 +571,7 @@ async def change_password(
     user.failed_login_attempts = 0
     user.last_failed_login_at = None
     user.locked_until = None
-    _audit(
+    await _audit(
         db,
         request,
         "auth.password_changed",
@@ -582,7 +582,7 @@ async def change_password(
     # The device that changed the password keeps working, on a session of its own: the old
     # session row is not reused, because its tokens are dead the moment the version moved.
     session = await _open_session(db, request, user)
-    _audit(
+    await _audit(
         db,
         request,
         "auth.session_opened",
@@ -662,7 +662,7 @@ async def create_user(
     )
     db.add(user)
     await db.flush()
-    _audit(
+    await _audit(
         db,
         request,
         "user.created",
@@ -724,7 +724,7 @@ async def update_user(
 
     if changes:
         user.token_version += 1
-        _audit(
+        await _audit(
             db,
             request,
             "user.updated",
@@ -755,7 +755,7 @@ async def reset_user_password(
     user.failed_login_attempts = 0
     user.last_failed_login_at = None
     user.locked_until = None
-    _audit(
+    await _audit(
         db,
         request,
         "user.password_reset",

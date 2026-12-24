@@ -37,7 +37,7 @@ async def create_site(
     db.add(site)
     try:
         await db.flush()
-        add_audit_event(
+        await add_audit_event(
             db, "site.created", actor_user_id=user.id, target_type="site", target_id=site.id
         )
         await db.commit()
@@ -60,7 +60,7 @@ async def update_site(
         raise HTTPException(status_code=404, detail="Site not found")
     for key, value in body.model_dump().items():
         setattr(site, key, value)
-    add_audit_event(
+    await add_audit_event(
         db, "site.updated", actor_user_id=user.id, target_type="site", target_id=site.id
     )
     try:
@@ -88,7 +88,7 @@ async def delete_site(
         raise HTTPException(
             status_code=409, detail="Reassign this site's cameras before deleting it"
         )
-    add_audit_event(
+    await add_audit_event(
         db, "site.deleted", actor_user_id=user.id, target_type="site", target_id=site.id
     )
     try:

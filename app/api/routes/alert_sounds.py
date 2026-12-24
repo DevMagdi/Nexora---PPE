@@ -256,7 +256,7 @@ async def upsert_alert_sound(
     row.sound = body.sound
     row.enabled = body.enabled
     row.updated_by_user_id = user.id
-    add_audit_event(
+    await add_audit_event(
         db,
         "alert_sound.updated",
         actor_user_id=user.id,
@@ -315,7 +315,7 @@ async def clear_alert_sound(
     if not result.rowcount:
         await db.rollback()
         raise HTTPException(status_code=404, detail="No override at this scope")
-    add_audit_event(
+    await add_audit_event(
         db,
         "alert_sound.cleared",
         actor_user_id=user.id,

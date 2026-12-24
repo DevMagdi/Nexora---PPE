@@ -101,6 +101,10 @@ class Settings(BaseSettings):
     JWT_SECRET: str = Field(default_factory=lambda: secrets.token_urlsafe(48))
     JWT_ALGORITHM: Literal["HS256"] = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    # The key the audit chain is sealed with. Separate from JWT_SECRET on purpose: rotating
+    # one must not break the other, and a stolen session secret must not let an attacker
+    # produce a trail that verifies. Falls back to JWT_SECRET only where nothing is deployed.
+    AUDIT_CHAIN_KEY: str = ""
     MEDIA_TOKEN_EXPIRE_MINUTES: int = 10
     ACCESS_COOKIE_NAME: str = "nexora_access"
     MEDIA_COOKIE_NAME: str = "nexora_media"

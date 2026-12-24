@@ -119,7 +119,7 @@ async def confirm_view(
             detail="لا يوجد إطار حالي من هذه الكاميرا لتأكيد الزوايا عليه؛ شغّل الكاميرا أولًا.",
         )
     camera.zones_stale_at = None
-    add_audit_event(
+    await add_audit_event(
         db,
         "camera.view_confirmed",
         actor_user_id=user.id,
