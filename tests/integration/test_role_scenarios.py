@@ -17,7 +17,7 @@ import os
 import pytest
 from sqlalchemy import func, select, text
 
-from app.core.auth import hash_password
+from app.core.auth import hash_password, reset_denial_throttle
 from app.core.roles import ROLES, can, requires_site, requires_zone
 from app.db.models import AuditLog, Camera, Site, User, Violation, utc_now
 from tests.conftest import CSRF_HEADERS
@@ -47,7 +47,7 @@ SCENARIOS = [
         "zone create", "POST", "/api/v1/cameras/{camera}/zones", "manage_zones", "camera_zones",
         {"name": "Role zone", "kind": "work",
          "polygon": [[0.1, 0.2], [0.9, 0.2], [0.9, 0.9], [0.1, 0.9]], "is_enabled": True},
-        "camera.zone_created",
+        "camera_zone_create",
     ),
     Scenario(
         "user create", "POST", "/api/v1/auth/users", "manage_users", "users",
@@ -70,9 +70,13 @@ SCENARIOS = [
              "violations.exported"),
     Scenario("audit read", "GET", "/api/v1/auth/audit-log", "view_audit", None, None, "audit.read"),
     Scenario("retention read", "GET", "/api/v1/retention", "manage_retention", None, None, None),
-    # The camera list is open to every signed-in account: the live screen a viewer is allowed
-    # to watch has to name what it is showing. It carries no record.
-    Scenario("camera list", "GET", "/api/v1/cameras", None, None, None, None),
+    # The camera list names what the live screen is showing, so it asks for view_live: the
+    # viewer and the portfolio owner watch, the auditor reads the record, and a service token
+    # does neither.
+    Scenario("camera list", "GET", "/api/v1/cameras", "view_live", None, None, None),
+    # Reading a zone is part of owning it: the geometry of a restricted area is not a public
+    # fact of the site, so the same capability that draws a zone reads it.
+    Scenario("zone list", "GET", "/api/v1/cameras/{camera}/zones", "manage_zones", None, None, None),
 ]
 
 
@@ -112,6 +116,7 @@ async def stage(db_session):
     await db_session.refresh(other_violation)
 
     tokens = {}
+    accounts = {}
     for role in ROLES:
         user = User(
             username=f"role-{role}",
@@ -126,9 +131,11 @@ async def stage(db_session):
         await db_session.commit()
         await db_session.refresh(user)
         tokens[role] = await session_token(db_session, user)
+        accounts[role] = user
     return {
         "site": site, "other": other, "camera": camera, "other_camera": other_camera,
         "violation": violation, "other_violation": other_violation, "tokens": tokens,
+        "accounts": accounts,
     }
 
 
@@ -141,6 +148,13 @@ def _record(entry: dict) -> None:
         return
     with open(DUMP_PATH, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+async def _newest_audit(db):
+    """The row the request just wrote, so the suite can read who it names and what it did."""
+    return (
+        await db.execute(select(AuditLog).order_by(AuditLog.id.desc()).limit(1))
+    ).scalar_one_or_none()
 
 
 def _headers(token: str) -> dict:
@@ -169,6 +183,7 @@ async def _run(test_client, stage, scenario: Scenario, token: str, db):
 
 @pytest.mark.parametrize("role", ROLES)
 async def test_every_role_every_action_against_the_database(test_client, db_session, stage, role):
+    reset_denial_throttle()
     token = stage["tokens"][role]
     rows = []
     problems = []
@@ -182,20 +197,44 @@ async def test_every_role_every_action_against_the_database(test_client, db_sess
         wrote = after > before
         audited = audit_after > audit_before
 
+        actor = stage["accounts"][role]
         if allowed:
             verdict = "allowed"
             if not 200 <= status < 300:
                 problems.append(f"{role}: {scenario.name} should be allowed, got {status}")
             elif scenario.table and not wrote:
                 problems.append(f"{role}: {scenario.name} answered {status} but wrote no row")
-            elif scenario.audit and not audited:
-                problems.append(f"{role}: {scenario.name} wrote no audit row")
+            elif scenario.audit:
+                row = await _newest_audit(db_session)
+                if not audited or row is None or row.action != scenario.audit:
+                    problems.append(f"{role}: {scenario.name} wrote no {scenario.audit} row")
+                elif row.actor_user_id != actor.id:
+                    problems.append(
+                        f"{role}: {scenario.name} audit names {row.actor_user_id}, "
+                        f"not the account that acted ({actor.id})"
+                    )
         else:
             verdict = "refused"
-            if status not in (401, 403, 404, 409, 422):
-                problems.append(f"{role}: {scenario.name} should be refused, got {status}")
+            # A refusal means the permission check said no: 403 and nothing else. A 404, 409
+            # or 422 is the route answering about something else, and must not score as one.
+            if status != 403:
+                problems.append(f"{role}: {scenario.name} should be refused with 403, got {status}")
             elif wrote:
                 problems.append(f"{role}: {scenario.name} was refused but a row appeared")
+            else:
+                row = await _newest_audit(db_session)
+                if not audited or row is None or row.action != "auth.denied":
+                    problems.append(f"{role}: {scenario.name} refusal left no auth.denied row")
+                elif row.actor_user_id != actor.id:
+                    problems.append(
+                        f"{role}: {scenario.name} denial names {row.actor_user_id}, "
+                        f"not the account that was refused ({actor.id})"
+                    )
+                elif row.target_id != scenario.capability:
+                    problems.append(
+                        f"{role}: {scenario.name} denial names {row.target_id!r}, "
+                        f"not {scenario.capability!r}"
+                    )
         line = (
             f"{role:16s} {scenario.name:16s} want={verdict:8s} api={status:<4d}"
             f" rows={before}->{after} audit={'yes' if audited else 'no'}"
