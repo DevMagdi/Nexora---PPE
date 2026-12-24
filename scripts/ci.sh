@@ -14,6 +14,10 @@
 #   scripts/ci.sh backend frontend   # several
 #
 # Stages:
+#   audit      pip-audit against the hashed locks, npm audit, and gitleaks over the tree.
+#              No source change can pass by being untested here: the gate is the known
+#              vulnerabilities of the exact versions a deployment installs, and secrets
+#              committed by accident.
 #   backend    ruff check, ruff format --check, compileall, pytest on SQLite with the
 #              coverage gate
 #   postgres   alembic upgrade head on PostgreSQL, then the same pytest run against it
@@ -722,8 +726,35 @@ PY
   )
 }
 
+stage_audit() {
+  check_interpreter || return 1
+
+  log "audit: pip-audit (installed tooling)"
+  "$PYTHON" -m pip install -q pip-audit || return 1
+
+  # The locks, not the .txt files: these are the exact versions a deployment installs, so
+  # this is the only place a vulnerable transitive pin can be seen before it ships.
+  local lock
+  for lock in requirements/runtime.lock.txt requirements/prod.lock.txt requirements/base.lock.txt; do
+    log "audit: pip-audit -r $lock"
+    "$PYTHON" -m pip_audit -r "$lock" --strict || return 1
+  done
+
+  log "audit: npm audit (frontend, high and above)"
+  ( cd frontend && npm audit --audit-level=high ) || return 1
+
+  # A secret in the tree is a secret in every clone, so the check is on the history as well.
+  log "audit: gitleaks"
+  if ! command -v gitleaks >/dev/null 2>&1; then
+    err "gitleaks is not installed (CI installs it; locally: https://github.com/gitleaks/gitleaks)"
+    return 1
+  fi
+  gitleaks detect --no-banner --redact --exit-code 1 || return 1
+}
+
 run_stage() {
   case "$1" in
+    audit) stage_audit ;;
     backend) stage_backend ;;
     postgres) stage_postgres ;;
     frontend) stage_frontend ;;
@@ -738,7 +769,7 @@ run_stage() {
 }
 
 if [ "$#" -eq 0 ]; then
-  set -- backend postgres frontend docker deployed serving
+  set -- audit backend postgres frontend docker deployed serving
 fi
 
 status=0

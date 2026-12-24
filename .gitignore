@@ -83,3 +83,4 @@ Thumbs.db
 # ── The serving stage's scratch directory and generated checkpoint stub ──
 /.serving/
 tests/serving/*.onnx
+uv.lock

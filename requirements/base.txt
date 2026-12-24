@@ -4,5 +4,6 @@
 # separately provisioned artifact (Model/README.md); nothing is downloaded at runtime.
 -r runtime.txt
 ultralytics>=8.3.0
-torch>=2.5.1
+# >= 2.6: torch.load refuses unsafe globals by default from this release
+torch>=2.6.0
 torchvision>=0.20.1
