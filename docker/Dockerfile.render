@@ -1,0 +1,42 @@
+# The same image as docker/Dockerfile, for a host that cannot mount the checkpoint.
+#
+# The production image leaves Model/ empty on purpose and expects the approved checkpoint to be
+# mounted read-only at deploy time. Render's free plan has no disk to mount, so this variant bakes
+# the two checkpoints in (100 MB) and starts uvicorn on the port the platform assigns. Everything
+# else, including the console built in stage 1 and served from /app/frontend/dist, is unchanged.
+FROM node:22-alpine AS frontend-builder
+
+WORKDIR /frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY frontend/ ./
+RUN npm run build
+
+FROM python:3.11-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1 \
+    libglib2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements/prod.txt requirements/base.txt requirements/runtime.txt requirements/
+RUN pip install --no-cache-dir -r requirements/prod.txt
+
+COPY app/ app/
+COPY migrations/ migrations/
+COPY alembic.ini ./
+COPY Model/ Model/
+COPY --from=frontend-builder /frontend/dist /app/frontend/dist
+
+RUN mkdir -p /app/violation_frames /var/nexora/backups /var/nexora/videos \
+    && useradd -u 1000 -m appuser \
+    && chown -R appuser:appuser /app /var/nexora
+USER appuser
+
+ENV PPE_MODEL_PATH=Model/ppe.pt
+EXPOSE 8000
+
+# The platform sets PORT; 8000 is the fallback for a local run of the same image.
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
