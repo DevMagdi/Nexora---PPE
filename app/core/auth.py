@@ -21,7 +21,10 @@ pwd_context = CryptContext(
 )
 oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login", auto_error=False)
 
-TokenType = Literal["access", "media"]
+TokenType = Literal["access", "media", "totp_setup"]
+# A session is touched at most once a minute: a write per request would be a write per frame
+# on a busy site, and the session list only needs to answer "when was this last used".
+LAST_SEEN_RESOLUTION = timedelta(seconds=60)
 
 
 def ensure_jwt_secret_strength() -> None:
@@ -58,12 +61,15 @@ def create_access_token(
     *,
     token_type: TokenType = "access",
     token_version: int = 0,
+    session_id: str | None = None,
 ) -> str:
     ensure_jwt_secret_strength()
     if expires_minutes is not None:
         minutes = expires_minutes
     elif token_type == "media":
         minutes = settings.MEDIA_TOKEN_EXPIRE_MINUTES
+    elif token_type == "totp_setup":
+        minutes = SETUP_TOKEN_EXPIRE_MINUTES
     else:
         minutes = settings.ACCESS_TOKEN_EXPIRE_MINUTES
     expires_at = datetime.now(UTC) + timedelta(minutes=minutes)
@@ -74,7 +80,18 @@ def create_access_token(
         "token_type": token_type,
         "ver": token_version,
     }
+    if session_id:
+        payload["sid"] = session_id
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
+
+
+# A setup token only exists between a correct password and a confirmed authenticator: it can
+# reach the enrolment endpoints and nothing else.
+SETUP_TOKEN_EXPIRE_MINUTES = 10
+# The kind of session a setup token belongs to. A session of this kind is accepted by the
+# enrolment route alone, and an access or media token is never accepted there.
+SETUP_SESSION_KIND = "totp_setup"
+ACCESS_SESSION_KIND = "access"
 
 
 def decode_token_payload(token: str, expected_type: TokenType = "access") -> dict:
@@ -132,18 +149,20 @@ def _set_cookie(
     )
 
 
-def set_session_cookies(response: Response, user: User) -> None:
+def set_session_cookies(response: Response, user: User, session_id: str | None = None) -> None:
     access_token = create_access_token(
         str(user.id),
         settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         token_type="access",
         token_version=user.token_version,
+        session_id=session_id,
     )
     media_token = create_access_token(
         str(user.id),
         settings.MEDIA_TOKEN_EXPIRE_MINUTES,
         token_type="media",
         token_version=user.token_version,
+        session_id=session_id,
     )
     _set_cookie(
         response,
@@ -161,12 +180,13 @@ def set_session_cookies(response: Response, user: User) -> None:
     response.headers["Pragma"] = "no-cache"
 
 
-def set_media_cookie(response: Response, user: User) -> None:
+def set_media_cookie(response: Response, user: User, session_id: str | None = None) -> None:
     token = create_access_token(
         str(user.id),
         settings.MEDIA_TOKEN_EXPIRE_MINUTES,
         token_type="media",
         token_version=user.token_version,
+        session_id=session_id,
     )
     _set_cookie(
         response,
@@ -175,6 +195,29 @@ def set_media_cookie(response: Response, user: User) -> None:
         max_age=settings.MEDIA_TOKEN_EXPIRE_MINUTES * 60,
     )
     response.headers["Cache-Control"] = "no-store"
+
+
+def setup_cookie_name() -> str:
+    return "totp_setup"
+
+
+def set_setup_cookie(response: Response, token: str) -> None:
+    _set_cookie(
+        response,
+        name=setup_cookie_name(),
+        value=token,
+        max_age=SETUP_TOKEN_EXPIRE_MINUTES * 60,
+    )
+
+
+def clear_setup_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=setup_cookie_name(),
+        path="/",
+        secure=settings.APP_ENV in {"staging", "prod"},
+        httponly=True,
+        samesite="strict",
+    )
 
 
 def clear_session_cookies(response: Response) -> None:
@@ -208,7 +251,40 @@ async def _load_user_from_token(
     user = await db.get(User, int(payload["sub"]))
     if user is None or not user.is_active or user.token_version != int(payload.get("ver", 0)):
         raise _unauthorized()
+    await _check_session(db, payload, user, expected_type=expected_type)
     return user
+
+
+async def _check_session(
+    db: AsyncSession, payload: dict, user: User, *, expected_type: TokenType
+) -> None:
+    """A token minted for a session dies with that session, and a setup session goes no further.
+
+    Every token names a session, including the enrolment token, which names a short-lived
+    session of its own kind. That kind is accepted by the enrolment route and by nothing else,
+    so there is no token in the product that skips the session check.
+    """
+    from app.db.models import UserSession
+
+    session_id = payload.get("sid")
+    if not session_id:
+        # A token with no session cannot be revoked, listed or attributed to a device.
+        raise _unauthorized()
+    session = await db.get(UserSession, str(session_id))
+    if session is None or session.user_id != user.id or session.revoked_at is not None:
+        raise _unauthorized()
+    now = datetime.now(UTC).replace(tzinfo=None)
+    if session.kind == SETUP_SESSION_KIND:
+        # A setup session reaches the enrolment route and nowhere else, and only until it
+        # expires or is consumed by a successful enrolment.
+        if expected_type != "totp_setup":
+            raise _unauthorized()
+        if session.expires_at is not None and session.expires_at <= now:
+            raise _unauthorized()
+    elif expected_type == "totp_setup":
+        raise _unauthorized()
+    if session.last_seen_at is None or now - session.last_seen_at >= LAST_SEEN_RESOLUTION:
+        session.last_seen_at = now
 
 
 async def get_authenticated_user(
@@ -255,6 +331,52 @@ async def get_current_user_media(
     return user
 
 
+async def get_setup_user(
+    request: Request,
+    bearer_token: str | None = Depends(oauth2_scheme_optional),
+    db: AsyncSession = Depends(get_db),
+) -> User:
+    """The account behind a TOTP enrolment token, and nothing more."""
+    token = bearer_token or request.cookies.get(setup_cookie_name(), "")
+    user = await _load_user_from_token(token, expected_type="totp_setup", db=db)
+    return user
+
+
+# A refusal is worth recording once, not once per request: a logged-in account that keeps
+# asking for something it may not have must not be able to fill the audit table.
+_DENIAL_AUDIT_WINDOW = timedelta(minutes=1)
+_denial_audit_seen: dict[tuple[int, str, str], datetime] = {}
+
+
+def reset_denial_throttle() -> None:
+    """Forget the recent refusals. Used by tests that need a clean window."""
+    _denial_audit_seen.clear()
+
+
+async def _record_denial(db: AsyncSession, request: Request, user: User, requirement: str) -> None:
+    from app.core.rate_limit import get_client_ip
+    from app.db.audit import add_audit_event, hash_identifier
+
+    now = datetime.now(UTC)
+    key = (user.id, requirement, request.url.path)
+    last = _denial_audit_seen.get(key)
+    if last is not None and now - last < _DENIAL_AUDIT_WINDOW:
+        return
+    _denial_audit_seen[key] = now
+    if len(_denial_audit_seen) > 5000:  # bounded: this is a throttle, not a log
+        _denial_audit_seen.clear()
+    await add_audit_event(
+        db,
+        "auth.denied",
+        actor_user_id=user.id,
+        target_type="permission",
+        target_id=requirement,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={"path": request.url.path, "method": request.method, "role": user.role},
+    )
+    await db.commit()
+
+
 def require_capability(capability: str):
     """Ask what the account may do, not what it is called.
 
@@ -264,8 +386,13 @@ def require_capability(capability: str):
     """
     from app.core.roles import can
 
-    async def dependency(user: User = Depends(get_current_user)) -> User:
+    async def dependency(
+        request: Request,
+        user: User = Depends(get_current_user),
+        db: AsyncSession = Depends(get_db),
+    ) -> User:
         if not can(user.role, capability):
+            await _record_denial(db, request, user, capability)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
             )
@@ -277,8 +404,13 @@ def require_capability(capability: str):
 def require_roles(*roles: str):
     allowed = set(roles)
 
-    async def dependency(user: User = Depends(get_current_user)) -> User:
+    async def dependency(
+        request: Request,
+        user: User = Depends(get_current_user),
+        db: AsyncSession = Depends(get_db),
+    ) -> User:
         if user.role not in allowed:
+            await _record_denial(db, request, user, "role:" + ",".join(sorted(allowed)))
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
             )
