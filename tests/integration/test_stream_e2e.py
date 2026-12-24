@@ -205,6 +205,10 @@ def _expect_ws_rejection(client: TestClient, url: str, headers: dict) -> tuple[i
 def _login(client: TestClient) -> None:
     response = login_with_second_factor(client, "admin", "admin123")
     assert response.status_code == 200
+    # Every write echoes the CSRF token the sign-in response handed this client.
+    from app.core.csrf import CSRF_COOKIE, CSRF_HEADER
+
+    client.headers[CSRF_HEADER] = client.cookies.get(CSRF_COOKIE, "")
 
 
 def _ws_cookie_header(client: TestClient) -> str:
