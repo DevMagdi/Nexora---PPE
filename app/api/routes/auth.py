@@ -438,12 +438,16 @@ async def list_sessions(
 ):
     current = _session_id_from_request(request)
     rows = (
-        await db.execute(
-            select(UserSession)
-            .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
-            .order_by(UserSession.last_seen_at.desc())
+        (
+            await db.execute(
+                select(UserSession)
+                .where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+                .order_by(UserSession.last_seen_at.desc())
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     return [
         SessionResponse(
             id=row.id,

@@ -68,9 +68,7 @@ async def test_create_on_another_site_is_refused(test_client, db_session, sites)
     assert cameras == []
 
 
-async def test_create_without_a_site_is_bound_to_the_account_site(
-    test_client, db_session, sites
-):
+async def test_create_without_a_site_is_bound_to_the_account_site(test_client, db_session, sites):
     supervisor = await _account(db_session, "iso-sup-2", "supervisor", sites["a"].id)
     response = await test_client.post(
         "/api/v1/cameras",

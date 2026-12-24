@@ -136,8 +136,8 @@ async def test_password_change_enforces_policy(anon_client, test_user, db_sessio
 async def test_logout_revokes_the_session_it_was_called_from(anon_client, test_user, db_session):
     """Signing out cuts this device: its access and media tokens stop being accepted."""
     from app.core import totp
-    from app.db.secret_box import decrypt_text
     from app.db.models import UserSession
+    from app.db.secret_box import decrypt_text
 
     await anon_client.post(
         "/api/v1/auth/login", data={"username": test_user.username, "password": "admin123"}

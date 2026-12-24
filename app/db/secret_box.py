@@ -37,9 +37,9 @@ def encrypt_text(value: str) -> str:
     encryptor = Cipher(algorithms.AES(_key()), modes.GCM(nonce)).encryptor()
     encryptor.authenticate_additional_data(SEED_MAGIC)
     ciphertext = encryptor.update(value.encode("utf-8")) + encryptor.finalize()
-    return PREFIX + base64.urlsafe_b64encode(
-        SEED_MAGIC + nonce + ciphertext + encryptor.tag
-    ).decode()
+    return (
+        PREFIX + base64.urlsafe_b64encode(SEED_MAGIC + nonce + ciphertext + encryptor.tag).decode()
+    )
 
 
 def decrypt_text(value: str | None) -> str:

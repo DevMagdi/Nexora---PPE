@@ -131,10 +131,10 @@ async def test_a_vest_colour_change_is_audited_with_both_values(test_client, db_
     assert updated.status_code == 200, updated.text
 
     rows = (
-        await db_session.execute(
-            select(AuditLog).where(AuditLog.action == "camera_zone_update")
-        )
-    ).scalars().all()
+        (await db_session.execute(select(AuditLog).where(AuditLog.action == "camera_zone_update")))
+        .scalars()
+        .all()
+    )
     assert len(rows) == 1
     changed = rows[0].details["changed"]
     assert changed["vest_colour"] == {"from": "blue", "to": "hi_vis_yellow"}

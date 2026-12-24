@@ -118,9 +118,7 @@ def restricted_entries(
     points = [
         (
             person,
-            ground_point(
-                person.x1, person.y1, person.x2, person.y2, frame_width, frame_height
-            ),
+            ground_point(person.x1, person.y1, person.x2, person.y2, frame_width, frame_height),
         )
         for person in persons
     ]
@@ -159,6 +157,7 @@ def restricted_entries(
             )
         )
     return entries
+
 
 @dataclass
 class _ZoneState:

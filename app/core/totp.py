@@ -62,7 +62,9 @@ def code_at(secret: str, at: datetime | None = None) -> str:
     return str(value % (10**DIGITS)).zfill(DIGITS)
 
 
-def verify(secret: str, code: str, *, at: datetime | None = None, last_counter: int | None = None) -> int | None:
+def verify(
+    secret: str, code: str, *, at: datetime | None = None, last_counter: int | None = None
+) -> int | None:
     """Return the counter a code matches, or None.
 
     `last_counter` is the counter of the last accepted code. A code from that step or an

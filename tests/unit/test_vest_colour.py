@@ -54,7 +54,9 @@ def palette_frame(key: str, size: int = 400) -> np.ndarray:
         value = {"white": 220, "grey": 100, "black": 20}[key]
         return hsv_frame(0, 0, value, size)
     saturation = min(255, max(int(config["sat_min"]), 150))
-    value = min(255, max(int(config["val_min"]), (int(config["val_min"]) + int(config["val_max"])) // 2))
+    value = min(
+        255, max(int(config["val_min"]), (int(config["val_min"]) + int(config["val_max"])) // 2)
+    )
     return hsv_frame(int(config["hue"]), saturation, value, size)
 
 
@@ -191,8 +193,12 @@ def test_dominant_hue_ignores_dark_pixels() -> None:
 async def test_a_restricted_zone_takes_a_vest_colour_and_a_tolerance(
     test_client, db_session: AsyncSession
 ) -> None:
-    camera = Camera(name="Vest camera", source_type="file",
-                    source_uri="/downloads/real-input/site-only.mp4", enabled_classes=["helmet"])
+    camera = Camera(
+        name="Vest camera",
+        source_type="file",
+        source_uri="/downloads/real-input/site-only.mp4",
+        enabled_classes=["helmet"],
+    )
     db_session.add(camera)
     await db_session.commit()
     await db_session.refresh(camera)
@@ -216,11 +222,13 @@ async def test_a_restricted_zone_takes_a_vest_colour_and_a_tolerance(
     assert patched.status_code == 200 and patched.json()["vest_colour"] == "orange"
 
 
-async def test_a_work_zone_cannot_take_a_vest_colour(
-    test_client, db_session: AsyncSession
-) -> None:
-    camera = Camera(name="Vest camera 2", source_type="file",
-                    source_uri="/downloads/real-input/site-only.mp4", enabled_classes=["helmet"])
+async def test_a_work_zone_cannot_take_a_vest_colour(test_client, db_session: AsyncSession) -> None:
+    camera = Camera(
+        name="Vest camera 2",
+        source_type="file",
+        source_uri="/downloads/real-input/site-only.mp4",
+        enabled_classes=["helmet"],
+    )
     db_session.add(camera)
     await db_session.commit()
     await db_session.refresh(camera)
@@ -237,8 +245,12 @@ async def test_a_work_zone_cannot_take_a_vest_colour(
 
 
 async def test_an_unknown_colour_is_refused(test_client, db_session: AsyncSession) -> None:
-    camera = Camera(name="Vest camera 3", source_type="file",
-                    source_uri="/downloads/real-input/site-only.mp4", enabled_classes=["helmet"])
+    camera = Camera(
+        name="Vest camera 3",
+        source_type="file",
+        source_uri="/downloads/real-input/site-only.mp4",
+        enabled_classes=["helmet"],
+    )
     db_session.add(camera)
     await db_session.commit()
     await db_session.refresh(camera)
