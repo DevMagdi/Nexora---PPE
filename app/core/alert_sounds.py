@@ -59,6 +59,9 @@ ALERT_SOUNDS: dict[str, dict[str, str]] = {
 # A distinct built-in default per alert type, so a helmet alert never sounds
 # like a vest alert before anyone configures anything.
 DEFAULT_ALERT_SOUNDS: dict[str, str] = {
+    # Entry into a restricted area is the one alert where somebody is somewhere they must not
+    # be: it gets the loudest built-in sound rather than sharing one with a PPE rule.
+    "restricted_zone": "alarm",
     "NO-Hardhat": "siren",
     "NO-Safety Vest": "chime",
     "NO-Gloves": "beep",
@@ -81,7 +84,11 @@ DETECTOR_ALERT_TYPES: tuple[str, ...] = tuple(config["negative"] for config in P
 # would put a sound in front of an operator for an alert that can never fire,
 # which is the same reason the settings screen disables rules the loaded
 # checkpoint does not export.
-EXTRA_ALERT_TYPES: dict[str, tuple[str, str]] = {}
+EXTRA_ALERT_TYPES: dict[str, tuple[str, str]] = {
+    # A restricted zone (app/core/restricted.py): any person inside it is the event, whatever
+    # they are wearing. It is not a PPE class, so it is named here and nowhere else.
+    "restricted_zone": ("دخول منطقة محظورة", "Restricted area entry"),
+}
 
 SCOPES = ("default", "site", "camera")
 
