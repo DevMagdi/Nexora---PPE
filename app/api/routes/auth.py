@@ -40,7 +40,7 @@ from app.core.roles import (
     requires_2fa,
     requires_site,
 )
-from app.db.audit import add_audit_event, hash_identifier
+from app.db.audit import add_audit_event, hash_identifier, record_read_event
 from app.db.models import AuditLog, Site, User, UserSession, utc_now
 from app.db.secret_box import CredentialError, decrypt_text, encrypt_text
 from app.db.session import get_db
@@ -787,16 +787,15 @@ async def get_audit_log(
     )
     # Reading the record is itself a record: who looked at the audit trail is a question an
     # investigation asks, and the HSE officer now has access to it as well as the admin.
-    _audit(
-        db,
-        request,
+    await record_read_event(
         "audit.read",
+        db,
         actor_user_id=user.id,
         target_type="audit_log",
         target_id=None,
+        ip_hash=hash_identifier(get_client_ip(request)),
         details={"page": page, "page_size": page_size},
     )
-    await db.commit()
     return [
         AuditLogResponse(
             id=event.id,

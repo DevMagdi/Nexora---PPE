@@ -193,9 +193,9 @@ _EVIDENCE_AUDIT_WINDOW = timedelta(minutes=1)
 _evidence_audit_seen: dict[tuple[int, str], datetime] = {}
 
 
-def _record_evidence_view(db, request: Request, user: User, path: str) -> None:
+async def _record_evidence_view(db, request: Request, user: User, path: str) -> None:
     from app.core.rate_limit import get_client_ip
-    from app.db.audit import add_audit_event, hash_identifier
+    from app.db.audit import hash_identifier, record_read_event
 
     now = datetime.now(UTC)
     key = (user.id, path)
@@ -205,9 +205,9 @@ def _record_evidence_view(db, request: Request, user: User, path: str) -> None:
     _evidence_audit_seen[key] = now
     if len(_evidence_audit_seen) > 5000:
         _evidence_audit_seen.clear()
-    add_audit_event(
-        db,
+    await record_read_event(
         "evidence.viewed",
+        db,
         actor_user_id=user.id,
         target_type="frame",
         target_id=path,
@@ -373,8 +373,7 @@ def create_app() -> FastAPI:
         # Looking at the evidence is part of the record: an investigation asks who saw the
         # picture, not only who resolved the violation. Throttled per person and file so a
         # gallery of thumbnails does not write a row per tile.
-        _record_evidence_view(db, request, user, normalized)
-        await db.commit()
+        await _record_evidence_view(db, request, user, normalized)
 
         return FileResponse(
             resolved,

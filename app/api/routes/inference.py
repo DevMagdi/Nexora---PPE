@@ -22,6 +22,7 @@ from app.core.config import settings
 from app.core.frame_annotator import annotate_frame
 from app.core.postprocess import resolve_ppe_conflicts
 from app.core.ppe import display_classes, sanitize_enabled_classes
+from app.core.rate_limit import enforce_heavy_limit
 from app.db.audit import add_audit_event
 from app.db.models import Camera, User
 from app.db.session import get_db
@@ -78,6 +79,7 @@ async def infer_image(
     enabled_classes: str = Form(default="helmet,vest"),
     user: User = Depends(require_roles("admin", "supervisor")),
 ):
+    await enforce_heavy_limit("inference.image", user.id, limit=60)
     raw_rules = (await request.form()).get("enabled_classes")
     rules = _rules(raw_rules if isinstance(raw_rules, str) else enabled_classes)
     data = await _image_bytes(file)

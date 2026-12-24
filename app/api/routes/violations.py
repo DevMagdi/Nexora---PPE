@@ -15,8 +15,8 @@ from app.core.alert_sounds import EXTRA_ALERT_TYPES
 from app.core.auth import get_current_user, require_capability
 from app.core.config import settings
 from app.core.ppe import PPE_CLASSES
-from app.core.rate_limit import get_client_ip
-from app.db.audit import add_audit_event, hash_identifier
+from app.core.rate_limit import enforce_heavy_limit, get_client_ip
+from app.db.audit import add_audit_event, hash_identifier, record_read_event
 from app.db.models import Camera, User, Violation, utc_now
 from app.db.session import get_db
 from app.schemas.violation import ViolationListResponse, ViolationResponse
@@ -134,6 +134,7 @@ async def export_violations(
                 "Narrow the date range or add a site or camera filter."
             ),
         )
+    await enforce_heavy_limit("violations.export", user.id, limit=10)
     violations = (await db.execute(q)).scalars().all()
 
     output = io.StringIO()
@@ -165,9 +166,9 @@ async def export_violations(
         )
 
     # An export is a copy of the record leaving the building; it is written down who took it.
-    add_audit_event(
-        db,
+    await record_read_event(
         "violations.exported",
+        db,
         actor_user_id=user.id,
         target_type="violation",
         target_id=None,
@@ -180,7 +181,6 @@ async def export_violations(
             "violation_type": violation_type,
         },
     )
-    await db.commit()
 
     output.seek(0)
     return StreamingResponse(

@@ -44,3 +44,44 @@ def add_audit_event(
             details=normalized_details,
         )
     )
+
+
+async def record_read_event(
+    action: str,
+    db: AsyncSession | None = None,
+    *,
+    actor_user_id: int | None = None,
+    target_type: str | None = None,
+    target_id: str | int | None = None,
+    ip_hash: str | None = None,
+    details: dict[str, Any] | None = None,
+) -> None:
+    """Write one audit row for a read, on its own short session.
+
+    A GET route should not commit the request's transaction to leave a trace of itself: the
+    read may be sharing that transaction with a caller that is mid-flight. This opens its own
+    session, writes, and closes, so recording who looked never changes what the read returns.
+    """
+    from app.core.logging import get_logger
+    from app.db.session import AsyncSessionLocal
+
+    async def _write(session: AsyncSession) -> None:
+        add_audit_event(
+            session,
+            action,
+            actor_user_id=actor_user_id,
+            target_type=target_type,
+            target_id=target_id,
+            ip_hash=ip_hash,
+            details=details,
+        )
+        await session.commit()
+
+    try:
+        if db is not None:
+            await _write(db)
+            return
+        async with AsyncSessionLocal() as session:
+            await _write(session)
+    except Exception:  # never fail a read because its audit row could not be written
+        get_logger(__name__).warning("audit write failed for %s", action)

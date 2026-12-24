@@ -13,8 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import get_current_user, require_capability
-from app.core.rate_limit import get_client_ip
-from app.db.audit import add_audit_event, hash_identifier
+from app.core.rate_limit import enforce_heavy_limit, get_client_ip
+from app.db.audit import hash_identifier, record_read_event
 from app.db.models import Camera, CameraHealthEvent, Site, User, Violation
 from app.db.session import get_db
 from app.reports.shift import (
@@ -54,6 +54,7 @@ async def shift_report(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("view_reports")),
 ):
+    await enforce_heavy_limit("reports.shift", user.id, limit=30)
     if shift not in SHIFTS:
         raise HTTPException(
             status_code=422, detail=f"Unknown shift; expected one of {sorted(SHIFTS)}"
@@ -134,16 +135,15 @@ async def shift_report(
 
     # A report is the shift's record leaving the console: who asked for it is recorded with
     # the window it covers.
-    add_audit_event(
-        db,
+    await record_read_event(
         "report.shift_generated",
+        db,
         actor_user_id=user.id,
         target_type="site",
         target_id=site_id,
         ip_hash=hash_identifier(get_client_ip(request)),
         details={"day": day.isoformat(), "shift": shift},
     )
-    await db.commit()
 
     return ShiftReportResponse(
         site=report.site,
