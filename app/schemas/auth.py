@@ -7,7 +7,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.password_policy import validate_password
 
-UserRole = Literal["admin", "supervisor", "hse", "site_manager", "contractor", "viewer"]
+# A response carries whatever the catalogue holds. The table in app/core/roles.py is the
+# source of truth, and a response model that pins the names would fail the moment the
+# catalogue grows - which is exactly what happened when the eleven roles landed.
+UserRole = str
 
 
 class LoginResponse(BaseModel):

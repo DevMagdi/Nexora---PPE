@@ -108,11 +108,14 @@ async def test_a_refusal_is_recorded_with_the_capability(test_client, db_session
     assert rows[-1].details["path"] == "/api/v1/metrics"
 
 
-async def test_an_hse_officer_can_read_the_audit_trail_and_the_read_is_recorded(
+async def test_an_hse_manager_can_read_the_audit_trail_and_the_read_is_recorded(
     test_client, db_session
 ):
+    """The trail is open to the roles the table gives view_audit: the safety manager, a site
+    administrator, the platform operator and the auditor. The officer works alerts, not the
+    trail."""
     site, _ = await _site_and_violation(db_session)
-    hse = await _account(db_session, "audit-hse-3", "hse", site.id)
+    hse = await _account(db_session, "audit-hse-3", "hse_manager", site.id)
 
     response = await test_client.get(
         "/api/v1/auth/audit-log", headers=await auth_headers(db_session, hse)

@@ -652,7 +652,7 @@ async def list_roles(user: User = Depends(require_roles(*ROLES))):
 @router.get("/users", response_model=list[UserResponse])
 async def list_users(
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_roles("admin")),
+    admin: User = Depends(require_capability("manage_users")),
 ):
     query = select(User)
     result = await db.execute(query.order_by(User.id))
@@ -831,7 +831,9 @@ async def get_audit_log(
     page: int = 1,
     page_size: int = 50,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "hse")),
+    # The trail is read by the accounts the table gives view_audit: the platform operator, a
+    # site's administrator, the HSE manager and the auditor.
+    user: User = Depends(require_capability("view_audit")),
 ):
     if page < 1 or page_size < 1 or page_size > 200:
         raise HTTPException(status_code=422, detail="Invalid pagination values")
