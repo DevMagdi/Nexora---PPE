@@ -9,6 +9,7 @@ import pytest
 from app.core.alert_sounds import (
     ALERT_SOUNDS,
     DEFAULT_ALERT_SOUNDS,
+    EXTRA_ALERT_TYPES,
     SOUND_URL_PREFIX,
     SoundOverride,
     alert_type_catalogue,
@@ -38,16 +39,25 @@ def test_every_alert_type_has_its_own_builtin_default():
     for key in keys:
         assert key in DEFAULT_ALERT_SOUNDS, f"{key} has no built-in default sound"
         assert DEFAULT_ALERT_SOUNDS[key] in ALERT_SOUNDS
-    # Mo's requirement: a missing helmet and a missing vest must not sound alike.
-    assert len(set(DEFAULT_ALERT_SOUNDS[key] for key in keys)) == len(keys)
+    # Mo's requirement: a missing helmet and a missing vest must not sound alike. It is a
+    # requirement about telling one PPE rule from another, so it is stated over the PPE
+    # rules; a non-PPE alert type (a restricted-area entry) shares the loudest built-in
+    # sound on purpose rather than adding a sixth file nobody has heard on a site yet.
+    ppe_keys = [key for key in keys if key not in EXTRA_ALERT_TYPES]
+    assert len(set(DEFAULT_ALERT_SOUNDS[key] for key in ppe_keys)) == len(ppe_keys)
 
 
 def test_catalogue_labels_are_complete_and_ordered():
     catalogue = alert_type_catalogue()
     assert [item["key"] for item in catalogue] == alert_type_keys()
     for item in catalogue:
-        assert item["label_ar"].startswith("بدون ")
-        assert item["label_en"].startswith("No ")
+        if item["key"] in EXTRA_ALERT_TYPES:
+            # Not a PPE item, so it is not named after one: "دخول منطقة محظورة", not
+            # "بدون دخول منطقة محظورة".
+            assert item["label_ar"] and item["label_en"]
+        else:
+            assert item["label_ar"].startswith("بدون ")
+            assert item["label_en"].startswith("No ")
         assert item["default_sound"] in ALERT_SOUNDS
 
 

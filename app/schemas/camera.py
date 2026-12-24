@@ -149,16 +149,54 @@ class CameraResponse(BaseModel):
     last_error: str | None = None
 
 
-ZoneKind = Literal["work", "ignore"]
+ZoneKind = Literal["work", "ignore", "restricted"]
+
+
+class ZoneWindowInput(BaseModel):
+    """The hours a restricted zone is armed.
+
+    ``always`` is the default and the only shape a work or ignore zone has. ``hours`` needs a
+    day list and two clock times; the window is read on the site's clock (Africa/Cairo), the
+    same clock every alert timestamp is rendered in, and a window whose end is before its
+    start runs past midnight.
+    """
+
+    mode: Literal["always", "hours"] = "always"
+    days: list[int] = Field(default_factory=list)
+    start: str | None = None
+    end: str | None = None
+
+    @field_validator("days")
+    @classmethod
+    def _known_weekdays(cls, value: list[int]) -> list[int]:
+        if any(day < 1 or day > 7 for day in value):
+            raise ValueError("Weekdays run from 1 (Monday) to 7 (Sunday)")
+        return sorted(set(value))
+
+    def to_window(self):
+        """The validated window, or None for a zone armed round the clock."""
+        from app.core.zone_windows import ALWAYS, HOURS, ZoneWindow, parse_clock
+
+        if self.mode == ALWAYS:
+            return None
+        return ZoneWindow(
+            mode=HOURS,
+            days=tuple(self.days),
+            start=parse_clock(self.start),
+            end=parse_clock(self.end),
+        )
 
 
 class ZoneCreate(BaseModel):
-    """A work or ignore area drawn on one camera, points normalized to the frame."""
+    """A work, ignore or restricted area drawn on one camera, points normalized to the frame."""
 
     name: str = Field(min_length=1, max_length=100)
     kind: ZoneKind
     polygon: list[list[float]]
     is_enabled: bool = True
+    # Only a restricted zone takes hours: a work or ignore zone is a statement about ground,
+    # not about time, and accepting a window there would promise something the gate never does.
+    window: ZoneWindowInput | None = None
 
     @field_validator("polygon")
     @classmethod
@@ -171,6 +209,41 @@ class ZoneCreate(BaseModel):
             raise ValueError(str(exc)) from exc
         return value
 
+    @model_validator(mode="after")
+    def _window_belongs_to_a_restricted_zone(self) -> ZoneCreate:
+        if self.window is not None and self.kind != "restricted":
+            raise ValueError("Only a restricted zone carries a window of hours")
+        if self.window is not None:
+            self.window.to_window()  # raises on an unreadable or contradictory window
+        return self
+
+
+class ZoneUpdate(BaseModel):
+    """Rename a zone, arm it or disarm it, or change the hours it is armed for.
+
+    The polygon is not here on purpose: redrawing the ground an alert is measured on is a
+    new zone, so it goes through create and delete and leaves an audit trail of both.
+    """
+
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    is_enabled: bool | None = None
+    window: ZoneWindowInput | None = None
+
+    @model_validator(mode="after")
+    def _readable_window(self) -> ZoneUpdate:
+        if self.window is not None:
+            self.window.to_window()
+        return self
+
+
+class ZoneWindowResponse(BaseModel):
+    mode: str
+    days: list[int] = Field(default_factory=list)
+    start: str | None = None
+    end: str | None = None
+    # The same window in one Arabic sentence, so a list row does not have to compose it.
+    summary: str = ""
+
 
 class ZoneResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -181,6 +254,8 @@ class ZoneResponse(BaseModel):
     kind: str
     polygon: list[list[float]]
     is_enabled: bool
+    # None for a work or ignore zone, and for a restricted zone armed round the clock.
+    window: ZoneWindowResponse | None = None
 
 
 class ZoneModeUpdate(BaseModel):

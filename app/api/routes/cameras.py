@@ -25,10 +25,12 @@ from app.camera.source_security import (
 from app.camera.types import NETWORK_TYPES, RTSP_TYPES
 from app.camera.zone_gate import zone_gate_counts
 from app.core.auth import get_current_user, require_capability
+from app.core.logging import get_logger
 from app.core.model_status import rules_the_checkpoint_cannot_alert
 from app.core.ppe import sanitize_enabled_classes
 from app.core.rate_limit import get_client_ip
-from app.core.zones import Zone, normalize_polygon
+from app.core.zone_windows import ALWAYS, HOURS, describe, format_clock, window_from_row
+from app.core.zones import Zone, normalize_polygon, zone_conflicts
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import Camera, CameraZone, Site, User
 from app.db.secret_box import encrypt_credentials
@@ -41,9 +43,12 @@ from app.schemas.camera import (
     ZoneGateUpdate,
     ZoneModeUpdate,
     ZoneResponse,
+    ZoneUpdate,
+    ZoneWindowResponse,
 )
 
 router = APIRouter(prefix="/cameras", tags=["cameras"])
+logger = get_logger(__name__)
 
 
 def _redact_source_uri(source_type: str, source_uri: str) -> str:
@@ -535,6 +540,102 @@ async def _zone_camera(db: AsyncSession, camera_id: int, user: User) -> Camera:
     return cam
 
 
+def _window_response(zone: CameraZone) -> ZoneWindowResponse | None:
+    """The stored window as the editor shows it, or None for a zone armed round the clock."""
+    window = window_from_row(zone)
+    if window is None:
+        return None
+    return ZoneWindowResponse(
+        mode=window.mode,
+        days=list(window.days),
+        start=format_clock(window.start),
+        end=format_clock(window.end),
+        summary=describe(window),
+    )
+
+
+def _zone_response(zone: CameraZone) -> ZoneResponse:
+    return ZoneResponse(
+        id=zone.id,
+        camera_id=zone.camera_id,
+        name=zone.name,
+        kind=zone.kind,
+        polygon=zone.polygon,
+        is_enabled=zone.is_enabled,
+        window=_window_response(zone),
+    )
+
+
+def _stored_window(payload) -> dict:
+    """The columns a zone row carries for its window, from the validated request."""
+    window = payload.to_window() if payload is not None else None
+    if window is None:
+        return {
+            "window_mode": ALWAYS,
+            "window_days": None,
+            "window_start": None,
+            "window_end": None,
+        }
+    return {
+        "window_mode": HOURS,
+        "window_days": list(window.days),
+        "window_start": format_clock(window.start),
+        "window_end": format_clock(window.end),
+    }
+
+
+async def _push_zones(db: AsyncSession, camera_id: int, request: Request) -> None:
+    """Hand the camera's enabled zones to its running worker.
+
+    Without this a new polygon only takes effect at the next restart, which is the same as
+    asking a supervisor to restart the plant after every drawing change. A camera that is not
+    running has no entry and the call is a no-op: the worker loads the zones when it starts.
+    """
+    rows = (
+        (
+            await db.execute(
+                select(CameraZone).where(
+                    CameraZone.camera_id == camera_id,
+                    CameraZone.is_enabled == True,  # noqa: E712
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    try:
+        zones = [
+            Zone(
+                kind=row.kind,
+                polygon=normalize_polygon(row.polygon),
+                name=row.name,
+                window=window_from_row(row) if row.kind == "restricted" else None,
+            )
+            for row in rows
+        ]
+    except ValueError as exc:
+        # A stored polygon that cannot be read is a data problem, not a reason to report the
+        # write that already succeeded as a failure. The worker keeps the zones it has, and
+        # the next start refuses the bad row loudly instead of running on a guess.
+        logger.error(
+            "Camera %d: stored zones could not be loaded (%s); the running worker keeps its "
+            "current zones",
+            camera_id,
+            type(exc).__name__,
+        )
+        return
+    manager: CameraManager = get_camera_manager(request)
+    manager.set_zones(camera_id, zones)
+    for restricted, ignored in zone_conflicts(zones):
+        logger.warning(
+            "Camera %d: restricted zone %s overlaps ignore zone %s; the restricted alert still "
+            "fires and the drawing needs fixing",
+            camera_id,
+            restricted,
+            ignored,
+        )
+
+
 @router.get("/{camera_id}/zones", response_model=list[ZoneResponse])
 async def list_zones(
     camera_id: int,
@@ -551,7 +652,7 @@ async def list_zones(
         .scalars()
         .all()
     )
-    return list(rows)
+    return [_zone_response(row) for row in rows]
 
 
 @router.post("/{camera_id}/zones", response_model=ZoneResponse, status_code=201)
@@ -570,6 +671,7 @@ async def create_zone(
         kind=payload.kind,
         polygon=[list(point) for point in polygon],
         is_enabled=payload.is_enabled,
+        **_stored_window(payload.window),
     )
     db.add(zone)
     add_audit_event(
@@ -579,11 +681,16 @@ async def create_zone(
         target_type="camera",
         target_id=camera_id,
         ip_hash=hash_identifier(get_client_ip(request)),
-        details={"kind": payload.kind, "zone": payload.name},
+        details={
+            "kind": payload.kind,
+            "zone": payload.name,
+            "window": _stored_window(payload.window)["window_mode"],
+        },
     )
     await db.commit()
     await db.refresh(zone)
-    return zone
+    await _push_zones(db, camera_id, request)
+    return _zone_response(zone)
 
 
 @router.delete("/{camera_id}/zones/{zone_id}", status_code=204)
@@ -609,7 +716,52 @@ async def delete_zone(
         details={"zone_id": zone_id},
     )
     await db.commit()
+    await _push_zones(db, camera_id, request)
     return None
+
+
+@router.patch("/{camera_id}/zones/{zone_id}", response_model=ZoneResponse)
+async def update_zone(
+    camera_id: int,
+    zone_id: int,
+    payload: ZoneUpdate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_capability("manage_cameras")),
+):
+    """Rename a zone, arm or disarm it, or change the hours a restricted zone is armed for."""
+    await _zone_camera(db, camera_id, user)
+    zone = await db.get(CameraZone, zone_id)
+    if zone is None or zone.camera_id != camera_id:
+        raise HTTPException(status_code=404, detail="Zone not found")
+    changes: dict = {}
+    if payload.name is not None:
+        zone.name = payload.name
+        changes["name"] = payload.name
+    if payload.is_enabled is not None:
+        zone.is_enabled = payload.is_enabled
+        changes["is_enabled"] = payload.is_enabled
+    if payload.window is not None:
+        if zone.kind != "restricted":
+            raise HTTPException(
+                status_code=422, detail="Only a restricted zone carries a window of hours"
+            )
+        for column, value in _stored_window(payload.window).items():
+            setattr(zone, column, value)
+        changes["window"] = _stored_window(payload.window)["window_mode"]
+    add_audit_event(
+        db,
+        "camera_zone_update",
+        actor_user_id=user.id,
+        target_type="camera",
+        target_id=camera_id,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={"zone_id": zone_id, **changes},
+    )
+    await db.commit()
+    await db.refresh(zone)
+    await _push_zones(db, camera_id, request)
+    return _zone_response(zone)
 
 
 @router.patch("/{camera_id}/zone-mode", response_model=CameraResponse)

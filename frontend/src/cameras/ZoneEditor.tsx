@@ -10,9 +10,28 @@ import {
   getMjpegStreamUrl,
   setCameraZoneGateMode,
   setCameraZoneMode,
+  updateCameraZone,
 } from "@/lib/api"
 import { getErrorMessage } from "@/lib/utils"
 import type { Camera, ZoneKind } from "@/types"
+
+// ISO weekdays, the numbering the API stores. The site works Sunday to Thursday, so the
+// list starts on Sunday: an operator looking for "الجمعة" should not count from Monday.
+const WEEKDAYS: { value: number; label: string }[] = [
+  { value: 7, label: "الأحد" },
+  { value: 1, label: "الاثنين" },
+  { value: 2, label: "الثلاثاء" },
+  { value: 3, label: "الأربعاء" },
+  { value: 4, label: "الخميس" },
+  { value: 5, label: "الجمعة" },
+  { value: 6, label: "السبت" },
+]
+
+const ZONE_KIND_LABELS: Record<ZoneKind, string> = {
+  work: "منطقة عمل",
+  ignore: "منطقة تجاهل",
+  restricted: "منطقة محظورة",
+}
 
 const CANVAS = 480
 
@@ -36,6 +55,12 @@ export default function ZoneEditor({
   const [points, setPoints] = useState<number[][]>([])
   const [kind, setKind] = useState<ZoneKind>("work")
   const [name, setName] = useState("منطقة العمل")
+  // Hours are only meaningful for a restricted zone: a work or ignore zone is a statement
+  // about ground, not about time, and the API refuses a window on one.
+  const [windowMode, setWindowMode] = useState<"always" | "hours">("always")
+  const [days, setDays] = useState<number[]>([])
+  const [start, setStart] = useState("22:00")
+  const [end, setEnd] = useState("06:00")
   const [error, setError] = useState<string | null>(null)
   // Local copy: the camera object handed in is a snapshot, so after a successful save the
   // radio would keep showing the old policy until the whole list refetched.
@@ -52,7 +77,15 @@ export default function ZoneEditor({
 
   const save = useMutation({
     mutationFn: () =>
-      createCameraZone(camera.id, { name: name.trim() || "منطقة", kind, polygon: points }),
+      createCameraZone(camera.id, {
+        name: name.trim() || "منطقة",
+        kind,
+        polygon: points,
+        window:
+          kind === "restricted" && windowMode === "hours"
+            ? { mode: "hours", days, start, end }
+            : null,
+      }),
     onSuccess: () => {
       setPoints([])
       setError(null)
@@ -79,6 +112,13 @@ export default function ZoneEditor({
       setLocalGate(saved)
       queryClient.invalidateQueries({ queryKey: ["cameras"] })
     },
+    onError: (err) => setError(getErrorMessage(err)),
+  })
+
+  const toggle = useMutation({
+    mutationFn: (zone: { id: number; is_enabled: boolean }) =>
+      updateCameraZone(camera.id, zone.id, { is_enabled: !zone.is_enabled }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["camera-zones", camera.id] }),
     onError: (err) => setError(getErrorMessage(err)),
   })
 
@@ -109,7 +149,12 @@ export default function ZoneEditor({
       context.lineTo(CANVAS, at)
       context.stroke()
     }
-    const drawPolygon = (polygon: number[][], stroke: string, fill: string | null) => {
+    const drawPolygon = (
+      polygon: number[][],
+      stroke: string,
+      fill: string | null,
+      dashed = false,
+    ) => {
       if (polygon.length < 2) return
       context.beginPath()
       polygon.forEach(([x, y], index) => {
@@ -125,13 +170,20 @@ export default function ZoneEditor({
       }
       context.strokeStyle = stroke
       context.lineWidth = 2
+      context.setLineDash(dashed ? [8, 6] : [])
       context.stroke()
+      context.setLineDash([])
     }
     zones.data?.forEach((zone) =>
       drawPolygon(
         zone.polygon,
-        zone.kind === "work" ? "#f2c14e" : "#ef4444",
-        zone.kind === "work" ? "rgba(242,193,78,0.18)" : "rgba(239,68,68,0.18)",
+        zone.kind === "work" ? "#f2c14e" : zone.kind === "ignore" ? "#94a3b8" : "#ef4444",
+        zone.kind === "work"
+          ? "rgba(242,193,78,0.18)"
+          : zone.kind === "ignore"
+            ? "rgba(148,163,184,0.14)"
+            : "rgba(239,68,68,0.22)",
+        zone.kind === "restricted",
       ),
     )
     if (points.length) {
@@ -219,7 +271,76 @@ export default function ZoneEditor({
             >
               <option value="work">منطقة عمل — يُحتسب داخلها الإنذار</option>
               <option value="ignore">منطقة تجاهل — لا يُحتسب داخلها شيء</option>
+              <option value="restricted">
+                منطقة محظورة — تنبيه على أي شخص يدخلها، بدون اشتراط أي مهمة
+              </option>
             </select>
+            {kind === "restricted" && (
+              <div className="space-y-2 rounded-lg border border-red-500/40 bg-red-500/5 p-3">
+                <p className="text-xs font-medium">متى تكون المنطقة محظورة؟</p>
+                <select
+                  className="field"
+                  value={windowMode}
+                  onChange={(event) => setWindowMode(event.target.value as "always" | "hours")}
+                >
+                  <option value="always">على مدار اليوم</option>
+                  <option value="hours">في ساعات وأيام محددة</option>
+                </select>
+                {windowMode === "hours" && (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      {WEEKDAYS.map((day) => (
+                        <label key={day.value} className="flex items-center gap-1 text-xs">
+                          <input
+                            type="checkbox"
+                            checked={days.includes(day.value)}
+                            onChange={(event) =>
+                              setDays((current) =>
+                                event.target.checked
+                                  ? [...current, day.value]
+                                  : current.filter((value) => value !== day.value),
+                              )
+                            }
+                          />
+                          {day.label}
+                        </label>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="text-xs" htmlFor="zone-window-start">
+                        من
+                      </label>
+                      <input
+                        id="zone-window-start"
+                        type="time"
+                        className="field"
+                        value={start}
+                        onChange={(event) => setStart(event.target.value)}
+                      />
+                      <label className="text-xs" htmlFor="zone-window-end">
+                        إلى
+                      </label>
+                      <input
+                        id="zone-window-end"
+                        type="time"
+                        className="field"
+                        value={end}
+                        onChange={(event) => setEnd(event.target.value)}
+                      />
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      الوقت بتوقيت الموقع. لو «إلى» قبل «من» فالمنطقة تمتد بعد منتصف الليل: 22:00
+                      إلى 06:00 يوم الجمعة يعني من ليلة الجمعة حتى صباح السبت. خارج هذه الساعات لا
+                      يصدر أي تنبيه.
+                    </p>
+                  </>
+                )}
+                <p className="text-[11px] text-muted-foreground">
+                  التنبيه لا يعرف هوية الشخص: يسجّل المكان والوقت وصورة الدليل، ويصل للمشرف على
+                  تلجرام وواتساب. هذا ليس تصريح دخول ولا استثناء لأحد.
+                </p>
+              </div>
+            )}
             {/* A second, separate choice: what to do with a PPE box whose person cannot be
                 found. It does not change what counts as a violation for any camera that
                 keeps the default. */}
@@ -267,18 +388,32 @@ export default function ZoneEditor({
                   className="flex items-center justify-between rounded-lg border border-border px-3 py-2 text-xs"
                 >
                   <span>
-                    {zone.name} · {zone.kind === "work" ? "منطقة عمل" : "منطقة تجاهل"} ·{" "}
+                    {zone.name} · {ZONE_KIND_LABELS[zone.kind]} ·{" "}
+                    {zone.kind === "restricted"
+                      ? `${zone.window?.summary ?? "على مدار اليوم"} · `
+                      : ""}
                     {zone.polygon.length - 1} نقطة
+                    {!zone.is_enabled ? " · موقوفة" : ""}
                   </span>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`حذف ${zone.name}`}
-                    disabled={remove.isPending}
-                    onClick={() => remove.mutate(zone.id)}
-                  >
-                    <Trash2 />
-                  </Button>
+                  <span className="flex items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={toggle.isPending}
+                      onClick={() => toggle.mutate(zone)}
+                    >
+                      {zone.is_enabled ? "إيقاف" : "تفعيل"}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`حذف ${zone.name}`}
+                      disabled={remove.isPending}
+                      onClick={() => remove.mutate(zone.id)}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </span>
                 </div>
               ))
             ) : (
@@ -325,7 +460,7 @@ export default function ZoneEditor({
             {setMode.isPending && <p className="text-xs text-muted-foreground">جارٍ الحفظ…</p>}
           </div>
 
-          {workZones.length === 0 && (
+          {workZones.length === 0 && kind !== "restricted" && (
             <p className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
               هذه الكاميرا بلا منطقة عمل، والوضع الحالي:{" "}
               {mode === "silent"

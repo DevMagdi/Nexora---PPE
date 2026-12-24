@@ -17,6 +17,10 @@ from zoneinfo import ZoneInfo
 SITE_TIMEZONE = "Africa/Cairo"
 
 VIOLATION_LABELS: dict[str, str] = {
+    # Not a PPE item: a place nobody may stand in. It is stored and alerted as a violation
+    # because it is the same kind of record - a place, a time and a picture - and the
+    # supervisor's phone should not need a second app to read it.
+    "restricted_zone": "دخول منطقة محظورة",
     "NO-Hardhat": "بدون خوذة سلامة",
     "NO-Safety Vest": "بدون سترة عاكسة",
     "NO-Gloves": "بدون قفازات",
@@ -86,6 +90,19 @@ def format_site_day(value) -> str:
     return f"{value.day} {_ARABIC_MONTHS[value.month - 1]} {value.year}"
 
 
+# The first line of the alert. A restricted entry is not a PPE violation and must not be
+# announced as one: the supervisor's response is different (clear the area, check who let
+# them in) and the words on the phone decide which response they make.
+RESTRICTED_VIOLATION_TYPE = "restricted_zone"
+
+
+def violation_header(violation_type: str) -> str:
+    if violation_type == RESTRICTED_VIOLATION_TYPE:
+        # The label already is the sentence; the zone line below it says where.
+        return "⛔ دخول منطقة محظورة"
+    return f"⚠️ مخالفة سلامة: {violation_label(violation_type)}"
+
+
 def violation_label(violation_type: str) -> str:
     return VIOLATION_LABELS.get(violation_type, violation_type)
 
@@ -114,7 +131,7 @@ def render_violation_message(
     tells: when the camera could not tie the box to a person, the message says so.
     """
     lines = [
-        f"⚠️ مخالفة سلامة: {violation_label(violation_type)}",
+        violation_header(violation_type),
         _line("المصنع", site_name),
         _line("الكاميرا", camera_name),
         _line("المنطقة", zone),
@@ -221,6 +238,7 @@ def format_duration(seconds: float) -> str:
 __all__ = [
     "HEALTH_ICONS",
     "HEALTH_KIND_LABELS",
+    "RESTRICTED_VIOLATION_TYPE",
     "SITE_TIMEZONE",
     "VIOLATION_LABELS",
     "counted",
@@ -231,5 +249,6 @@ __all__ = [
     "render_violation_message",
     "site_zone",
     "to_site_time",
+    "violation_header",
     "violation_label",
 ]

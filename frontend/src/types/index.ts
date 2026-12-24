@@ -112,7 +112,30 @@ export interface Camera {
   rules_the_checkpoint_cannot_raise?: RuleKey[]
 }
 
-export type ZoneKind = "work" | "ignore"
+export type ZoneKind = "work" | "ignore" | "restricted"
+
+/**
+ * The hours a restricted zone is armed.
+ *
+ * `always` is the shape a work or ignore zone has by definition. `hours` needs a day list
+ * (ISO: 1 is Monday, 7 is Sunday) and two clock times, read on the site's clock; a window
+ * whose end is before its start runs past midnight, which is the shape a night shift needs.
+ */
+export interface ZoneWindow {
+  mode: "always" | "hours"
+  days: number[]
+  start: string | null
+  end: string | null
+  /** The same window in one Arabic sentence, composed by the server. */
+  summary: string
+}
+
+export interface ZoneWindowInput {
+  mode: "always" | "hours"
+  days: number[]
+  start: string | null
+  end: string | null
+}
 
 export interface CameraZone {
   id: number
@@ -121,6 +144,8 @@ export interface CameraZone {
   kind: ZoneKind
   polygon: number[][]
   is_enabled: boolean
+  /** Null for a work or ignore zone, and for a restricted zone armed round the clock. */
+  window: ZoneWindow | null
 }
 export interface CameraSourceFields {
   source_uri?: string
