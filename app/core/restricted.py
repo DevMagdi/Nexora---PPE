@@ -33,6 +33,7 @@ from datetime import UTC, datetime
 
 from app.core.config import settings
 from app.core.ppe import canonical_class_name
+from app.core.vest_colour import AUTHORISED, UNAUTHORISED, UNDETERMINED, classify
 from app.core.violation_checker import ViolationEvent
 from app.core.zones import RESTRICTED_ZONE, Zone, ground_point, inside_zone
 
@@ -40,6 +41,17 @@ from app.core.zones import RESTRICTED_ZONE, Zone, ground_point, inside_zone
 # it lives in ``EXTRA_ALERT_TYPES`` (app/core/alert_sounds.py) and in the Arabic label map
 # (app/alerts/arabic.py) beside the five PPE rules.
 RESTRICTED_VIOLATION_TYPE = "restricted_zone"
+# The three verdicts of the vest-colour layer, each its own violation type so the log, the
+# report, the filter and the sound can tell them apart without a join.
+RESTRICTED_AUTHORISED_TYPE = "restricted_zone_authorized"
+RESTRICTED_UNAUTHORISED_TYPE = "restricted_zone_unauthorized"
+RESTRICTED_UNDETERMINED_TYPE = "restricted_zone_undetermined"
+
+VERDICT_TYPES = {
+    AUTHORISED: RESTRICTED_AUTHORISED_TYPE,
+    UNAUTHORISED: RESTRICTED_UNAUTHORISED_TYPE,
+    UNDETERMINED: RESTRICTED_UNDETERMINED_TYPE,
+}
 
 PERSON_CLASS = "Person"
 
@@ -53,6 +65,18 @@ class RestrictedEntry:
     # How many people the frame shows inside the zone. Never used to name anybody; it is
     # what makes an alert for a crew of four read differently from an alert for one person.
     people: int = 1
+    # The vest-colour verdict, when the zone names a colour. None means the layer is off for
+    # this zone and the entry is reported plainly.
+    verdict: str | None = None
+    # Why a verdict is undetermined, so the alert can say "too small to read" rather than
+    # "unknown".
+    reason: str | None = None
+
+    @property
+    def violation_type(self) -> str:
+        if self.verdict is None:
+            return RESTRICTED_VIOLATION_TYPE
+        return VERDICT_TYPES[self.verdict]
 
 
 def armed_zones(zones, moment: datetime | None = None) -> list[Zone]:
@@ -73,11 +97,17 @@ def restricted_entries(
     frame_width: int,
     frame_height: int,
     moment: datetime | None = None,
+    frame=None,
 ) -> list[RestrictedEntry]:
     """Restricted zones with a person inside, one entry per zone.
 
     Membership is the person's ground point, the same rule the work-zone gate uses, so a
     person walking past the painted line is not inside the area.
+
+    When the zone names a vest colour, every person inside is classified and the zone takes
+    the most serious verdict it holds: one unauthorised person among five authorised ones is
+    an unauthorised entry, and an unreadable one is reported as unreadable rather than
+    assumed to be either.
     """
     armed = armed_zones(zones, moment)
     if not armed:
@@ -88,7 +118,9 @@ def restricted_entries(
     points = [
         (
             person,
-            ground_point(person.x1, person.y1, person.x2, person.y2, frame_width, frame_height),
+            ground_point(
+                person.x1, person.y1, person.x2, person.y2, frame_width, frame_height
+            ),
         )
         for person in persons
     ]
@@ -97,15 +129,36 @@ def restricted_entries(
         inside = [person for person, point in points if inside_zone(point, zone.polygon)]
         if not inside:
             continue
+        verdict, reason = None, None
+        colour = getattr(zone, "vest_colour", None)
+        if colour:
+            readings = [
+                classify(
+                    frame,
+                    (person.x1, person.y1, person.x2, person.y2),
+                    colour,
+                    getattr(zone, "vest_tolerance_degrees", None),
+                )
+                for person in inside
+            ]
+            verdicts = {reading.verdict for reading in readings}
+            if UNAUTHORISED in verdicts:
+                verdict = UNAUTHORISED
+            elif UNDETERMINED in verdicts:
+                verdict = UNDETERMINED
+                reason = next((r.reason for r in readings if r.verdict == UNDETERMINED), None)
+            else:
+                verdict = AUTHORISED
         entries.append(
             RestrictedEntry(
                 zone=zone.name or "منطقة محظورة",
                 confidence=max(person.confidence for person in inside),
                 people=len(inside),
+                verdict=verdict,
+                reason=reason,
             )
         )
     return entries
-
 
 @dataclass
 class _ZoneState:
@@ -129,10 +182,10 @@ class RestrictedEntryChecker:
     cooldown_seconds: int = 60
     persist_seconds: int = 8
     rearm_seconds: int = 0
-    _states: dict[tuple[int, str], _ZoneState] = field(default_factory=dict)
+    _states: dict[tuple[int, str, str | None], _ZoneState] = field(default_factory=dict)
     # Deliveries that already happened, kept apart from the per-frame evidence state, so a
     # reconnect or a dropped frame does not hand out a second alert inside the cooldown.
-    _delivered: dict[tuple[int, str], float] = field(default_factory=dict)
+    _delivered: dict[tuple[int, str, str | None], float] = field(default_factory=dict)
 
     def check(
         self,
@@ -141,10 +194,13 @@ class RestrictedEntryChecker:
         now: float | None = None,
     ) -> list[ViolationEvent]:
         moment = time.monotonic() if now is None else now
-        seen = {entry.zone: entry for entry in entries}
+        # Keyed by zone and verdict: an authorised entry that was just recorded must not hold
+        # back the unauthorised one that follows it. The two are different events with
+        # different responses.
+        seen = {(entry.zone, entry.verdict): entry for entry in entries}
 
-        for (entry_camera, zone), state in self._states.items():
-            if entry_camera != camera_id or zone in seen:
+        for (entry_camera, zone, verdict), state in self._states.items():
+            if entry_camera != camera_id or (zone, verdict) in seen:
                 continue
             # The zone is armed and empty: the incident has cleared, which is what the
             # rearm window waits for.
@@ -153,8 +209,8 @@ class RestrictedEntryChecker:
                 state.clear_since = moment
 
         events: list[ViolationEvent] = []
-        for zone, entry in seen.items():
-            key = (camera_id, zone)
+        for (zone, verdict), entry in seen.items():
+            key = (camera_id, zone, verdict)
             state = self._states.get(key)
             if state is None:
                 state = _ZoneState(
@@ -179,10 +235,11 @@ class RestrictedEntryChecker:
             events.append(
                 ViolationEvent(
                     camera_id=camera_id,
-                    violation_type=RESTRICTED_VIOLATION_TYPE,
+                    violation_type=entry.violation_type,
                     confidence=entry.confidence,
                     zone=zone,
                     occurred_at=datetime.now(UTC),
+                    reason=entry.reason,
                 )
             )
         return events
@@ -192,7 +249,9 @@ class RestrictedEntryChecker:
             return True
         return state.clear_since is not None and now - state.clear_since >= self.rearm_seconds
 
-    def seed_last_delivery(self, camera_id: int, zone: str, seconds_ago: float) -> None:
+    def seed_last_delivery(
+        self, camera_id: int, zone: str, seconds_ago: float, verdict: str | None = None
+    ) -> None:
         """Carry the cooldown across a restart of the process.
 
         The evidence window still has to be rebuilt from live frames; only the fact that
@@ -201,7 +260,7 @@ class RestrictedEntryChecker:
         """
         if seconds_ago < 0:
             return
-        key = (camera_id, zone)
+        key = (camera_id, zone, verdict)
         at = time.monotonic() - seconds_ago
         if at > self._delivered.get(key, float("-inf")):
             self._delivered[key] = at
@@ -219,7 +278,11 @@ class RestrictedEntryChecker:
 
 __all__ = [
     "PERSON_CLASS",
+    "RESTRICTED_AUTHORISED_TYPE",
+    "RESTRICTED_UNAUTHORISED_TYPE",
+    "RESTRICTED_UNDETERMINED_TYPE",
     "RESTRICTED_VIOLATION_TYPE",
+    "VERDICT_TYPES",
     "RestrictedEntry",
     "RestrictedEntryChecker",
     "armed_zones",

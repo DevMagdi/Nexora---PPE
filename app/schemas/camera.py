@@ -187,6 +187,9 @@ class ZoneWindowInput(BaseModel):
         )
 
 
+VestColour = Literal["blue", "orange", "yellow", "green", "red", "white"]
+
+
 class ZoneCreate(BaseModel):
     """A work, ignore or restricted area drawn on one camera, points normalized to the frame."""
 
@@ -197,6 +200,10 @@ class ZoneCreate(BaseModel):
     # Only a restricted zone takes hours: a work or ignore zone is a statement about ground,
     # not about time, and accepting a window there would promise something the gate never does.
     window: ZoneWindowInput | None = None
+    # The authorisation layer: the vest colour this area allows, and how far from it still
+    # counts as that colour. Only a restricted zone takes either.
+    vest_colour: VestColour | None = None
+    vest_tolerance_degrees: int | None = Field(default=None, ge=5, le=60)
 
     @field_validator("polygon")
     @classmethod
@@ -215,6 +222,12 @@ class ZoneCreate(BaseModel):
             raise ValueError("Only a restricted zone carries a window of hours")
         if self.window is not None:
             self.window.to_window()  # raises on an unreadable or contradictory window
+        if (self.vest_colour is not None or self.vest_tolerance_degrees is not None) and (
+            self.kind != "restricted"
+        ):
+            raise ValueError("Only a restricted zone carries a vest colour")
+        if self.vest_tolerance_degrees is not None and self.vest_colour is None:
+            raise ValueError("A tolerance needs a vest colour to apply to")
         return self
 
 
@@ -228,6 +241,8 @@ class ZoneUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     is_enabled: bool | None = None
     window: ZoneWindowInput | None = None
+    vest_colour: VestColour | None = None
+    vest_tolerance_degrees: int | None = Field(default=None, ge=5, le=60)
 
     @model_validator(mode="after")
     def _readable_window(self) -> ZoneUpdate:
@@ -256,6 +271,9 @@ class ZoneResponse(BaseModel):
     is_enabled: bool
     # None for a work or ignore zone, and for a restricted zone armed round the clock.
     window: ZoneWindowResponse | None = None
+    # The authorisation layer, when this zone names a vest colour.
+    vest_colour: str | None = None
+    vest_tolerance_degrees: int | None = None
 
 
 class ZoneModeUpdate(BaseModel):

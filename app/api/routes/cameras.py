@@ -563,6 +563,8 @@ def _zone_response(zone: CameraZone) -> ZoneResponse:
         polygon=zone.polygon,
         is_enabled=zone.is_enabled,
         window=_window_response(zone),
+        vest_colour=zone.vest_colour,
+        vest_tolerance_degrees=zone.vest_tolerance_degrees,
     )
 
 
@@ -610,6 +612,8 @@ async def _push_zones(db: AsyncSession, camera_id: int, request: Request) -> Non
                 polygon=normalize_polygon(row.polygon),
                 name=row.name,
                 window=window_from_row(row) if row.kind == "restricted" else None,
+                vest_colour=getattr(row, "vest_colour", None),
+                vest_tolerance_degrees=getattr(row, "vest_tolerance_degrees", None),
             )
             for row in rows
         ]
@@ -671,6 +675,8 @@ async def create_zone(
         kind=payload.kind,
         polygon=[list(point) for point in polygon],
         is_enabled=payload.is_enabled,
+        vest_colour=payload.vest_colour,
+        vest_tolerance_degrees=payload.vest_tolerance_degrees,
         **_stored_window(payload.window),
     )
     db.add(zone)
@@ -741,6 +747,16 @@ async def update_zone(
     if payload.is_enabled is not None:
         zone.is_enabled = payload.is_enabled
         changes["is_enabled"] = payload.is_enabled
+    if payload.vest_colour is not None or payload.vest_tolerance_degrees is not None:
+        if zone.kind != "restricted":
+            raise HTTPException(
+                status_code=422, detail="Only a restricted zone carries a vest colour"
+            )
+        if payload.vest_colour is not None:
+            zone.vest_colour = payload.vest_colour
+        if payload.vest_tolerance_degrees is not None:
+            zone.vest_tolerance_degrees = payload.vest_tolerance_degrees
+        changes["vest_colour"] = payload.vest_colour
     if payload.window is not None:
         if zone.kind != "restricted":
             raise HTTPException(

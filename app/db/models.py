@@ -176,6 +176,12 @@ class CameraZone(Base):
     window_days: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
     window_start: Mapped[str | None] = mapped_column(String(5), nullable=True)  # HH:MM
     window_end: Mapped[str | None] = mapped_column(String(5), nullable=True)  # HH:MM
+    # The vest colour this area allows, from the closed palette in app/core/vest_colour.py.
+    # NULL means the authorisation layer is off for this zone and an entry is reported
+    # plainly, exactly as before.
+    vest_colour: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # Degrees of hue either side of that colour that still count as the same colour.
+    vest_tolerance_degrees: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     camera: Mapped[Camera] = relationship("Camera", back_populates="zones")
