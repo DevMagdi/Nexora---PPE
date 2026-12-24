@@ -100,7 +100,7 @@ class Settings(BaseSettings):
     # Authentication & bootstrap account. Defaults are random and development-only.
     JWT_SECRET: str = Field(default_factory=lambda: secrets.token_urlsafe(48))
     JWT_ALGORITHM: Literal["HS256"] = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 240
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
     MEDIA_TOKEN_EXPIRE_MINUTES: int = 10
     ACCESS_COOKIE_NAME: str = "nexora_access"
     MEDIA_COOKIE_NAME: str = "nexora_media"

@@ -75,6 +75,11 @@ CAPABILITIES: dict[str, frozenset[str]] = {
     VIEWER: frozenset({VIEW_VIOLATIONS}),
 }
 
+# The accounts that can arm a zone, name the vest colour that opens it, add a camera or
+# change an account: a stolen password alone must not be enough for these.
+TWO_FACTOR_ROLES: frozenset[str] = frozenset({ADMIN, SUPERVISOR})
+
+
 # A contractor account with no site would see every plant that ever signed up, which is the
 # opposite of the point. Confinement is a requirement of the role, not a preference.
 SITE_CONFINED_ROLES: frozenset[str] = frozenset({CONTRACTOR})
@@ -86,6 +91,10 @@ def can(role: str, capability: str) -> bool:
 
 def capabilities(role: str) -> list[str]:
     return sorted(CAPABILITIES.get(role, frozenset()))
+
+
+def requires_2fa(role: str) -> bool:
+    return role in TWO_FACTOR_ROLES
 
 
 def requires_site(role: str) -> bool:
@@ -102,6 +111,8 @@ __all__ = [
     "SITE_CONFINED_ROLES",
     "SITE_MANAGER",
     "SUPERVISOR",
+    "TWO_FACTOR_ROLES",
+    "requires_2fa",
     "VIEWER",
     "can",
     "capabilities",

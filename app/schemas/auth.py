@@ -13,6 +13,23 @@ UserRole = Literal["admin", "supervisor", "hse", "site_manager", "contractor", "
 class LoginResponse(BaseModel):
     authenticated: bool = True
     must_change_password: bool
+    # Set when this account must present a second factor and has not enrolled one yet: the
+    # response carries the seed once, and nothing else works until a code is confirmed.
+    totp_setup_required: bool = False
+    totp_secret: str | None = None
+    totp_provisioning_uri: str | None = None
+
+
+class TotpEnrolRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=10)
+
+
+class SessionResponse(BaseModel):
+    id: str
+    created_at: datetime
+    last_seen_at: datetime
+    user_agent: str | None = None
+    current: bool = False
 
 
 class MeResponse(BaseModel):

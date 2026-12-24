@@ -95,12 +95,24 @@ async def test_initial_password_change_revokes_old_session(anon_client, db_sessi
     assert old_session.status_code == 401
 
 
-async def test_password_change_enforces_policy(anon_client, test_user):
+async def test_password_change_enforces_policy(anon_client, test_user, db_session):
+    from app.core import totp
+    from app.db.secret_box import decrypt_text
+
     login = await anon_client.post(
         "/api/v1/auth/login",
         data={"username": test_user.username, "password": "admin123"},
     )
     assert login.status_code == 200
+    # An admin has to confirm an authenticator before it holds a session at all, so the
+    # password change happens inside the flow a real admin goes through.
+    assert login.json()["totp_setup_required"] is True
+    await db_session.refresh(test_user)
+    enrolled = await anon_client.post(
+        "/api/v1/auth/totp/enrol",
+        json={"code": totp.code_at(decrypt_text(test_user.totp_secret_enc))},
+    )
+    assert enrolled.status_code == 200, enrolled.text
 
     too_short = await anon_client.post(
         "/api/v1/auth/change-password",
@@ -121,13 +133,23 @@ async def test_password_change_enforces_policy(anon_client, test_user):
     assert wrong_current.status_code == 400
 
 
-async def test_logout_revokes_access_and_media_tokens(anon_client, test_user, db_session):
-    access = create_access_token(str(test_user.id), token_version=test_user.token_version)
-    media = create_access_token(
-        str(test_user.id), token_type="media", token_version=test_user.token_version
+async def test_logout_revokes_the_session_it_was_called_from(anon_client, test_user, db_session):
+    """Signing out cuts this device: its access and media tokens stop being accepted."""
+    from app.core import totp
+    from app.db.secret_box import decrypt_text
+    from app.db.models import UserSession
+
+    await anon_client.post(
+        "/api/v1/auth/login", data={"username": test_user.username, "password": "admin123"}
     )
-    anon_client.cookies.set(access_cookie_name(), access)
-    anon_client.cookies.set(media_cookie_name(), media)
+    await db_session.refresh(test_user)
+    await anon_client.post(
+        "/api/v1/auth/totp/enrol",
+        json={"code": totp.code_at(decrypt_text(test_user.totp_secret_enc))},
+    )
+    access = anon_client.cookies.get(access_cookie_name())
+    media = anon_client.cookies.get(media_cookie_name())
+    assert access and media
 
     logged_out = await anon_client.post(
         "/api/v1/auth/logout", headers={"Authorization": f"Bearer {access}"}
@@ -136,7 +158,13 @@ async def test_logout_revokes_access_and_media_tokens(anon_client, test_user, db
     assert any("Max-Age=0" in cookie for cookie in logged_out.headers.get_list("set-cookie"))
 
     await db_session.refresh(test_user)
-    assert test_user.token_version == 1
+    sessions = (
+        await db_session.execute(
+            UserSession.__table__.select().where(UserSession.user_id == test_user.id)
+        )
+    ).all()
+    assert len(sessions) == 1
+    assert sessions[0].revoked_at is not None
     assert (
         await anon_client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {access}"})
     ).status_code == 401

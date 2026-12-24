@@ -23,9 +23,46 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from app.core.config import settings
 
 MAGIC = b"NXCAM1"
+# A second magic for values that are not camera credentials (the TOTP seed). Distinct
+# so a seed blob cannot be passed off as a credential blob or the reverse.
+SEED_MAGIC = b"NXSEED1"
 NONCE_SIZE = 12
 TAG_SIZE = 16
 PREFIX = "v1:"
+
+
+def encrypt_text(value: str) -> str:
+    """Encrypt one short secret (a TOTP seed) with the same key, under its own magic."""
+    nonce = secrets.token_bytes(NONCE_SIZE)
+    encryptor = Cipher(algorithms.AES(_key()), modes.GCM(nonce)).encryptor()
+    encryptor.authenticate_additional_data(SEED_MAGIC)
+    ciphertext = encryptor.update(value.encode("utf-8")) + encryptor.finalize()
+    return PREFIX + base64.urlsafe_b64encode(
+        SEED_MAGIC + nonce + ciphertext + encryptor.tag
+    ).decode()
+
+
+def decrypt_text(value: str | None) -> str:
+    """Inverse of encrypt_text. Raises CredentialError rather than returning garbage."""
+    if not value:
+        return ""
+    if not value.startswith(PREFIX):
+        raise CredentialError("Stored secret uses an unknown format")
+    try:
+        blob = base64.urlsafe_b64decode(value[len(PREFIX) :])
+    except (binascii.Error, ValueError) as exc:
+        raise CredentialError("Stored secret is corrupt") from exc
+    header = len(SEED_MAGIC) + NONCE_SIZE
+    if len(blob) < header + TAG_SIZE or not blob.startswith(SEED_MAGIC):
+        raise CredentialError("Stored secret is corrupt")
+    nonce = blob[len(SEED_MAGIC) : header]
+    ciphertext, tag = blob[header:-TAG_SIZE], blob[-TAG_SIZE:]
+    decryptor = Cipher(algorithms.AES(_key()), modes.GCM(nonce, tag)).decryptor()
+    decryptor.authenticate_additional_data(SEED_MAGIC)
+    try:
+        return (decryptor.update(ciphertext) + decryptor.finalize()).decode("utf-8")
+    except InvalidTag as exc:
+        raise CredentialError("Stored secret cannot be decrypted with this key") from exc
 
 
 class CredentialError(ValueError):

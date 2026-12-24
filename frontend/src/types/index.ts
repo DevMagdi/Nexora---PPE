@@ -41,6 +41,23 @@ export type ConnectionStatus =
   "starting" | "running" | "retrying" | "stopped" | "completed" | "error"
 export type RuleKey = "helmet" | "vest" | "gloves" | "boots" | "goggles"
 
+/** One signed-in device, as the session list shows it. */
+export interface AccountSession {
+  id: string
+  created_at: string
+  last_seen_at: string
+  user_agent: string | null
+  current: boolean
+}
+
+export interface LoginResponse {
+  authenticated: boolean
+  must_change_password: boolean
+  totp_setup_required?: boolean
+  totp_secret?: string | null
+  totp_provisioning_uri?: string | null
+}
+
 export interface MeResponse {
   id: number
   username: string

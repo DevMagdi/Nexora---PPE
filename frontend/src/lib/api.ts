@@ -1,5 +1,6 @@
 import axios from "axios"
 import type {
+  AccountSession,
   AlertFailureSummary,
   AlertSoundEntry,
   AlertSoundPayload,
@@ -40,8 +41,24 @@ api.interceptors.response.use(
 export async function me(): Promise<MeResponse> {
   return (await api.get("/auth/me")).data
 }
-export async function login(username: string, password: string): Promise<LoginResponse> {
-  return (await api.post("/auth/login", new URLSearchParams({ username, password }))).data
+export async function login(
+  username: string,
+  password: string,
+  totpCode?: string,
+): Promise<LoginResponse> {
+  const body = new URLSearchParams({ username, password })
+  if (totpCode) body.set("totp_code", totpCode)
+  return (await api.post("/auth/login", body)).data
+}
+/** Confirm the authenticator an admin or supervisor was just given the seed for. */
+export async function enrolTotp(code: string): Promise<LoginResponse> {
+  return (await api.post("/auth/totp/enrol", { code })).data
+}
+export async function getSessions(): Promise<AccountSession[]> {
+  return (await api.get("/auth/sessions")).data
+}
+export async function revokeSession(id: string): Promise<void> {
+  await api.delete(`/auth/sessions/${id}`)
 }
 export async function logout(): Promise<void> {
   await api.post("/auth/logout")

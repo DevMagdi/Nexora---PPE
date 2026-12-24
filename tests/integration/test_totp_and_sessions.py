@@ -1,0 +1,201 @@
+"""The second factor, and one session per device.
+
+Two behaviours are load-bearing here and both are about a stolen password or a shared
+browser: an account that can arm a zone or change the vest colour cannot be opened with a
+password alone, and a session cut from the list stops working on the next request while the
+other devices keep working.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from app.core import totp
+from app.core.auth import create_access_token, hash_password
+from app.core.config import settings
+from app.db.models import User, UserSession
+
+
+async def _account(db, name: str, role: str, password: str = "StrongPass!2026-Local") -> User:
+    user = User(
+        username=name,
+        role=role,
+        password_hash=hash_password(password),
+        is_active=True,
+        must_change_password=False,
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+async def _login(client, username: str, password: str = "StrongPass!2026-Local", code=None):
+    data = {"username": username, "password": password}
+    if code is not None:
+        data["totp_code"] = code
+    return await client.post("/api/v1/auth/login", data=data)
+
+
+def _current_code(user: User) -> str:
+    from app.db.secret_box import decrypt_text
+
+    return totp.code_at(decrypt_text(user.totp_secret_enc))
+
+
+async def test_the_default_access_token_lifetime_is_one_hour():
+    assert settings.ACCESS_TOKEN_EXPIRE_MINUTES == 60
+
+
+async def test_an_admin_cannot_sign_in_with_a_password_alone(anon_client, db_session):
+    admin = await _account(db_session, "totp-admin", "admin")
+    response = await _login(anon_client, admin.username)
+    assert response.status_code == 200
+    body = response.json()
+    # No session: the response carries the seed to enrol with and nothing else.
+    assert body["authenticated"] is False
+    assert body["totp_setup_required"] is True
+    assert body["totp_secret"]
+    assert body["totp_provisioning_uri"].startswith("otpauth://totp/")
+    assert "access_token" not in anon_client.cookies
+
+    await db_session.refresh(admin)
+    assert admin.totp_confirmed_at is None
+    # The setup token must not open anything else.
+    blocked = await anon_client.get("/api/v1/cameras")
+    assert blocked.status_code == 401
+
+
+async def test_enrolment_with_the_right_code_opens_a_session(anon_client, db_session):
+    admin = await _account(db_session, "totp-admin-2", "admin")
+    await _login(anon_client, admin.username)
+    await db_session.refresh(admin)
+
+    wrong = await anon_client.post("/api/v1/auth/totp/enrol", json={"code": "000000"})
+    assert wrong.status_code == 400
+
+    enrolled = await anon_client.post(
+        "/api/v1/auth/totp/enrol", json={"code": _current_code(admin)}
+    )
+    assert enrolled.status_code == 200, enrolled.text
+    assert enrolled.json()["authenticated"] is True
+    await db_session.refresh(admin)
+    assert admin.totp_confirmed_at is not None
+
+    listing = await anon_client.get("/api/v1/auth/sessions")
+    assert listing.status_code == 200
+    assert [row["current"] for row in listing.json()] == [True]
+
+
+async def test_a_later_login_needs_the_code(anon_client, db_session):
+    admin = await _account(db_session, "totp-admin-3", "admin")
+    await _login(anon_client, admin.username)
+    await db_session.refresh(admin)
+    await anon_client.post("/api/v1/auth/totp/enrol", json={"code": _current_code(admin)})
+    await db_session.refresh(admin)
+    anon_client.cookies.clear()
+
+    without = await _login(anon_client, admin.username)
+    assert without.status_code == 401
+    assert without.json()["detail"] == "Incorrect authentication code"
+
+    # The same code cannot be replayed: the counter of the accepted code is remembered.
+    replay = await _login(anon_client, admin.username, code=_current_code(admin))
+    assert replay.status_code == 401
+
+    # The next step's code works.
+    admin.totp_last_counter = None
+    await db_session.commit()
+    fresh = await _login(anon_client, admin.username, code=_current_code(admin))
+    assert fresh.status_code == 200
+    assert fresh.json()["authenticated"] is True
+
+
+async def test_a_viewer_is_not_asked_for_a_second_factor(anon_client, db_session):
+    viewer = await _account(db_session, "totp-viewer", "viewer")
+    response = await _login(anon_client, viewer.username)
+    assert response.status_code == 200
+    assert response.json()["authenticated"] is True
+    assert response.json()["totp_setup_required"] is False
+
+
+async def test_revoking_one_session_does_not_touch_the_other(anon_client, db_session):
+    viewer = await _account(db_session, "session-viewer", "viewer")
+
+    first = await _login(anon_client, viewer.username)
+    assert first.status_code == 200
+    first_cookies = dict(anon_client.cookies)
+    anon_client.cookies.clear()
+
+    second = await _login(anon_client, viewer.username)
+    assert second.status_code == 200
+    second_cookies = dict(anon_client.cookies)
+
+    listing = await anon_client.get("/api/v1/auth/sessions")
+    assert listing.status_code == 200
+    sessions = listing.json()
+    assert len(sessions) == 2
+    current = next(row for row in sessions if row["current"])
+    other = next(row for row in sessions if not row["current"])
+
+    revoked = await anon_client.delete(f"/api/v1/auth/sessions/{other['id']}")
+    assert revoked.status_code == 204
+
+    # The device that was cut is refused on its next request; the one still signed in is not.
+    anon_client.cookies.clear()
+    anon_client.cookies.update(first_cookies)
+    assert (await anon_client.get("/api/v1/auth/me")).status_code == 401
+
+    anon_client.cookies.clear()
+    anon_client.cookies.update(second_cookies)
+    assert (await anon_client.get("/api/v1/auth/me")).status_code == 200
+    assert current["id"]
+
+
+async def test_a_session_belonging_to_someone_else_is_not_found(anon_client, db_session):
+    owner = await _account(db_session, "session-owner", "viewer")
+    stranger = await _account(db_session, "session-stranger", "viewer")
+    await _login(anon_client, owner.username)
+    owner_session = (await anon_client.get("/api/v1/auth/sessions")).json()[0]
+
+    anon_client.cookies.clear()
+    await _login(anon_client, stranger.username)
+    response = await anon_client.delete(f"/api/v1/auth/sessions/{owner_session['id']}")
+    assert response.status_code == 404
+
+    await db_session.rollback()
+    row = await db_session.get(UserSession, owner_session["id"])
+    assert row is not None and row.revoked_at is None
+
+
+async def test_a_token_for_a_revoked_session_is_refused(anon_client, db_session):
+    viewer = await _account(db_session, "session-token", "viewer")
+    await _login(anon_client, viewer.username)
+    session_id = (await anon_client.get("/api/v1/auth/sessions")).json()[0]["id"]
+
+    row = await db_session.get(UserSession, session_id)
+    row.revoked_at = datetime.now(UTC).replace(tzinfo=None)
+    await db_session.commit()
+
+    anon_client.cookies.clear()
+    token = create_access_token(
+        str(viewer.id),
+        token_version=viewer.token_version,
+        session_id=session_id,
+    )
+    anon_client.headers["Authorization"] = f"Bearer {token}"
+    assert (await anon_client.get("/api/v1/auth/me")).status_code == 401
+
+
+async def test_logout_signs_out_only_this_device(anon_client, db_session):
+    viewer = await _account(db_session, "session-logout", "viewer")
+    await _login(anon_client, viewer.username)
+    first_cookies = dict(anon_client.cookies)
+    anon_client.cookies.clear()
+    await _login(anon_client, viewer.username)
+
+    assert (await anon_client.post("/api/v1/auth/logout")).status_code == 204
+
+    anon_client.cookies.clear()
+    anon_client.cookies.update(first_cookies)
+    assert (await anon_client.get("/api/v1/auth/me")).status_code == 200
