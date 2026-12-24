@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from app.core.auth import hash_password
-from app.db.models import Camera, User
+from app.core.roles import requires_site, requires_zone
+from app.db.models import Camera, Site, User
 from tests.support import auth_headers
 
 
@@ -10,9 +11,26 @@ async def _token(db, user):
 
 
 async def _user(db, name, role):
+    """An account with the scope its role cannot exist without.
+
+    Since the permission model landed, a role that needs a site (or a site and a zone) is
+    refused by the API when the account has none - so a test account gets one.
+    """
+    site_id = None
+    zone = None
+    if requires_site(role):
+        site = Site(name=f"{name} site", kind="factory")
+        db.add(site)
+        await db.commit()
+        await db.refresh(site)
+        site_id = site.id
+    if requires_zone(role):
+        zone = "خط التعبئة"
     user = User(
         username=name,
         role=role,
+        site_id=site_id,
+        zone=zone,
         password_hash=hash_password("StrongPass!2026-Local"),
         is_active=True,
         must_change_password=False,
@@ -23,9 +41,14 @@ async def _user(db, name, role):
     return user
 
 
-async def test_admin_issues_one_time_users_and_audits(test_client):
+async def test_admin_issues_one_time_users_and_audits(test_client, db_session):
+    site = Site(name="Issue site", kind="factory")
+    db_session.add(site)
+    await db_session.commit()
+    await db_session.refresh(site)
     response = await test_client.post(
-        "/api/v1/auth/users", json={"username": "site-viewer", "role": "viewer"}
+        "/api/v1/auth/users",
+        json={"username": "site-viewer", "role": "viewer", "site_id": site.id},
     )
     assert response.status_code == 201
     issued = response.json()
@@ -62,7 +85,13 @@ async def test_viewer_is_read_only(test_client, db_session):
     )
     db_session.add(camera)
     await db_session.commit()
-    for endpoint in ["/cameras", "/violations", "/dashboard", "/sites"]:
+    # A viewer watches live and nothing else: not the record, not the configuration. The site
+    # list stays readable because the live screen has to name the site it is showing.
+    for endpoint in ["/violations", "/dashboard"]:
+        assert (await test_client.get("/api/v1" + endpoint, headers=headers)).status_code == 403
+    # The camera list and the site list stay readable: the live screen a viewer is allowed to
+    # watch has to name what it is showing. Neither carries the record.
+    for endpoint in ["/cameras", "/sites"]:
         assert (await test_client.get("/api/v1" + endpoint, headers=headers)).status_code == 200
     # /meta/system names the installation's checkpoint and confidence: admin and supervisor.
     for endpoint in ["/auth/users", "/auth/audit-log", "/metrics", "/meta/system"]:
@@ -117,11 +146,13 @@ async def test_supervisor_operates_but_cannot_administer(test_client, db_session
 
 
 async def test_admin_cannot_promote_through_api_or_disable_self(test_client, test_user):
-    assert (
-        await test_client.post(
-            "/api/v1/auth/users", json={"username": "new-admin", "role": "admin"}
-        )
-    ).status_code == 422
+    # Rule 2: an administrator may not mint an account at its own level, so a second
+    # administrator is refused outright rather than by a validation error.
+    response = await test_client.post(
+        "/api/v1/auth/users", json={"username": "new-admin", "role": "admin"}
+    )
+    assert response.status_code == 403
+    assert "cannot create or change" in response.json()["detail"]
     assert (
         await test_client.post(
             "/api/v1/auth/users", json={"username": "new-user", "sector": "obsolete"}
