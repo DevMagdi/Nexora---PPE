@@ -326,7 +326,9 @@ def create_app() -> FastAPI:
     from app.api.routes.cameras import router as cameras_router
     from app.api.routes.health import router as health_router
     from app.api.routes.meta import router as meta_router
+    from app.api.routes.provider_access import router as provider_access_router
     from app.api.routes.reports import router as reports_router
+    from app.api.routes.retention import router as retention_router
     from app.api.routes.stream import router as stream_router
     from app.api.routes.violations import router as violations_router
 
@@ -340,6 +342,8 @@ def create_app() -> FastAPI:
     app.include_router(violations_router, prefix="/api/v1")
     app.include_router(reports_router, prefix="/api/v1")
     app.include_router(stream_router, prefix="/api/v1")
+    app.include_router(provider_access_router, prefix="/api/v1")
+    app.include_router(retention_router, prefix="/api/v1")
 
     os.makedirs(settings.FRAMES_DIR, exist_ok=True)
 
