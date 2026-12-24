@@ -25,6 +25,12 @@ from tests.support import open_session  # noqa: E402
 # deployment ships PostgreSQL, where a migration is a plain ALTER instead of the table copy
 # batch_alter_table performs on SQLite, and where the outer joins in the failure report are
 # planned differently. scripts/ci.sh postgres runs this same suite against PostgreSQL.
+# The double-submit pair every test client carries: the cookie the page would read and the
+# header it would send back. A test that wants to prove the check refuses something removes
+# one of the two.
+CSRF_TOKEN = "test-csrf-token-2026"
+CSRF_HEADERS = {"X-CSRF-Token": CSRF_TOKEN}
+
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
 
 
@@ -153,13 +159,13 @@ async def test_client(db_session: AsyncSession, test_user: User):
         token_version=test_user.token_version,
         session_id=session_id,
     )
-    headers = {"Authorization": f"Bearer {token}"}
+    headers = {"Authorization": f"Bearer {token}", **CSRF_HEADERS}
 
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test",
         headers=headers,
-        cookies={media_cookie_name(): media_token},
+        cookies={media_cookie_name(): media_token, "csrf_token": CSRF_TOKEN},
     ) as client:
         yield client
 
@@ -178,6 +184,8 @@ async def anon_client(db_session: AsyncSession):
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="http://test",
+        headers=dict(CSRF_HEADERS),
+        cookies={"csrf_token": CSRF_TOKEN},
     ) as client:
         yield client
 

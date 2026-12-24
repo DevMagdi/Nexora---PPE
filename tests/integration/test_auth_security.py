@@ -160,7 +160,9 @@ async def test_logout_revokes_the_session_it_was_called_from(anon_client, test_u
     await db_session.refresh(test_user)
     sessions = (
         await db_session.execute(
-            UserSession.__table__.select().where(UserSession.user_id == test_user.id)
+            UserSession.__table__.select().where(
+                UserSession.user_id == test_user.id, UserSession.kind == "access"
+            )
         )
     ).all()
     assert len(sessions) == 1

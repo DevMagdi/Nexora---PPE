@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import create_access_token
 from app.db.models import AlertLog, Camera, Site, User, Violation
 from app.reports.shift import shift_window
+from tests.conftest import CSRF_HEADERS, CSRF_TOKEN
 from tests.support import auth_headers
 
 
@@ -289,7 +290,10 @@ async def concurrent_client(tmp_path):
     app.state.camera_manager = manager
 
     async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://testserver"
+        transport=ASGITransport(app=app),
+        base_url="http://testserver",
+        headers=dict(CSRF_HEADERS),
+        cookies={"csrf_token": CSRF_TOKEN},
     ) as client:
         yield client, factory
     await engine.dispose()

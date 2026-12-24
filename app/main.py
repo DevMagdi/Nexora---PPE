@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.alerts.channels import assert_delivery_configured, delivery_state
+from app.core import csrf
 from app.core.auth import ensure_jwt_secret_strength, get_current_user_media
 from app.core.config import settings
 from app.core.logging import configure_root_logger, get_logger
@@ -231,6 +232,14 @@ def create_app() -> FastAPI:
         ):
             return JSONResponse(status_code=400, content={"detail": "HTTPS is required"})
 
+        # Every request that changes something carries the double-submit token, in every
+        # environment: a check that only runs in production is a check nobody has tested.
+        if csrf.needs_check(request) and not csrf.verify(request):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "CSRF token missing or invalid"},
+            )
+
         origin = request.headers.get("origin")
         if (
             settings.APP_ENV == "prod"
@@ -241,6 +250,10 @@ def create_app() -> FastAPI:
             return JSONResponse(status_code=403, content={"detail": "Untrusted request origin"})
 
         response = await call_next(request)
+        if not request.cookies.get(csrf.CSRF_COOKIE):
+            # First response of a session hands the page its token. The page reads it and
+            # sends it back in the header on the next write.
+            csrf.set_csrf_cookie(response, request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         if settings.APP_ENV != "dev":
             response.headers["X-Frame-Options"] = "DENY"

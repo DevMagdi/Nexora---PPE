@@ -14,6 +14,13 @@ from app.core.auth import create_access_token
 from app.db.models import User, UserSession
 
 
+def drop_session_cookies(client) -> None:
+    """Sign a test client out without losing the CSRF cookie a real browser keeps."""
+    for name in list(client.cookies.keys()):
+        if name != "csrf_token":
+            client.cookies.delete(name)
+
+
 async def open_session(db: AsyncSession, user: User) -> str:
     """One signed-in device for a test account."""
     session = UserSession(id=str(uuid.uuid4()), user_id=user.id)

@@ -17,13 +17,34 @@ async def test_metrics_requires_admin(test_client, anon_client):
     assert unauthorized.status_code == 401
 
 
-async def test_auth_login_sets_httponly_cookies_and_me(anon_client, test_user):
+async def test_auth_login_sets_httponly_cookies_and_me(anon_client, db_session):
+    """Signing in sets HttpOnly session cookies and the page gets a readable CSRF token.
+
+    A viewer, not the admin fixture: an admin now needs a second factor before it holds a
+    session at all, and that flow has its own tests.
+    """
+    from app.core.auth import hash_password
+    from app.db.models import User
+
+    user = User(
+        username="cookie.viewer",
+        password_hash=hash_password("StrongPass!2026-Local"),
+        role="viewer",
+        is_active=True,
+        must_change_password=False,
+    )
+    db_session.add(user)
+    await db_session.commit()
+
     response = await anon_client.post(
         "/api/v1/auth/login",
-        data={"username": "admin", "password": "admin123"},
+        data={"username": user.username, "password": "StrongPass!2026-Local"},
     )
     assert response.status_code == 200
-    assert response.json() == {"authenticated": True, "must_change_password": False}
+    body = response.json()
+    assert body["authenticated"] is True
+    assert body["must_change_password"] is False
+    assert body["totp_setup_required"] is False
     assert "access_token" not in response.json()
     cookies = response.headers.get_list("set-cookie")
     assert any("nexora_access=" in value and "HttpOnly" in value for value in cookies)
@@ -32,8 +53,8 @@ async def test_auth_login_sets_httponly_cookies_and_me(anon_client, test_user):
 
     me_resp = await anon_client.get("/api/v1/auth/me")
     assert me_resp.status_code == 200
-    assert me_resp.json()["username"] == "admin"
-    assert me_resp.json()["role"] == "admin"
+    assert me_resp.json()["username"] == user.username
+    assert me_resp.json()["role"] == "viewer"
 
 
 async def test_meta_ppe_classes(test_client):

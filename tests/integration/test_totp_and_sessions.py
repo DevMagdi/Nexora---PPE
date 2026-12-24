@@ -14,6 +14,7 @@ from app.core import totp
 from app.core.auth import create_access_token, hash_password
 from app.core.config import settings
 from app.db.models import User, UserSession
+from tests.support import drop_session_cookies
 
 
 async def _account(db, name: str, role: str, password: str = "StrongPass!2026-Local") -> User:
@@ -93,7 +94,7 @@ async def test_a_later_login_needs_the_code(anon_client, db_session):
     await db_session.refresh(admin)
     await anon_client.post("/api/v1/auth/totp/enrol", json={"code": _current_code(admin)})
     await db_session.refresh(admin)
-    anon_client.cookies.clear()
+    drop_session_cookies(anon_client)
 
     without = await _login(anon_client, admin.username)
     assert without.status_code == 401
@@ -125,7 +126,7 @@ async def test_revoking_one_session_does_not_touch_the_other(anon_client, db_ses
     first = await _login(anon_client, viewer.username)
     assert first.status_code == 200
     first_cookies = dict(anon_client.cookies)
-    anon_client.cookies.clear()
+    drop_session_cookies(anon_client)
 
     second = await _login(anon_client, viewer.username)
     assert second.status_code == 200
@@ -142,11 +143,11 @@ async def test_revoking_one_session_does_not_touch_the_other(anon_client, db_ses
     assert revoked.status_code == 204
 
     # The device that was cut is refused on its next request; the one still signed in is not.
-    anon_client.cookies.clear()
+    drop_session_cookies(anon_client)
     anon_client.cookies.update(first_cookies)
     assert (await anon_client.get("/api/v1/auth/me")).status_code == 401
 
-    anon_client.cookies.clear()
+    drop_session_cookies(anon_client)
     anon_client.cookies.update(second_cookies)
     assert (await anon_client.get("/api/v1/auth/me")).status_code == 200
     assert current["id"]
@@ -158,7 +159,7 @@ async def test_a_session_belonging_to_someone_else_is_not_found(anon_client, db_
     await _login(anon_client, owner.username)
     owner_session = (await anon_client.get("/api/v1/auth/sessions")).json()[0]
 
-    anon_client.cookies.clear()
+    drop_session_cookies(anon_client)
     await _login(anon_client, stranger.username)
     response = await anon_client.delete(f"/api/v1/auth/sessions/{owner_session['id']}")
     assert response.status_code == 404
@@ -177,7 +178,7 @@ async def test_a_token_for_a_revoked_session_is_refused(anon_client, db_session)
     row.revoked_at = datetime.now(UTC).replace(tzinfo=None)
     await db_session.commit()
 
-    anon_client.cookies.clear()
+    drop_session_cookies(anon_client)
     token = create_access_token(
         str(viewer.id),
         token_version=viewer.token_version,
@@ -191,12 +192,12 @@ async def test_logout_signs_out_only_this_device(anon_client, db_session):
     viewer = await _account(db_session, "session-logout", "viewer")
     await _login(anon_client, viewer.username)
     first_cookies = dict(anon_client.cookies)
-    anon_client.cookies.clear()
+    drop_session_cookies(anon_client)
     await _login(anon_client, viewer.username)
 
     assert (await anon_client.post("/api/v1/auth/logout")).status_code == 204
 
-    anon_client.cookies.clear()
+    drop_session_cookies(anon_client)
     anon_client.cookies.update(first_cookies)
     assert (await anon_client.get("/api/v1/auth/me")).status_code == 200
 

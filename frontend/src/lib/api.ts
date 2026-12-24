@@ -29,6 +29,17 @@ import type {
 
 export const api = axios.create({ baseURL: "/api/v1", timeout: 30_000, withCredentials: true })
 
+// Every write echoes the CSRF token the server handed this page. The cookie is readable by
+// our own scripts on purpose (the page has to send it back); another origin cannot read it.
+api.interceptors.request.use((config) => {
+  const method = (config.method ?? "get").toLowerCase()
+  if (["post", "put", "patch", "delete"].includes(method)) {
+    const match = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]*)/)
+    if (match?.[1]) config.headers.set("X-CSRF-Token", decodeURIComponent(match[1]))
+  }
+  return config
+})
+
 api.interceptors.response.use(
   (response) => response,
   (error) => {
