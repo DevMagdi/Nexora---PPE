@@ -145,7 +145,7 @@ class Camera(Base):
 
 
 class CameraZone(Base):
-    """A work or ignore area on one camera, with points normalized to the frame."""
+    """A work, ignore or restricted area on one camera, with points normalized to the frame."""
 
     __tablename__ = "camera_zones"
 
@@ -154,11 +154,22 @@ class CameraZone(Base):
         Integer, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False, index=True
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
-    kind: Mapped[str] = mapped_column(String(10), nullable=False)  # work | ignore
+    kind: Mapped[str] = mapped_column(String(10), nullable=False)  # work | ignore | restricted
     polygon: Mapped[list[list[float]]] = mapped_column(JSON, nullable=False)
     is_enabled: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default="1", nullable=False
     )
+    # When a restricted zone is armed. "always" is the shape every work and ignore zone has
+    # and the shape every row written before this column existed keeps, so an older row is
+    # armed rather than silently disarmed. The hours are read on the site's clock
+    # (Africa/Cairo), the same clock every alert timestamp is rendered in.
+    window_mode: Mapped[str] = mapped_column(
+        String(10), default="always", server_default="always", nullable=False
+    )
+    # ISO weekdays, 1 (Monday) to 7 (Sunday). NULL for an always-on zone.
+    window_days: Mapped[list[int] | None] = mapped_column(JSON, nullable=True)
+    window_start: Mapped[str | None] = mapped_column(String(5), nullable=True)  # HH:MM
+    window_end: Mapped[str | None] = mapped_column(String(5), nullable=True)  # HH:MM
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
 
     camera: Mapped[Camera] = relationship("Camera", back_populates="zones")
