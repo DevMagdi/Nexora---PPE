@@ -39,7 +39,9 @@ target_metadata = Base.metadata
 
 def get_sync_database_url() -> str:
     """Converts async SQLAlchemy URLs into synchronous URLs for Alembic."""
-    url = settings.DATABASE_URL
+    from app.db.session import migration_database_url
+
+    url = migration_database_url()
     if url.startswith("sqlite+aiosqlite"):
         return url.replace("sqlite+aiosqlite", "sqlite", 1)
     if url.startswith("postgresql+asyncpg"):

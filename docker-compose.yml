@@ -9,7 +9,11 @@ services:
       APP_ENV: prod
       LOG_LEVEL: INFO
       DB_SQL_ECHO: "false"
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Run scripts/setup_onprem.py first}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      # The serving role: rows only, no DDL. Migrations run as MIGRATION_DATABASE_URL.
+      # The serving role when one is configured, otherwise the single role the installer
+      # already wrote: an existing installation keeps starting.
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Run scripts/setup_onprem.py first}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}}
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
       CORS_ORIGINS: ${CORS_ORIGINS:?Run scripts/setup_onprem.py and set the HTTPS origin}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:?Run scripts/setup_onprem.py and set the HTTPS host}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:?Run scripts/setup_onprem.py to set the trusted Caddy address}

@@ -17,6 +17,49 @@ from app.db.repository import ensure_bootstrap_user
 
 
 @pytest.fixture
+def local_alert_channel(monkeypatch):
+    """A real alert channel on a real socket, for the tests that boot the whole application.
+
+    The application refuses to start when it cannot alert anybody, which is the behaviour we
+    want in a plant. A test stack still has to give it a channel: this runs a small HTTP server
+    on loopback and points the webhook channel at it, so startup exercises the real code path
+    rather than a patched check.
+    """
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    received: list[dict] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802 - the stdlib name
+            length = int(self.headers.get("Content-Length", "0"))
+            body = self.rfile.read(length)
+            try:
+                received.append(json.loads(body or b"{}"))
+            except ValueError:
+                received.append({"raw": body.decode("utf-8", "replace")})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"ok": true}')
+
+        def log_message(self, *args):  # keep the test output clean
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/alert"
+    monkeypatch.setattr(settings, "WEBHOOK_URL", url)
+    try:
+        yield {"url": url, "received": received}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.fixture
 async def provisioning_db(db_session, monkeypatch):
     import app.db.session as database
 
@@ -119,7 +162,7 @@ async def test_bootstrap_only_runs_for_a_completely_empty_user_table(provisionin
 
 
 async def test_real_lifespan_shares_one_detector_and_stops_manager_cleanly(
-    provisioning_db, monkeypatch, tmp_path
+    provisioning_db, monkeypatch, tmp_path, local_alert_channel
 ):
     import app.main as main
 
@@ -145,7 +188,7 @@ async def test_real_lifespan_shares_one_detector_and_stops_manager_cleanly(
 
 
 async def test_missing_checkpoint_stops_real_lifespan_before_database_mutation(
-    provisioning_db, monkeypatch, tmp_path
+    provisioning_db, monkeypatch, tmp_path, local_alert_channel
 ):
     import app.main as main
 
@@ -198,7 +241,7 @@ async def test_cli_command_dispatches_and_displays_secrets_only_when_issuing(
     ],
 )
 async def test_real_lifespan_rejects_unified_weights_before_touching_the_database(
-    provisioning_db, monkeypatch, value
+    provisioning_db, monkeypatch, value, local_alert_channel
 ):
     """Boot fails on unified names; only Model/ppe.pt may start."""
     import app.main as main
@@ -215,7 +258,7 @@ async def test_real_lifespan_rejects_unified_weights_before_touching_the_databas
 
 
 async def test_real_lifespan_accepts_the_approved_ppe_checkpoint(
-    provisioning_db, monkeypatch, tmp_path
+    provisioning_db, monkeypatch, tmp_path, local_alert_channel
 ):
     import app.main as main
 

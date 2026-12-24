@@ -103,3 +103,30 @@ async def test_alembic_upgrade_applies_the_full_schema_to_sqlite(tmp_path, monke
         assert revision == head
     finally:
         engine.dispose()
+
+
+def test_migrations_run_as_the_migration_role_when_one_is_configured(monkeypatch):
+    """The serving role must not need DDL rights: migrations run as their own role."""
+    from app.core.config import settings
+    from app.db.session import migration_database_url, to_sync_url
+
+    monkeypatch.setattr(
+        settings,
+        "DATABASE_URL",
+        "postgresql+asyncpg://nexora_app:app@db:5432/nexora",
+    )
+    monkeypatch.setattr(
+        settings,
+        "MIGRATION_DATABASE_URL",
+        "postgresql+asyncpg://nexora_migrate:mig@db:5432/nexora",
+    )
+    assert to_sync_url(migration_database_url()) == (
+        "postgresql+psycopg2://nexora_migrate:mig@db:5432/nexora"
+    )
+
+    # With no separate role the single configured URL is used, which is what a small
+    # installation has.
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", "")
+    assert to_sync_url(migration_database_url()) == (
+        "postgresql+psycopg2://nexora_app:app@db:5432/nexora"
+    )

@@ -41,7 +41,8 @@ def _upgrade_database_sync() -> None:
     except Exception as exc:
         # Surface missing DB drivers / bad URLs as an actionable message instead
         # of a raw SQLAlchemy traceback (e.g. MSSQL without aioodbc/pyodbc).
-        raise RuntimeError(database_startup_hint(settings.DATABASE_URL, exc)) from exc
+        hint_url = settings.MIGRATION_DATABASE_URL or settings.DATABASE_URL
+        raise RuntimeError(database_startup_hint(hint_url, exc)) from exc
 
 
 async def upgrade_database() -> None:

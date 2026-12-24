@@ -105,6 +105,10 @@ class Settings(BaseSettings):
     # one must not break the other, and a stolen session secret must not let an attacker
     # produce a trail that verifies. Falls back to JWT_SECRET only where nothing is deployed.
     AUDIT_CHAIN_KEY: str = ""
+    # The role migrations run as, when it is not the role the application serves with. Empty
+    # means one role for both, which is what a single-role install has and what every test
+    # uses; the deployment's setup script fills it in.
+    MIGRATION_DATABASE_URL: str = ""
     MEDIA_TOKEN_EXPIRE_MINUTES: int = 10
     ACCESS_COOKIE_NAME: str = "nexora_access"
     MEDIA_COOKIE_NAME: str = "nexora_media"
