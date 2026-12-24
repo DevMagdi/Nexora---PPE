@@ -348,6 +348,7 @@ async def get_current_user_media(
     if user.must_change_password:
         raise HTTPException(status_code=403, detail="Password change required")
     request.state.media_expires_at = datetime.fromtimestamp(float(payload["exp"]), UTC)
+    request.state.media_session_id = str(payload.get("sid", ""))
     return user
 
 
@@ -444,6 +445,61 @@ def require_capability(capability: str):
         if not normalise_role(user.role):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
+            )
+        return user
+
+    return dependency
+
+
+async def _enforce_capability(
+    db: AsyncSession, request: Request, user: User, capability: str
+) -> None:
+    """One answer for "may this account do this", used by both credential kinds."""
+    from app.core.roles import can, normalise_role, requires_site, requires_zone
+
+    if not can(user.role, capability) or not normalise_role(user.role):
+        await _record_denial(db, request, user, capability)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
+        )
+    # Scope before role: a role that cannot mean anything without a site, or a site and a zone,
+    # is refused rather than quietly treated as installation-wide.
+    if requires_site(user.role) and user.site_id is None:
+        await _record_denial(db, request, user, "scope:site")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has no site scope; assign one before it can act",
+        )
+    if requires_zone(user.role) and not (user.zone or "").strip():
+        await _record_denial(db, request, user, "scope:zone")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has no zone scope; assign one before it can act",
+        )
+
+
+def require_media_capability(capability: str):
+    """The media-credential twin of ``require_capability``.
+
+    Live video is authenticated with the short-lived media cookie, so a streaming route cannot
+    use the access-cookie dependency. It still asks the same question the permission table
+    publishes: an account without ``view_live`` has no route to a camera, whatever its role is
+    called. Without this the capability was published, rendered in the console, and enforced
+    nowhere.
+    """
+
+    async def dependency(
+        request: Request,
+        user: User = Depends(get_current_user_media),
+        db: AsyncSession = Depends(get_db),
+    ) -> User:
+        await _enforce_capability(db, request, user, capability)
+        issued = getattr(request.state, "service_capabilities", None)
+        if issued is not None and capability not in issued:
+            await _record_denial(db, request, user, f"token:{capability}")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This token was not issued for that action",
             )
         return user
 

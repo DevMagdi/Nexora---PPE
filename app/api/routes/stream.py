@@ -12,9 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import camera_visible, get_camera_manager, require_visible_camera
 from app.camera.manager import CameraManager
-from app.core.auth import decode_token_payload, get_current_user_media, media_cookie_name
+from app.core.auth import decode_token_payload, media_cookie_name, require_media_capability
 from app.core.config import settings
 from app.core.logging import get_logger
+from app.core.roles import VIEW_LIVE, can
 from app.db.models import Camera, User
 from app.db.session import AsyncSessionLocal, get_db
 
@@ -80,15 +81,36 @@ def _websocket_origin_is_allowed(websocket: WebSocket, origin: str) -> bool:
     return origin_host in _LOOPBACK_HOSTNAMES and request_host in _LOOPBACK_HOSTNAMES
 
 
-async def _media_session_is_current(user_id: int, token_version: int) -> bool:
+async def _media_session_is_current(user_id: int, token_version: int, session_id: str) -> bool:
+    """Whether the session behind a stream is still the account's live session.
+
+    The access path revalidates the session row on every request; a stream that checked only
+    ``is_active`` and the token version kept running for a device whose session had been
+    revoked, and a revoked media token could open a new stream.
+    """
     async with AsyncSessionLocal() as db:
         user = await db.get(User, user_id)
-        return bool(
+        if not (
             user is not None
             and user.is_active
             and not user.must_change_password
             and user.token_version == token_version
-        )
+        ):
+            return False
+        return await _session_row_is_live(db, user, session_id)
+
+
+async def _session_row_is_live(db: AsyncSession, user: User, session_id: str) -> bool:
+    """The session row a media token names must still be open for this account."""
+    from app.db.models import UserSession
+
+    if not session_id:
+        return False
+    session = await db.get(UserSession, session_id)
+    if session is None or session.user_id != user.id or session.revoked_at is not None:
+        return False
+    now = datetime.now(UTC).replace(tzinfo=None)
+    return not (session.expires_at is not None and session.expires_at <= now)
 
 
 async def _mjpeg_generator(
@@ -97,6 +119,7 @@ async def _mjpeg_generator(
     request: Request,
     user_id: int,
     token_version: int,
+    session_id: str,
 ):
     boundary = b"--frame"
     last_seq = -1
@@ -108,7 +131,7 @@ async def _mjpeg_generator(
             if media_expires_at and datetime.now(UTC) >= media_expires_at:
                 break
             if time.monotonic() - last_session_check >= MEDIA_SESSION_REVALIDATE_SECONDS:
-                if not await _media_session_is_current(user_id, token_version):
+                if not await _media_session_is_current(user_id, token_version, session_id):
                     break
                 last_session_check = time.monotonic()
             if await request.is_disconnected():
@@ -136,7 +159,7 @@ async def _mjpeg_generator(
 async def mjpeg_stream(
     camera_id: int,
     request: Request,
-    user: User = Depends(get_current_user_media),
+    user: User = Depends(require_media_capability(VIEW_LIVE)),
     db: AsyncSession = Depends(get_db),
 ):
     cam = await db.get(Camera, camera_id)
@@ -151,7 +174,14 @@ async def mjpeg_stream(
 
     logger.info("MJPEG client connected to live camera (camera_id=%s)", camera_id)
     return StreamingResponse(
-        _mjpeg_generator(manager, camera_id, request, user.id, user.token_version),
+        _mjpeg_generator(
+            manager,
+            camera_id,
+            request,
+            user.id,
+            user.token_version,
+            getattr(request.state, "media_session_id", ""),
+        ),
         media_type="multipart/x-mixed-replace; boundary=frame",
         headers={
             "Cache-Control": "private, no-store",
@@ -196,6 +226,7 @@ async def websocket_stream(websocket: WebSocket, camera_id: int):
         await websocket.close(code=1008, reason="Invalid or missing media session")
         return
 
+    session_id = str(payload.get("sid", ""))
     async with AsyncSessionLocal() as db:
         user = await db.get(User, int(payload["sub"]))
         cam = await db.get(Camera, camera_id)
@@ -206,6 +237,8 @@ async def websocket_stream(websocket: WebSocket, camera_id: int):
             or user.token_version != int(payload.get("ver", 0))
             or cam is None
             or not camera_visible(user, cam)
+            or not can(user.role, VIEW_LIVE)
+            or not await _session_row_is_live(db, user, session_id)
         ):
             logger.warning(
                 "Rejected WebSocket for camera_id=%s: invalid session or camera", camera_id
@@ -235,7 +268,7 @@ async def websocket_stream(websocket: WebSocket, camera_id: int):
 
         while manager.is_running(camera_id) and datetime.now(UTC) < media_expires_at:
             if time.monotonic() - last_session_check >= MEDIA_SESSION_REVALIDATE_SECONDS:
-                if not await _media_session_is_current(user.id, token_version):
+                if not await _media_session_is_current(user.id, token_version, session_id):
                     close_reason = "Media session revoked"
                     break
                 last_session_check = time.monotonic()
