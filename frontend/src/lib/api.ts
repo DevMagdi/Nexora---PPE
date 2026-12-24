@@ -20,6 +20,7 @@ import type {
   Violation,
   ZoneKind,
   CameraZone,
+  ZoneWindowInput,
   ViolationFilters,
   ViolationListResponse,
 } from "@/types"
@@ -88,9 +89,22 @@ export async function getCameraZones(id: number): Promise<CameraZone[]> {
 }
 export async function createCameraZone(
   id: number,
-  payload: { name: string; kind: ZoneKind; polygon: number[][] },
+  payload: {
+    name: string
+    kind: ZoneKind
+    polygon: number[][]
+    window?: ZoneWindowInput | null
+  },
 ): Promise<CameraZone> {
   return (await api.post(`/cameras/${id}/zones`, payload)).data
+}
+/** Rename a zone, arm or disarm it, or change the hours a restricted zone is armed for. */
+export async function updateCameraZone(
+  id: number,
+  zoneId: number,
+  payload: { name?: string; is_enabled?: boolean; window?: ZoneWindowInput | null },
+): Promise<CameraZone> {
+  return (await api.patch(`/cameras/${id}/zones/${zoneId}`, payload)).data
 }
 export async function deleteCameraZone(id: number, zoneId: number): Promise<void> {
   await api.delete(`/cameras/${id}/zones/${zoneId}`)
