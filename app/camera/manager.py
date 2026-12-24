@@ -35,7 +35,9 @@ from app.core.frame_annotator import annotate_frame, fit_letterbox
 from app.core.inference_queue import InferenceQueue
 from app.core.logging import get_logger
 from app.core.ppe import canonical_class_name, display_classes, sanitize_enabled_classes
+from app.core.restricted import RestrictedEntryChecker, restricted_entries
 from app.core.violation_checker import ViolationChecker, apply_persist_floor
+from app.core.zone_windows import window_from_row
 from app.core.zones import Zone, apply_zones, dropped_by_gate, normalize_polygon, owning_person
 from app.db.repository import record_alert_log, record_health_event, save_violation
 
@@ -131,6 +133,18 @@ class CameraManager:
             rearm_seconds=settings.ALERT_REARM_SECONDS,
         )
 
+        # Restricted zones are not a PPE rule: any person inside one is the event. They keep
+        # their own timers, so a bare head and a forbidden area never share a cooldown, and
+        # the PPE gate can be off on a camera whose restricted polygon still has to fire.
+        self._restricted = RestrictedEntryChecker(
+            cooldown_seconds=settings.ALERT_COOLDOWN_SECONDS,
+            persist_seconds=apply_persist_floor(
+                settings.VIOLATION_PERSIST_SECONDS,
+                settings.VIOLATION_PERSIST_FLOOR_SECONDS,
+            ),
+            rearm_seconds=settings.ALERT_REARM_SECONDS,
+        )
+
         self._dispatcher = AlertDispatcher(self._build_alert_handlers())
         # Alerts leave the frame loop through this bounded queue: a slow mail server
         # must never hold up frame processing. When it is full the alert is dropped
@@ -210,6 +224,14 @@ class CameraManager:
                             kind=row.kind,
                             polygon=normalize_polygon(row.polygon),
                             name=row.name,
+                            # Only a restricted zone carries hours. A row that somehow has a
+                            # window on another kind is still loaded, armed round the clock,
+                            # rather than refusing to start the camera over a bad row.
+                            window=(
+                                window_from_row(row)
+                                if getattr(row, "kind", "") == "restricted"
+                                else None
+                            ),
                         )
                     )
         except Exception as exc:
@@ -448,6 +470,7 @@ class CameraManager:
         # resume after a service restart. A restart must not hand out a second alert for an
         # incident that was already reported.
         await self._seed_repeat_rules(camera_id, enabled_classes)
+        await self._seed_restricted_deliveries(camera_id)
 
         async with self._get_lock(camera_id):
             if (
@@ -671,9 +694,26 @@ class CameraManager:
 
             # reset checker state
             self._checker.reset(camera_id)
+            self._restricted.reset(camera_id)
 
             logger.info("Camera %d stopped", camera_id)
             return True
+
+    def set_zones(self, camera_id: int, zones: list) -> bool:
+        """Replace a running camera's zones, so a drawing change takes effect on the next frame.
+
+        A camera that is not running has no entry: its worker loads the zones when it starts,
+        and returning False says so rather than pretending something was applied.
+        """
+        entry = self._entries.get(camera_id)
+        if entry is None:
+            return False
+        entry.zones = list(zones)
+        # New geometry, new evidence: a person standing in the old polygon says nothing about
+        # the new one, so both persistence windows start again instead of alerting instantly.
+        self._checker.reset(camera_id)
+        self._restricted.reset(camera_id)
+        return True
 
     def update_enabled_classes(self, camera_id: int, enabled_classes: list[str] | None) -> None:
         entry = self._entries.get(camera_id)
@@ -681,10 +721,46 @@ class CameraManager:
             return
         entry.enabled_classes = sanitize_enabled_classes(enabled_classes)
         self._checker.reset(camera_id)
+        self._restricted.reset(camera_id)
 
     # ------------------------------------------------------------------
     # Processing
     # ------------------------------------------------------------------
+
+    async def _seed_restricted_deliveries(self, camera_id: int) -> None:
+        """Carry a restricted-zone cooldown across a restart of the process.
+
+        Same idea as the PPE rules, keyed by the zone name instead of the rule: the newest
+        entry recorded for that camera and zone decides whether the supervisor has already
+        been told about the person standing there.
+        """
+        try:
+            from sqlalchemy import func, select
+
+            from app.core.restricted import RESTRICTED_VIOLATION_TYPE
+            from app.db.models import Violation
+            from app.db.session import AsyncSessionLocal
+
+            async with AsyncSessionLocal() as session:
+                rows = (
+                    await session.execute(
+                        select(Violation.zone, func.max(Violation.timestamp))
+                        .where(
+                            Violation.camera_id == camera_id,
+                            Violation.violation_type == RESTRICTED_VIOLATION_TYPE,
+                        )
+                        .group_by(Violation.zone)
+                    )
+                ).all()
+            now = datetime.now(UTC).replace(tzinfo=None)
+            for zone, last_at in rows:
+                if not zone or last_at is None:
+                    continue
+                seconds_ago = (now - last_at).total_seconds()
+                if 0 <= seconds_ago <= 86400:
+                    self._restricted.seed_last_delivery(camera_id, str(zone), seconds_ago)
+        except Exception as exc:
+            logger.debug("Could not seed restricted-zone deliveries (%s)", type(exc).__name__)
 
     @staticmethod
     def _filter_detections_for_display(enabled_classes: list[str], detections: list) -> list:
@@ -1296,6 +1372,24 @@ class CameraManager:
                 if zones_confirmed
                 else []
             )
+            # A restricted zone is a place nobody may stand in, so it needs no PPE evidence:
+            # a Person box inside an armed polygon is the whole event. It is measured against
+            # the same confirmed geometry as a PPE violation - a camera that was moved makes
+            # the polygon describe the wrong ground, and an alert there would send a
+            # supervisor to the wrong corner.
+            if zones_confirmed and entry.zones:
+                violations = [
+                    *violations,
+                    *self._restricted.check(
+                        camera_id,
+                        restricted_entries(
+                            detections,
+                            entry.zones,
+                            frame.shape[1],
+                            frame.shape[0],
+                        ),
+                    ),
+                ]
             # Alerts the repeat rules held back are real evidence with no alert sent; count them
             # so the screen can say so instead of reading as a calm night.
             await self._record_suppressions(entry, checker.drain_suppressions())
