@@ -49,8 +49,10 @@ class MeResponse(BaseModel):
 class RoleOption(BaseModel):
     key: str
     label_ar: str
-    # Provisioning an administrator is the CLI's job, so no screen offers it.
+    # Provisioning a platform administrator is the CLI's job, so no screen offers it.
     assignable: bool
+    # Seniority, from the one table: a screen compares levels instead of naming roles.
+    level: int
 
 
 class RolesResponse(BaseModel):
@@ -132,6 +134,11 @@ class UserResponse(BaseModel):
     id: int
     username: str
     role: UserRole
+    # The role's seniority from the one table, so a screen can compare accounts without
+    # knowing any role by name.
+    level: int = 0
+    zone: str | None = None
+    access_expires_at: datetime | None = None
     site_id: int | None = None
     is_active: bool
     must_change_password: bool

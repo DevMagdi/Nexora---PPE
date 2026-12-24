@@ -34,10 +34,12 @@ from app.core.logging import get_logger
 from app.core.password_policy import generate_password, validate_password
 from app.core.rate_limit import get_client_ip
 from app.core.roles import (
-    ADMIN,
+    PLATFORM_ADMIN,
     ROLE_LABELS,
+    ROLE_LEVELS,
     ROLES,
     capabilities,
+    normalise_role,
     requires_2fa,
     requires_site,
 )
@@ -75,10 +77,15 @@ async def _validate_site(db: AsyncSession, site_id: int | None) -> None:
 
 
 def _user_response(user: User) -> UserResponse:
+    from app.core.roles import level as role_level
+
     return UserResponse(
         id=user.id,
         username=user.username,
         role=user.role,
+        level=role_level(user.role),
+        zone=user.zone,
+        access_expires_at=user.access_expires_at,
         site_id=user.site_id,
         is_active=user.is_active,
         must_change_password=user.must_change_password,
@@ -631,7 +638,9 @@ def role_catalogue() -> RolesResponse:
             RoleOption(
                 key=role,
                 label_ar=ROLE_LABELS[role],
-                assignable=role != ADMIN,
+                # A platform administrator is provisioned by the CLI, never by a screen.
+                assignable=normalise_role(role) != PLATFORM_ADMIN,
+                level=ROLE_LEVELS[role],
             )
             for role in ROLES
         ]

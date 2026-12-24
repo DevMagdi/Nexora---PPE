@@ -211,3 +211,42 @@ async def test_rule_12_the_table_is_published_for_the_console(test_client):
         "retention.delete_or_shorten",
         "export.bulk",
     }
+
+
+async def test_rule_12_the_console_catalogue_comes_from_the_table(test_client):
+    """The users screen renders this: no role is offered that the server would refuse."""
+    response = await test_client.get("/api/v1/auth/roles")
+
+    assert response.status_code == 200
+    roles = response.json()["roles"]
+    assert {row["key"] for row in roles} == {
+        "platform_admin",
+        "site_admin",
+        "hse_manager",
+        "hse_officer",
+        "site_supervisor",
+        "viewer",
+        "auditor",
+        "portfolio_owner",
+        "contractor_admin",
+        "contractor_user",
+        "service_account",
+    }
+    platform = next(row for row in roles if row["key"] == "platform_admin")
+    # Provisioning a platform administrator is the CLI's job; no screen may offer it.
+    assert platform["assignable"] is False
+    # Every role carries the level the screens compare, so no screen needs a role's name.
+    assert all(isinstance(row["level"], int) and row["level"] > 0 for row in roles)
+
+
+async def test_rule_2_the_users_payload_carries_the_level_the_screen_compares(
+    test_client, db_session
+):
+    await _account(db_session, "level-viewer", "viewer", site_id=None)
+
+    listing = await test_client.get("/api/v1/auth/users")
+
+    assert listing.status_code == 200
+    rows = {row["username"]: row for row in listing.json()}
+    assert rows["level-viewer"]["level"] == 20
+    assert rows["admin"]["level"] == 100

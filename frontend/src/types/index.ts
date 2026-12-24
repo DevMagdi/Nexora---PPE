@@ -23,6 +23,8 @@ export interface RoleOption {
   description_ar?: string | null
   /** The server's own answer to "may an administrator hand this role out". */
   assignable?: boolean
+  /** Seniority from the permission table; the screen orders and compares by this. */
+  level?: number
 }
 export type RangeKey = "24h" | "7d"
 export type TabKey =

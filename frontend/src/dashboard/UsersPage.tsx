@@ -349,7 +349,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                   <label className="field-label" htmlFor={`role-${user.id}`}>
                     الدور
                   </label>
-                  {!canEditAccount(me.data, user) || user.role === "admin" ? (
+                  {!canEditAccount(me.data, user) ? (
                     <div className="text-xs text-foreground">
                       {roleLabel(catalogue, user.role)}
                       <span className="mt-1 block text-[10px] text-muted-foreground">
@@ -445,7 +445,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                     </div>
                   </td>
                   <td>
-                    {!canEditAccount(me.data, user) || user.role === "admin" ? (
+                    {!canEditAccount(me.data, user) ? (
                       <div className="flex flex-col gap-1">
                         <span className="badge w-fit">{roleLabel(catalogue, user.role)}</span>
                         <span className="max-w-44 whitespace-normal text-[10px] leading-relaxed text-muted-foreground">
