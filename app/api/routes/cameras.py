@@ -33,7 +33,7 @@ from app.core.zone_windows import ALWAYS, HOURS, describe, format_clock, window_
 from app.core.zones import Zone, normalize_polygon, zone_conflicts
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import Camera, CameraZone, Site, User
-from app.db.secret_box import encrypt_credentials
+from app.db.secret_box import credentials_are_bound, decrypt_credentials, encrypt_credentials
 from app.db.session import get_db
 from app.schemas.camera import (
     CameraCreate,
@@ -48,6 +48,11 @@ from app.schemas.camera import (
 )
 
 router = APIRouter(prefix="/cameras", tags=["cameras"])
+
+# What a source edit decided about the stored credential pair: ("set", (user, password)),
+# ("keep", None) or ("clear", None). Encryption needs the row id, which a create only has
+# after its first flush, so the decision travels out of the builder unencrypted.
+CREDENTIALS = "_credentials"
 logger = get_logger(__name__)
 
 
@@ -244,7 +249,7 @@ def _source_values(body: CameraCreate | CameraUpdate, existing: Camera | None = 
     uri, credential_user, credential_password = split_uri_credentials(uri)
     onvif = validate_onvif_device_uri(onvif, kind) if network else None
     if credential_user or credential_password:
-        credentials_enc = encrypt_credentials(credential_user, credential_password)
+        credentials = ("set", (credential_user, credential_password))
     elif (
         existing is not None
         and not changed_type
@@ -256,13 +261,13 @@ def _source_values(body: CameraCreate | CameraUpdate, existing: Camera | None = 
         # Editing the path of the same camera must not silently drop the stored
         # password. A different host or port does not inherit it: a credential is
         # never sent to a device it was not entered for.
-        credentials_enc = existing.source_credentials_enc
+        credentials = ("keep", None)
     else:
-        credentials_enc = None
+        credentials = ("clear", None)
     return {
         "source_type": kind,
         "source_uri": uri,
-        "source_credentials_enc": credentials_enc,
+        CREDENTIALS: credentials,
         "device_index": index if kind == "usb" else None,
         "auth_mode": auth_mode,
         "onvif_device_uri": onvif,
@@ -349,6 +354,7 @@ async def create_camera(
         source_values = _source_values(body)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    credential_action, credential_pair = source_values.pop(CREDENTIALS)
 
     enabled = sanitize_enabled_classes(body.enabled_classes)
     cam = Camera(
@@ -359,6 +365,11 @@ async def create_camera(
     )
     db.add(cam)
     await db.flush()
+    if credential_action == "set":
+        cam.source_credentials_enc = encrypt_credentials(
+            credential_pair[0], credential_pair[1], camera_id=cam.id
+        )
+        await db.flush()
     await _audit(request, db, "camera.created", user, cam)
     await db.commit()
     await db.refresh(cam)
@@ -413,8 +424,20 @@ async def update_camera(
             values = _source_values(body, cam)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from None
+        credential_action, credential_pair = values.pop(CREDENTIALS)
         for field, value in values.items():
             setattr(cam, field, value)
+        if credential_action == "set":
+            cam.source_credentials_enc = encrypt_credentials(
+                credential_pair[0], credential_pair[1], camera_id=cam.id
+            )
+        elif credential_action == "clear":
+            cam.source_credentials_enc = None
+        elif cam.source_credentials_enc and not credentials_are_bound(cam.source_credentials_enc):
+            # Kept, but written before values were sealed to a row: rebind it now that the
+            # camera id is known, so a later copy of this row cannot open on another camera.
+            username, password = decrypt_credentials(cam.source_credentials_enc, camera_id=cam.id)
+            cam.source_credentials_enc = encrypt_credentials(username, password, camera_id=cam.id)
         changes.extend(sorted(source_changes))
     if body.enabled_classes is not None:
         cam.enabled_classes = sanitize_enabled_classes(body.enabled_classes)

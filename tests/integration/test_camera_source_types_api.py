@@ -82,7 +82,7 @@ async def test_network_passwords_are_write_only_and_never_copied_to_replacement_
     assert "OriginalPrivateValue" not in (camera.source_credentials_enc or "")
     from app.db.secret_box import decrypt_credentials
 
-    assert decrypt_credentials(camera.source_credentials_enc) == (
+    assert decrypt_credentials(camera.source_credentials_enc, camera_id=camera.id) == (
         "private-operator",
         "OriginalPrivateValue!",
     )

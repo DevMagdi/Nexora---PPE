@@ -27,24 +27,28 @@ def key(monkeypatch):
 
 
 def test_the_encrypted_value_does_not_contain_the_password(key):
-    encrypted = encrypt_credentials("operator", SECRET)
+    encrypted = encrypt_credentials("operator", SECRET, camera_id=7)
 
     assert SECRET not in encrypted
     assert "operator" not in encrypted
-    assert encrypted.startswith("v1:")
-    assert decrypt_credentials(encrypted) == ("operator", SECRET)
+    assert encrypted.startswith("v2:")
+    assert decrypt_credentials(encrypted, camera_id=7) == ("operator", SECRET)
 
 
 def test_each_value_uses_a_fresh_nonce(key):
-    first = encrypt_credentials("operator", SECRET)
-    second = encrypt_credentials("operator", SECRET)
+    first = encrypt_credentials("operator", SECRET, camera_id=7)
+    second = encrypt_credentials("operator", SECRET, camera_id=7)
 
     assert first != second
-    assert decrypt_credentials(first) == decrypt_credentials(second) == ("operator", SECRET)
+    assert (
+        decrypt_credentials(first, camera_id=7)
+        == decrypt_credentials(second, camera_id=7)
+        == ("operator", SECRET)
+    )
 
 
 def test_a_different_key_cannot_decrypt_and_says_nothing_useful(key, monkeypatch):
-    encrypted = encrypt_credentials("operator", SECRET)
+    encrypted = encrypt_credentials("operator", SECRET, camera_id=7)
     monkeypatch.setattr(
         settings,
         "CAMERA_CREDENTIAL_KEY",
@@ -52,7 +56,7 @@ def test_a_different_key_cannot_decrypt_and_says_nothing_useful(key, monkeypatch
     )
 
     with pytest.raises(CredentialError) as excinfo:
-        decrypt_credentials(encrypted)
+        decrypt_credentials(encrypted, camera_id=7)
 
     assert SECRET not in str(excinfo.value)
 
@@ -61,16 +65,16 @@ def test_a_missing_key_fails_closed_with_a_clear_message(monkeypatch):
     monkeypatch.setattr(settings, "CAMERA_CREDENTIAL_KEY", "")
 
     with pytest.raises(CredentialError, match="CAMERA_CREDENTIAL_KEY"):
-        encrypt_credentials("operator", SECRET)
+        encrypt_credentials("operator", SECRET, camera_id=7)
 
 
 def test_tampered_or_truncated_values_are_rejected(key):
-    encrypted = encrypt_credentials("operator", SECRET)
+    encrypted = encrypt_credentials("operator", SECRET, camera_id=7)
 
     with pytest.raises(CredentialError):
-        decrypt_credentials(encrypted[:-4])
+        decrypt_credentials(encrypted[:-4], camera_id=7)
     with pytest.raises(CredentialError):
-        decrypt_credentials("v1:not-base64-@@@")
+        decrypt_credentials("v1:not-base64-@@@", camera_id=7)
 
 
 def test_the_stored_uri_keeps_no_userinfo_and_the_merge_restores_it():

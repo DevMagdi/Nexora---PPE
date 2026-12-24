@@ -145,6 +145,10 @@ async def test_scoped_viewer_lists_and_exports_only_its_own_site(
     assert filtered.status_code == 200
     assert filtered.json()["total"] == 0
 
+    # The export is rate-limited per account; a suite that exports often needs a clean window.
+    from app.core.rate_limit import heavy_limiter
+
+    await heavy_limiter("violations.export", 10).reset()
     exported = await test_client.get("/api/v1/violations/export", headers=headers)
     assert exported.status_code == 200
     rows = list(csv.DictReader(io.StringIO(exported.text)))

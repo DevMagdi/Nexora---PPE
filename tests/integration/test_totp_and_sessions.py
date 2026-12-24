@@ -92,7 +92,10 @@ async def test_a_later_login_needs_the_code(anon_client, db_session):
     admin = await _account(db_session, "totp-admin-3", "admin")
     await _login(anon_client, admin.username)
     await db_session.refresh(admin)
-    await anon_client.post("/api/v1/auth/totp/enrol", json={"code": _current_code(admin)})
+    # One code, held in a variable: recomputing it later can land in the next 30-second window,
+    # which is a code the account has never seen and is allowed to work.
+    enrolled_code = _current_code(admin)
+    await anon_client.post("/api/v1/auth/totp/enrol", json={"code": enrolled_code})
     await db_session.refresh(admin)
     drop_session_cookies(anon_client)
 
@@ -101,7 +104,7 @@ async def test_a_later_login_needs_the_code(anon_client, db_session):
     assert without.json()["detail"] == "Incorrect authentication code"
 
     # The same code cannot be replayed: the counter of the accepted code is remembered.
-    replay = await _login(anon_client, admin.username, code=_current_code(admin))
+    replay = await _login(anon_client, admin.username, code=enrolled_code)
     assert replay.status_code == 401
 
     # The next step's code works.

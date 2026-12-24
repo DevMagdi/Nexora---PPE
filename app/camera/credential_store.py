@@ -20,7 +20,8 @@ def effective_source_uri(camera) -> str:  # noqa: ANN001 - ORM row or a test dou
     encrypted = getattr(camera, "source_credentials_enc", None)
     if not encrypted:
         return camera.source_uri
-    username, password = decrypt_credentials(encrypted)
+    # The value is sealed to this camera's row; another camera's value will not open here.
+    username, password = decrypt_credentials(encrypted, camera_id=camera.id)
     return merge_uri_credentials(camera.source_uri, username, password)
 
 

@@ -58,12 +58,22 @@ async def update_site(
     site = await db.get(Site, site_id)
     if site is None:
         raise HTTPException(status_code=404, detail="Site not found")
-    for key, value in body.model_dump().items():
+    data = body.model_dump()
+    # Renaming onto a name another site already holds is a conflict the caller can act on, not a
+    # constraint violation. Asked explicitly, because the audit insert flushes the change and the
+    # constraint would fire from inside that flush instead of here.
+    duplicate = (
+        await db.execute(select(Site.id).where(Site.name == data["name"], Site.id != site_id))
+    ).scalar_one_or_none()
+    if duplicate is not None:
+        raise HTTPException(status_code=409, detail="A site with this name already exists")
+    for key, value in data.items():
         setattr(site, key, value)
-    await add_audit_event(
-        db, "site.updated", actor_user_id=user.id, target_type="site", target_id=site.id
-    )
     try:
+        await db.flush()
+        await add_audit_event(
+            db, "site.updated", actor_user_id=user.id, target_type="site", target_id=site.id
+        )
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()

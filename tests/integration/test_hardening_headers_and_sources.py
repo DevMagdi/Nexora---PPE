@@ -63,4 +63,7 @@ async def test_camera_source_credentials_are_not_returned_to_frontend(
     assert "CameraSecret" not in (camera.source_credentials_enc or "")
     from app.db.secret_box import decrypt_credentials
 
-    assert decrypt_credentials(camera.source_credentials_enc) == ("camera-user", "CameraSecret!")
+    assert decrypt_credentials(camera.source_credentials_enc, camera_id=camera.id) == (
+        "camera-user",
+        "CameraSecret!",
+    )
