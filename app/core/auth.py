@@ -365,7 +365,7 @@ async def get_setup_user(
 # A refusal is worth recording once, not once per request: a logged-in account that keeps
 # asking for something it may not have must not be able to fill the audit table.
 _DENIAL_AUDIT_WINDOW = timedelta(minutes=1)
-_denial_audit_seen: dict[tuple[int, str, str], datetime] = {}
+_denial_audit_seen: dict[tuple[int, str, str, str], datetime] = {}
 
 
 def reset_denial_throttle() -> None:
@@ -378,7 +378,9 @@ async def _record_denial(db: AsyncSession, request: Request, user: User, require
     from app.db.audit import add_audit_event, hash_identifier
 
     now = datetime.now(UTC)
-    key = (user.id, requirement, request.url.path)
+    # The method belongs in the key: the same path answers GET and POST differently, so a
+    # refusal of one must not silence the record of the other inside the throttle window.
+    key = (user.id, requirement, request.method, request.url.path)
     last = _denial_audit_seen.get(key)
     if last is not None and now - last < _DENIAL_AUDIT_WINDOW:
         return

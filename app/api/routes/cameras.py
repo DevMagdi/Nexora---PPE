@@ -324,7 +324,7 @@ async def _audit(
 async def list_cameras(
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_capability("view_live")),
 ):
     q = apply_site_scope(select(Camera), user)
     result = await db.execute(q)
@@ -684,7 +684,7 @@ async def _push_zones(db: AsyncSession, camera_id: int, request: Request) -> Non
 async def list_zones(
     camera_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_capability("manage_zones")),
 ):
     await _zone_camera(db, camera_id, user)
     rows = (

@@ -1,29 +1,33 @@
-# Role scenario matrix (API + PostgreSQL), 11 roles x 10 actions
+# Every role against every action, measured
 
-| role | camera create | zone create | user create | alert sound | provider grant | violation read | export | audit read | retention read | camera list |
-|---|---|---|---|---|---|---|---|---|---|---|
-| platform_admin | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 |
-| site_admin | 200 | 200 | 200 | 200 | 403 | 200 | 200 | 403 | 403 | 200 |
-| hse_manager | 403 | 200 | 403 | 403 | 403 | 200 | 200 | 200 | 403 | 200 |
-| hse_officer | 403 | 403 | 403 | 403 | 403 | 200 | 403 | 403 | 403 | 200 |
-| site_supervisor | 200 | 200 | 403 | 200 | 403 | 200 | 403 | 403 | 403 | 200 |
-| viewer | 403 | 403 | 403 | 403 | 403 | 403 | 403 | 403 | 403 | 200 |
-| auditor | 403 | 403 | 403 | 403 | 403 | 200 | 403 | 200 | 403 | 200 |
-| portfolio_owner | 403 | 403 | 403 | 403 | 403 | 200 | 403 | 403 | 403 | 200 |
-| contractor_admin | 403 | 403 | 200 | 403 | 403 | 200 | 403 | 403 | 403 | 200 |
-| contractor_user | 403 | 403 | 403 | 403 | 403 | 200 | 403 | 403 | 403 | 200 |
-| service_account | 403 | 403 | 403 | 403 | 403 | 200 | 403 | 403 | 403 | 200 |
+Produced by `python scripts/role_scenario_matrix.py`; do not edit by hand. Each cell is the
+status code the API answered for that role performing that action as themselves, and every
+refusal is checked against PostgreSQL: no row written, and an `auth.denied` row naming the
+account and the capability it lacked.
 
-| role | allowed | refused | rows written on allowed | refused-but-wrote |
-|---|---|---|---|---|
-| platform_admin | 10 | 0 | 5 | 0 |
-| site_admin | 7 | 3 | 4 | 0 |
-| hse_manager | 5 | 5 | 1 | 0 |
-| hse_officer | 2 | 8 | 0 | 0 |
-| site_supervisor | 5 | 5 | 3 | 0 |
-| viewer | 1 | 9 | 0 | 0 |
-| auditor | 3 | 7 | 0 | 0 |
-| portfolio_owner | 2 | 8 | 0 | 0 |
-| contractor_admin | 3 | 7 | 1 | 0 |
-| contractor_user | 2 | 8 | 0 | 0 |
-| service_account | 2 | 8 | 0 | 0 |
+| role | camera create | zone create | user create | alert sound | provider grant | violation read | export | audit read | retention read | camera list | zone list |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| platform_admin | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 | 200 |
+| site_admin | 200 | 200 | 200 | 200 | 403 | 200 | 200 | 403 | 403 | 200 | 200 |
+| hse_manager | 403 | 200 | 403 | 403 | 403 | 200 | 200 | 200 | 403 | 200 | 200 |
+| hse_officer | 403 | 403 | 403 | 403 | 403 | 200 | 403 | 403 | 403 | 200 | 403 |
+| site_supervisor | 200 | 200 | 403 | 200 | 403 | 200 | 403 | 403 | 403 | 200 | 200 |
+| viewer | 403 | 403 | 403 | 403 | 403 | 403 | 403 | 403 | 403 | 200 | 403 |
+| auditor | 403 | 403 | 403 | 403 | 403 | 200 | 403 | 200 | 403 | 403 | 403 |
+| portfolio_owner | 403 | 403 | 403 | 403 | 403 | 200 | 403 | 403 | 403 | 200 | 403 |
+| contractor_admin | 403 | 403 | 200 | 403 | 403 | 200 | 403 | 403 | 403 | 200 | 403 |
+| contractor_user | 403 | 403 | 403 | 403 | 403 | 200 | 403 | 403 | 403 | 403 | 403 |
+| service_account | 403 | 403 | 403 | 403 | 403 | 200 | 403 | 403 | 403 | 403 | 403 |
+
+| measure | count |
+|---|---|
+| cells measured | 121 |
+| roles | 11 |
+| actions | 11 |
+| allowed | 43 |
+| refused | 78 |
+| allowed cells that wrote their row | 14 |
+| refused cells that wrote a row | 0 |
+
+A refused cell that wrote a row, or an allowed cell that answered 2xx without its row or
+without its audit row, fails the suite; the zeros above are read from the same run.
