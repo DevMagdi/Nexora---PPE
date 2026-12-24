@@ -84,10 +84,22 @@ async def test_alembic_upgrade_applies_the_full_schema_to_sqlite(tmp_path, monke
         }.issubset(set(inspector.get_table_names()))
         user_columns = {column["name"] for column in inspector.get_columns("users")}
         assert {"role", "is_active", "must_change_password", "token_version"}.issubset(user_columns)
+        # A zone carries the hours a restricted zone is armed for. Checked here because this
+        # is the only test that runs the chain rather than building the schema from the models.
+        zone_columns = {column["name"] for column in inspector.get_columns("camera_zones")}
+        assert {"kind", "window_mode", "window_days", "window_start", "window_end"}.issubset(
+            zone_columns
+        )
         with engine.connect() as connection:
             revision = connection.execute(
                 sa.text("SELECT version_num FROM alembic_version")
             ).scalar_one()
-        assert revision == "20261218alertsupp"
+        # Against alembic's own head, not a literal: a new revision used to fail this test
+        # with a message about a stale string rather than about the schema.
+        from alembic.config import Config as AlembicConfig
+        from alembic.script import ScriptDirectory
+
+        head = ScriptDirectory.from_config(AlembicConfig("alembic.ini")).get_current_head()
+        assert revision == head
     finally:
         engine.dispose()
