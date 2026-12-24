@@ -69,14 +69,57 @@ class UserCreateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     username: str = Field(min_length=3, max_length=100, pattern=r"^[A-Za-z0-9_.-]+$")
     # Provisioning additional administrators is reserved for the local CLI.
-    role: Literal["supervisor", "hse", "site_manager", "contractor", "viewer"] = "viewer"
+    role: Literal[
+        "platform_admin",
+        "site_admin",
+        "hse_manager",
+        "hse_officer",
+        "site_supervisor",
+        "viewer",
+        "auditor",
+        "portfolio_owner",
+        "contractor_admin",
+        "contractor_user",
+        "service_account",
+        # Transitional names the migration rewrites; accepted so an old client keeps working.
+        "admin",
+        "supervisor",
+        "hse",
+        "site_manager",
+        "contractor",
+    ] = "viewer"
     # NULL means every site; a value confines the account to that site.
     site_id: int | None = Field(default=None, gt=0)
+    # The zone an officer or a contractor works in: the second half of their scope.
+    zone: str | None = Field(default=None, max_length=80)
+    # Contractor accounts end: the login refuses once this date has passed.
+    access_expires_at: datetime | None = None
 
 
 class UserUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    role: Literal["supervisor", "hse", "site_manager", "contractor", "viewer"] | None = None
+    role: (
+        Literal[
+            "platform_admin",
+            "site_admin",
+            "hse_manager",
+            "hse_officer",
+            "site_supervisor",
+            "viewer",
+            "auditor",
+            "portfolio_owner",
+            "contractor_admin",
+            "contractor_user",
+            "service_account",
+            # Transitional names the migration rewrites; accepted so an old client keeps working.
+            "admin",
+            "supervisor",
+            "hse",
+            "site_manager",
+            "contractor",
+        ]
+        | None
+    ) = None
     is_active: bool | None = None
     site_id: int | None = Field(default=None, gt=0)
 

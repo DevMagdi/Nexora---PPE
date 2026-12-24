@@ -21,6 +21,7 @@ from app.core.auth import (
     get_current_user,
     get_setup_user,
     hash_password,
+    require_capability,
     require_roles,
     set_media_cookie,
     set_session_cookies,
@@ -244,6 +245,27 @@ async def login(
         )
     else:
         verify_password("invalid", DUMMY_PASSWORD_HASH)
+
+    if user is not None and user.is_active and password_is_valid:
+        from app.core.roles import SERVICE_ACCOUNT, normalise_role
+
+        if normalise_role(user.role) == SERVICE_ACCOUNT:
+            # A service account is a token, not a person. It has no password to sign in with
+            # and nothing to enrol, so the login is refused before anything is issued.
+            await _audit(
+                db,
+                request,
+                "auth.login_failed",
+                actor_user_id=user.id,
+                target_type="user",
+                target_id=user.id,
+                details={"reason": "service_account"},
+            )
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Service accounts authenticate with a token, not a login",
+            )
 
     if user is None or not user.is_active or not password_is_valid:
         if user is not None:
@@ -637,18 +659,37 @@ async def list_users(
     return [_user_response(user) for user in result.scalars().all()]
 
 
+def _refuse_unless_outranks(actor: User, target_role: str) -> None:
+    """Rule 2: an administrator may not create or promote an account at or above itself.
+
+    Without this a site administrator can mint a platform administrator, which makes every
+    other boundary in the product decorative.
+    """
+    from app.core.roles import level, normalise_role
+
+    if level(actor.role) <= level(target_role):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"A {normalise_role(actor.role) or actor.role} account cannot create or change "
+                f"an account at level {level(target_role)} or above"
+            ),
+        )
+
+
 @router.post("/users", response_model=UserIssuedResponse, status_code=201)
 async def create_user(
     body: UserCreateRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_roles("admin")),
+    admin: User = Depends(require_capability("manage_users")),
 ):
     username = body.username.strip().casefold()
     existing = await db.execute(select(User.id).where(func.lower(User.username) == username))
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=409, detail="Username already exists")
 
+    _refuse_unless_outranks(admin, body.role)
     await _validate_site(db, body.site_id)
     _require_site_for_role(body.role, body.site_id)
     password = _generate_user_password(username)
@@ -683,12 +724,27 @@ async def update_user(
     body: UserUpdateRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_roles("admin")),
+    admin: User = Depends(require_capability("manage_users")),
 ):
     user = await db.get(User, user_id, with_for_update=True)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
-    if user.id == admin.id and (body.is_active is False or body.role not in (None, "admin")):
+    from app.core.roles import level, normalise_role
+
+    # Rule 2 applies to editing too: an account at or above the actor's level is out of reach,
+    # and a role change must land strictly below it.
+    if level(user.role) >= level(admin.role) and user.id != admin.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="That account is at or above your level",
+        )
+    if body.role is not None and body.role != user.role:
+        _refuse_unless_outranks(admin, body.role)
+
+    if user.id == admin.id and (
+        body.is_active is False
+        or normalise_role(body.role or user.role) != normalise_role(user.role)
+    ):
         raise HTTPException(
             status_code=400, detail="You cannot deactivate or demote your own admin account"
         )

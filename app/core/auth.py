@@ -293,6 +293,16 @@ async def get_authenticated_user(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """Authenticate a browser session cookie or an explicitly supplied bearer token."""
+    if bearer_token and not bearer_token.startswith("eyJ"):
+        # Not a JWT: a service account's token, looked up by hash, carrying its own
+        # capabilities. It is accepted here and nowhere else in the session path.
+        principal = await _load_service_token(db, bearer_token)
+        if principal is None:
+            raise _unauthorized()
+        user, capabilities = principal
+        request.state.service_capabilities = capabilities
+        request.state.service_token = True
+        return user
     token = bearer_token or request.cookies.get(access_cookie_name(), "")
     return await _load_user_from_token(token, expected_type="access", db=db)
 
@@ -301,6 +311,16 @@ async def get_current_user(
     request: Request,
     user: User = Depends(get_authenticated_user),
 ) -> User:
+    if user.access_expires_at is not None and user.access_expires_at <= datetime.now(UTC).replace(
+        tzinfo=None
+    ):
+        # A contractor whose end date has passed loses access on the next request, without
+        # anybody having to remember to switch the account off.
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="This account has expired",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     if user.must_change_password and request.url.path not in {
         "/api/v1/auth/change-password",
         "/api/v1/auth/me",
@@ -384,7 +404,7 @@ def require_capability(capability: str):
     matrix said an HSE officer resolves violations and the route answered 403 because it only
     knew "admin" and "supervisor". One table, one answer.
     """
-    from app.core.roles import can
+    from app.core.roles import can, normalise_role, requires_site, requires_zone
 
     async def dependency(
         request: Request,
@@ -396,20 +416,49 @@ def require_capability(capability: str):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
             )
+        # Scope before role: a role that cannot mean anything without a site, or a site and a
+        # zone, is refused rather than quietly treated as installation-wide.
+        if requires_site(user.role) and user.site_id is None:
+            await _record_denial(db, request, user, "scope:site")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This account has no site scope; assign one before it can act",
+            )
+        if requires_zone(user.role) and not (user.zone or "").strip():
+            await _record_denial(db, request, user, "scope:zone")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This account has no zone scope; assign one before it can act",
+            )
+        # A service token may only use the capabilities it was issued for, even when its
+        # account's role would allow more.
+        issued = getattr(request.state, "service_capabilities", None)
+        if issued is not None and capability not in issued:
+            await _record_denial(db, request, user, f"token:{capability}")
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This token was not issued for that action",
+            )
+        if not normalise_role(user.role):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
+            )
         return user
 
     return dependency
 
 
 def require_roles(*roles: str):
-    allowed = set(roles)
+    from app.core.roles import normalise_role
+
+    allowed = {normalise_role(role) for role in roles}
 
     async def dependency(
         request: Request,
         user: User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db),
     ) -> User:
-        if user.role not in allowed:
+        if normalise_role(user.role) not in allowed:
             await _record_denial(db, request, user, "role:" + ",".join(sorted(allowed)))
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
@@ -417,3 +466,39 @@ def require_roles(*roles: str):
         return user
 
     return dependency
+
+
+async def _load_service_token(db: AsyncSession, raw: str) -> tuple[User, set[str]] | None:
+    """Resolve a service account token: its account, and exactly what it was issued for.
+
+    Only the hash is stored, so a copy of the database cannot be replayed against the API. A
+    revoked or expired token resolves to nothing, and the account behind it must still be
+    active for the token to work at all.
+    """
+    import hashlib
+    import json
+
+    from sqlalchemy import select
+
+    from app.db.models import ServiceAccountToken
+
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    row = (
+        await db.execute(
+            select(ServiceAccountToken).where(ServiceAccountToken.token_hash == digest)
+        )
+    ).scalar_one_or_none()
+    if row is None or row.revoked_at is not None:
+        return None
+    now = datetime.now(UTC).replace(tzinfo=None)
+    if row.expires_at is not None and row.expires_at <= now:
+        return None
+    user = await db.get(User, row.user_id)
+    if user is None or not user.is_active:
+        return None
+    try:
+        capabilities = set(json.loads(row.capabilities or "[]"))
+    except ValueError:
+        return None
+    row.last_used_at = now
+    return user, capabilities

@@ -8,6 +8,7 @@ from app.core.auth import get_current_user, require_roles
 from app.core.config import settings
 from app.core.model_status import capability_report, identity
 from app.core.postprocess import NEAR_TIE_MARGIN, NEGATIVE_CLEAR_MARGIN
+from app.core.roles import permission_table
 from app.db.models import User
 
 router = APIRouter(prefix="/meta", tags=["industrial configuration"])
@@ -82,3 +83,14 @@ def system_meta(request: Request, user: User = Depends(require_roles("admin", "s
         else [],
         "onvif_mode": "metadata_only",
     }
+
+
+@router.get("/permissions")
+async def permissions(user: User = Depends(get_current_user)):
+    """The permission table the console renders from.
+
+    One source: the roles, their labels, the scope each one needs, their level, and the
+    capabilities each one holds. The console builds its screens from this, so a role cannot
+    appear in the interface that the server does not enforce.
+    """
+    return permission_table()

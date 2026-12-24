@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import apply_site_scope
 from app.core.alert_sounds import EXTRA_ALERT_TYPES
-from app.core.auth import get_current_user, require_capability
+from app.core.auth import require_capability
 from app.core.config import settings
 from app.core.ppe import PPE_CLASSES
 from app.core.rate_limit import enforce_heavy_limit, get_client_ip
@@ -89,7 +89,7 @@ async def list_violations(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_capability("view_violations")),
 ):
     q = select(Violation).join(Camera, Camera.id == Violation.camera_id)
     q = q.order_by(Violation.timestamp.desc(), Violation.id.desc())
@@ -118,7 +118,7 @@ async def export_violations(
     from_dt: datetime | None = Query(None, alias="from"),
     to_dt: datetime | None = Query(None, alias="to"),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_capability("export_data")),
 ):
     q = select(Violation).join(Camera, Camera.id == Violation.camera_id)
     q = q.order_by(Violation.timestamp.desc(), Violation.id.desc())
@@ -212,7 +212,7 @@ async def _get_scoped_violation(violation_id: int, db: AsyncSession, user: User)
 async def get_violation(
     violation_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: User = Depends(require_capability("view_violations")),
 ):
     return _to_response(await _get_scoped_violation(violation_id, db, user))
 

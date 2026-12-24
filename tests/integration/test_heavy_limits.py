@@ -26,6 +26,8 @@ async def test_an_export_loop_is_stopped_after_ten(test_client, db_session):
         username="limit-hse",
         role="hse",
         site_id=site.id,
+        # An HSE officer works a zone; the model refuses a role without the scope it needs.
+        zone="خط التعبئة",
         password_hash=hash_password("StrongPass!2026-Local"),
         is_active=True,
         must_change_password=False,
