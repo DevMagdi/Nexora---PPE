@@ -391,3 +391,37 @@ class PPEDetector:
                     )
                     detections.append(Detection(class_id, name, conf, x1, y1, x2, y2, color))
         return resolve_ppe_conflicts(detections, display_confidence=self.confidence)
+
+
+class DeferredDetector:
+    """The detector, loaded the first time something actually asks it to detect.
+
+    A free-tier host gives the process a few hundred megabytes; importing torch and loading
+    the checkpoint at boot spends all of it before a single request arrives, so the whole
+    console goes down for a feature most requests never touch. This stands in for the real
+    detector: the process starts, the console and the permission screens work, and the model
+    is built on the first call that needs it - and only then can a memory ceiling bite.
+    """
+
+    def __init__(self) -> None:
+        self._detector = None
+        self._lock = threading.Lock()
+
+    @property
+    def loaded(self) -> bool:
+        return self._detector is not None
+
+    def _load(self):
+        with self._lock:
+            if self._detector is None:
+                self._detector = PPEDetector()
+            return self._detector
+
+    @property
+    def model_identity(self):
+        # Reporting the identity must not load the checkpoint: /meta/system is asked by the
+        # console on every page, and it would pull the model in on the first visit.
+        return self._detector.model_identity if self._detector is not None else None
+
+    def __getattr__(self, name):
+        return getattr(self._load(), name)

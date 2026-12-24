@@ -11,15 +11,25 @@ The console layer is replaced by the same calls the console makes; the database 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import func, select, text
 
 from app.core.auth import hash_password, reset_denial_throttle
 from app.core.roles import ROLES, can, requires_site, requires_zone
-from app.db.models import AuditLog, Camera, Site, User, Violation, utc_now
+from app.db.models import (
+    AuditLog,
+    Camera,
+    ServiceAccountToken,
+    Site,
+    User,
+    Violation,
+    utc_now,
+)
 from tests.conftest import CSRF_HEADERS
 from tests.support import session_token
 
@@ -279,3 +289,42 @@ async def test_a_site_scoped_role_writes_only_its_own_site(test_client, db_sessi
             f"/api/v1/violations/{stage['other_violation'].id}", headers=headers
         )
         assert single.status_code == 404
+
+
+async def test_an_issued_token_cannot_go_past_what_it_was_issued_for(test_client, db_session, stage):
+    """The role is one ceiling and the token is another; the database sees neither grant.
+
+    The scenario suite above drives the service account with a session token, so it measures
+    what the role allows. This measures the second ceiling: the same account, holding an issued
+    service token that was granted nothing, must be refused an action its role would allow -
+    and the refusal must name the capability the token lacked, not the role.
+    """
+    reset_denial_throttle()
+    account = stage["accounts"]["service_account"]
+    empty = "nxs_" + "d" * 40
+    granted = "nxs_" + "e" * 40
+    for raw, capabilities in ((empty, []), (granted, ["view_violations"])):
+        db_session.add(
+            ServiceAccountToken(
+                user_id=account.id,
+                label="role scenario",
+                token_hash=hashlib.sha256(raw.encode()).hexdigest(),
+                capabilities=json.dumps(capabilities),
+                created_at=datetime.now(UTC).replace(tzinfo=None),
+            )
+        )
+    await db_session.commit()
+
+    before = await _count(db_session, "violations")
+    refused = await test_client.get("/api/v1/violations", headers=_headers(empty))
+    after = await _count(db_session, "violations")
+    row = await _newest_audit(db_session)
+
+    assert refused.status_code == 403, refused.text
+    assert after == before
+    assert row is not None and row.action == "auth.denied"
+    assert row.actor_user_id == account.id
+    assert row.target_id == "token:view_violations"
+
+    allowed = await test_client.get("/api/v1/violations", headers=_headers(granted))
+    assert allowed.status_code == 200

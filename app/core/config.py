@@ -139,6 +139,11 @@ class Settings(BaseSettings):
 
     # Exactly one deployment artifact (Model/ppe.pt); no fallback or secondary detector.
     PPE_MODEL_PATH: str = "Model/ppe.pt"
+    # A host with a small memory ceiling (the free tier of a PaaS, 512 MB) cannot hold the
+    # torch stack at boot. With this on, the checkpoint loads on the first request that
+    # actually needs a detection: the console, the permission screens and the record all
+    # work, and only the camera pipeline pays for the model.
+    PPE_DETECTOR_LAZY: bool = False
     # Optional checkpoint-class -> product-class map, so a checkpoint that names its
     # classes differently needs no code change: "hardhat:Hardhat,no_helmet:NO-Hardhat".
     # Unknown product classes are rejected at startup; empty uses the built-in aliases.

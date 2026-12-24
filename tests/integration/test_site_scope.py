@@ -239,8 +239,10 @@ async def test_admin_can_assign_and_clear_a_site_scope(test_client, two_sites):
 async def test_scoped_account_only_lists_and_reads_its_own_cameras(
     test_client, db_session, two_sites
 ):
+    # A contractor administrator watches live, so it can list cameras; the contractor user
+    # reads the record and no longer reaches the camera list at all.
     viewer = await _account(
-        db_session, "camera-viewer", "contractor_user", two_sites["site_a"].id, "خط التعبئة"
+        db_session, "camera-viewer", "contractor_admin", two_sites["site_a"].id, "خط التعبئة"
     )
     headers = await _bearer(db_session, viewer)
 
