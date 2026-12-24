@@ -86,6 +86,9 @@ async def test_a_shift_report_is_recorded(test_client, db_session):
 
 
 async def test_a_refusal_is_recorded_with_the_capability(test_client, db_session):
+    from app.core.auth import reset_denial_throttle
+
+    reset_denial_throttle()
     site, _ = await _site_and_violation(db_session)
     viewer = await _account(db_session, "audit-viewer", "viewer", site.id)
 

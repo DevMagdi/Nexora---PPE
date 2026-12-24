@@ -348,6 +348,11 @@ _DENIAL_AUDIT_WINDOW = timedelta(minutes=1)
 _denial_audit_seen: dict[tuple[int, str, str], datetime] = {}
 
 
+def reset_denial_throttle() -> None:
+    """Forget the recent refusals. Used by tests that need a clean window."""
+    _denial_audit_seen.clear()
+
+
 async def _record_denial(db: AsyncSession, request: Request, user: User, requirement: str) -> None:
     from app.core.rate_limit import get_client_ip
     from app.db.audit import add_audit_event, hash_identifier

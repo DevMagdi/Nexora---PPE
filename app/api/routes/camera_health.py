@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import apply_site_scope, get_camera_manager, require_visible_camera
 from app.camera.manager import CameraManager
-from app.core.auth import get_current_user, require_roles
+from app.core.auth import get_current_user, require_capability
 from app.core.rate_limit import get_client_ip
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import Camera, CameraHealthEvent, User
@@ -103,7 +103,7 @@ async def confirm_view(
     camera_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     """A person looked at the current picture: the zones still describe the area."""
     camera = await db.get(Camera, camera_id)
@@ -136,7 +136,7 @@ async def confirm_view(
 async def acknowledge_event(
     event_id: int,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("resolve_violations")),
 ):
     event = await db.get(CameraHealthEvent, event_id)
     if event is None:

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_camera_manager
 from app.api.routes.cameras import _to_response, _validate_site
 from app.camera.source_security import validate_file_uri
-from app.core.auth import require_roles
+from app.core.auth import require_capability
 from app.core.config import settings
 from app.core.frame_annotator import annotate_frame
 from app.core.postprocess import resolve_ppe_conflicts
@@ -77,7 +77,7 @@ async def infer_image(
     request: Request,
     file: UploadFile = File(...),
     enabled_classes: str = Form(default="helmet,vest"),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     await enforce_heavy_limit("inference.image", user.id, limit=60)
     raw_rules = (await request.form()).get("enabled_classes")
@@ -159,7 +159,7 @@ async def upload_video(
     site_id: int | None = Form(default=None, gt=0),
     enabled_classes: str = Form(default="helmet,vest"),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles("admin", "supervisor")),
+    user: User = Depends(require_capability("manage_cameras")),
 ):
     raw_rules = (await request.form()).get("enabled_classes")
     rules = _rules(raw_rules if isinstance(raw_rules, str) else enabled_classes)

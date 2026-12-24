@@ -13,7 +13,7 @@ from app.core.alert_sounds import (
     validate_alert_type,
     validate_sound,
 )
-from app.core.auth import get_current_user, require_roles
+from app.core.auth import get_current_user, require_capability
 from app.core.ppe import PPE_CLASSES, supported_negative_rules
 from app.core.rate_limit import get_client_ip
 from app.core.roles import ADMIN, MANAGE_ALERT_SOUNDS, ROLES, can
@@ -214,7 +214,7 @@ async def upsert_alert_sound(
     body: AlertSoundUpsert,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles(*WRITE_ROLES)),
+    user: User = Depends(require_capability(MANAGE_ALERT_SOUNDS)),
 ):
     # Silencing an alert type is not tuning it: a supervisor may pick a different sound for a
     # site or a camera, but only an administrator can switch an alert off, because an alert
@@ -285,7 +285,7 @@ async def clear_alert_sound(
     site_id: int | None = Query(None, gt=0),
     camera_id: int | None = Query(None, gt=0),
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(require_roles(*WRITE_ROLES)),
+    user: User = Depends(require_capability(MANAGE_ALERT_SOUNDS)),
 ):
     """Drop one override so the next scope up applies again."""
     if scope not in ("default", "site", "camera"):
