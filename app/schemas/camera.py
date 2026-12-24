@@ -15,6 +15,7 @@ from pydantic import (
 
 from app.camera.types import NETWORK_TYPES, SourceType
 from app.core.ppe import sanitize_enabled_classes
+from app.core.vest_colour import VEST_COLOURS
 
 DvrVendor = Literal["hikvision", "dahua", "uniview"]
 DvrStream = Literal["main", "sub"]
@@ -187,7 +188,9 @@ class ZoneWindowInput(BaseModel):
         )
 
 
-VestColour = Literal["blue", "orange", "yellow", "green", "red", "white"]
+# Derived from the palette itself: a colour the detector knows is a colour a zone may name,
+# and one it does not is refused here rather than silently arming a zone nothing can match.
+VestColour = Literal[tuple(VEST_COLOURS)]  # type: ignore[valid-type]
 
 
 class ZoneCreate(BaseModel):

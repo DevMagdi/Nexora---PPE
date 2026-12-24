@@ -19,6 +19,7 @@ import type {
   UserAccount,
   Violation,
   ZoneKind,
+  VestColour,
   CameraZone,
   ZoneWindowInput,
   ViolationFilters,
@@ -94,6 +95,8 @@ export async function createCameraZone(
     kind: ZoneKind
     polygon: number[][]
     window?: ZoneWindowInput | null
+    vest_colour?: VestColour | null
+    vest_tolerance_degrees?: number | null
   },
 ): Promise<CameraZone> {
   return (await api.post(`/cameras/${id}/zones`, payload)).data
@@ -102,7 +105,13 @@ export async function createCameraZone(
 export async function updateCameraZone(
   id: number,
   zoneId: number,
-  payload: { name?: string; is_enabled?: boolean; window?: ZoneWindowInput | null },
+  payload: {
+    name?: string
+    is_enabled?: boolean
+    window?: ZoneWindowInput | null
+    vest_colour?: VestColour | null
+    vest_tolerance_degrees?: number | null
+  },
 ): Promise<CameraZone> {
   return (await api.patch(`/cameras/${id}/zones/${zoneId}`, payload)).data
 }

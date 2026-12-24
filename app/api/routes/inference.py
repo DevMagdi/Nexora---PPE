@@ -161,7 +161,7 @@ async def upload_video(
 ):
     raw_rules = (await request.form()).get("enabled_classes")
     rules = _rules(raw_rules if isinstance(raw_rules, str) else enabled_classes)
-    await _validate_site(db, site_id)
+    site_id = await _validate_site(db, site_id, user, creating=True)
     if not name.strip():
         raise HTTPException(status_code=422, detail="Video source name is required")
     suffix = Path(file.filename or "").suffix.lower()

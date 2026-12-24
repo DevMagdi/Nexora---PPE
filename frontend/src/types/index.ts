@@ -137,6 +137,26 @@ export interface ZoneWindowInput {
   end: string | null
 }
 
+/**
+ * A vest colour the detector knows. The server validates the same list; an unknown name is
+ * refused there, so a typo in a request cannot silently arm a zone with no colour.
+ */
+export type VestColour =
+  | "blue"
+  | "navy"
+  | "hi_vis_yellow"
+  | "yellow"
+  | "lime"
+  | "green"
+  | "orange"
+  | "red"
+  | "brown"
+  | "purple"
+  | "pink"
+  | "white"
+  | "grey"
+  | "black"
+
 export interface CameraZone {
   id: number
   camera_id: number
@@ -146,6 +166,10 @@ export interface CameraZone {
   is_enabled: boolean
   /** Null for a work or ignore zone, and for a restricted zone armed round the clock. */
   window: ZoneWindow | null
+  /** The vest colour that passes this zone. Null on a work or ignore zone. */
+  vest_colour: VestColour | null
+  /** How far the measured hue may sit from that colour. Null means the colour's default. */
+  vest_tolerance_degrees: number | null
 }
 export interface CameraSourceFields {
   source_uri?: string

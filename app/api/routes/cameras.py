@@ -270,9 +270,27 @@ def _source_values(body: CameraCreate | CameraUpdate, existing: Camera | None = 
     }
 
 
-async def _validate_site(db: AsyncSession, site_id: int | None) -> None:
+async def _validate_site(
+    db: AsyncSession, site_id: int | None, user: User, *, creating: bool
+) -> int | None:
+    """Resolve the site a camera write belongs to, and refuse anything outside the account's own.
+
+    A scoped account may only write cameras on its own site. A create that names no site is
+    bound to the account's site instead of being left unscoped, because an unscoped camera is
+    visible to every site; a later attempt to move a camera off the account's site, including
+    to no site at all, is refused rather than reinterpreted.
+    """
+    if user.site_id is not None:
+        if site_id is not None and site_id != user.site_id:
+            raise HTTPException(status_code=403, detail="Camera belongs to another site")
+        if site_id is None and not creating:
+            raise HTTPException(status_code=403, detail="Camera belongs to another site")
+        if await db.get(Site, user.site_id) is None:
+            raise HTTPException(status_code=422, detail="Industrial site not found")
+        return user.site_id
     if site_id is not None and await db.get(Site, site_id) is None:
         raise HTTPException(status_code=422, detail="Industrial site not found")
+    return site_id
 
 
 def _audit(
@@ -326,7 +344,7 @@ async def create_camera(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("manage_cameras")),
 ):
-    await _validate_site(db, body.site_id)
+    site_id = await _validate_site(db, body.site_id, user, creating=True)
     try:
         source_values = _source_values(body)
     except ValueError as exc:
@@ -336,7 +354,7 @@ async def create_camera(
     cam = Camera(
         name=body.name.strip(),
         **source_values,
-        site_id=body.site_id,
+        site_id=site_id,
         enabled_classes=enabled,
     )
     db.add(cam)
@@ -384,8 +402,7 @@ async def update_camera(
 
     changes: list[str] = []
     if "site_id" in body.model_fields_set:
-        await _validate_site(db, body.site_id)
-        cam.site_id = body.site_id
+        cam.site_id = await _validate_site(db, body.site_id, user, creating=False)
         changes.append("site_id")
     if body.name is not None:
         cam.name = body.name.strip()
@@ -691,6 +708,8 @@ async def create_zone(
             "kind": payload.kind,
             "zone": payload.name,
             "window": _stored_window(payload.window)["window_mode"],
+            "vest_colour": payload.vest_colour,
+            "vest_tolerance_degrees": payload.vest_tolerance_degrees,
         },
     )
     await db.commit()
@@ -740,13 +759,23 @@ async def update_zone(
     zone = await db.get(CameraZone, zone_id)
     if zone is None or zone.camera_id != camera_id:
         raise HTTPException(status_code=404, detail="Zone not found")
-    changes: dict = {}
+    # The audit row carries the old and the new value of everything this request changes:
+    # whoever may change the colour of the vest that opens the lock has to be answerable for
+    # what it was before.
+    before = {
+        "name": zone.name,
+        "is_enabled": zone.is_enabled,
+        "vest_colour": zone.vest_colour,
+        "vest_tolerance_degrees": zone.vest_tolerance_degrees,
+        "window_mode": zone.window_mode,
+        "window_days": list(zone.window_days or []),
+        "window_start": zone.window_start,
+        "window_end": zone.window_end,
+    }
     if payload.name is not None:
         zone.name = payload.name
-        changes["name"] = payload.name
     if payload.is_enabled is not None:
         zone.is_enabled = payload.is_enabled
-        changes["is_enabled"] = payload.is_enabled
     if payload.vest_colour is not None or payload.vest_tolerance_degrees is not None:
         if zone.kind != "restricted":
             raise HTTPException(
@@ -756,7 +785,6 @@ async def update_zone(
             zone.vest_colour = payload.vest_colour
         if payload.vest_tolerance_degrees is not None:
             zone.vest_tolerance_degrees = payload.vest_tolerance_degrees
-        changes["vest_colour"] = payload.vest_colour
     if payload.window is not None:
         if zone.kind != "restricted":
             raise HTTPException(
@@ -764,7 +792,17 @@ async def update_zone(
             )
         for column, value in _stored_window(payload.window).items():
             setattr(zone, column, value)
-        changes["window"] = _stored_window(payload.window)["window_mode"]
+    after = {
+        "name": zone.name,
+        "is_enabled": zone.is_enabled,
+        "vest_colour": zone.vest_colour,
+        "vest_tolerance_degrees": zone.vest_tolerance_degrees,
+        "window_mode": zone.window_mode,
+        "window_days": list(zone.window_days or []),
+        "window_start": zone.window_start,
+        "window_end": zone.window_end,
+    }
+    changed = {k: {"from": before[k], "to": after[k]} for k in after if before[k] != after[k]}
     add_audit_event(
         db,
         "camera_zone_update",
@@ -772,7 +810,7 @@ async def update_zone(
         target_type="camera",
         target_id=camera_id,
         ip_hash=hash_identifier(get_client_ip(request)),
-        details={"zone_id": zone_id, **changes},
+        details={"zone_id": zone_id, "zone": zone.name, "changed": changed},
     )
     await db.commit()
     await db.refresh(zone)
