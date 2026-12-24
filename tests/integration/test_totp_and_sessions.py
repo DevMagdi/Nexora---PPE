@@ -199,3 +199,72 @@ async def test_logout_signs_out_only_this_device(anon_client, db_session):
     anon_client.cookies.clear()
     anon_client.cookies.update(first_cookies)
     assert (await anon_client.get("/api/v1/auth/me")).status_code == 200
+
+
+async def test_the_enrolment_token_belongs_to_a_session_of_its_own_kind(anon_client, db_session):
+    """There is no token in the product that skips the session check.
+
+    The enrolment token names a short-lived session of its own kind: the enrolment route
+    accepts it, every other route refuses it, and a successful enrolment spends it.
+    """
+    from app.db.models import UserSession
+
+    admin = await _account(db_session, "totp-setup-session", "admin")
+    await _login(anon_client, admin.username)
+    await db_session.refresh(admin)
+
+    rows = (
+        await db_session.execute(
+            UserSession.__table__.select().where(UserSession.user_id == admin.id)
+        )
+    ).all()
+    assert len(rows) == 1
+    setup_row = rows[0]
+    assert setup_row.kind == "totp_setup"
+    assert setup_row.expires_at is not None
+
+    setup_token = anon_client.cookies.get("totp_setup")
+    assert setup_token
+
+    refused = await anon_client.get(
+        "/api/v1/auth/me", headers={"Authorization": f"Bearer {setup_token}"}
+    )
+    assert refused.status_code == 401
+
+    enrolled = await anon_client.post(
+        "/api/v1/auth/totp/enrol", json={"code": _current_code(admin)}
+    )
+    assert enrolled.status_code == 200, enrolled.text
+
+    spent = await anon_client.get(
+        "/api/v1/auth/me", headers={"Authorization": f"Bearer {setup_token}"}
+    )
+    assert spent.status_code == 401
+
+    await db_session.rollback()
+    row = await db_session.get(UserSession, setup_row.id)
+    assert row is not None and row.revoked_at is not None
+
+
+async def test_an_expired_setup_session_cannot_enrol(anon_client, db_session):
+    from datetime import timedelta
+
+    from app.db.models import UserSession, utc_now
+
+    admin = await _account(db_session, "totp-setup-expired", "admin")
+    await _login(anon_client, admin.username)
+    await db_session.refresh(admin)
+
+    row = (
+        await db_session.execute(
+            UserSession.__table__.select().where(UserSession.user_id == admin.id)
+        )
+    ).all()[0]
+    stored = await db_session.get(UserSession, row.id)
+    stored.expires_at = utc_now() - timedelta(minutes=1)
+    await db_session.commit()
+
+    response = await anon_client.post(
+        "/api/v1/auth/totp/enrol", json={"code": _current_code(admin)}
+    )
+    assert response.status_code == 401

@@ -73,6 +73,11 @@ class UserSession(Base):
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
+    # "access" is a signed-in device. "totp_setup" is the short-lived row that exists between
+    # a correct password and a confirmed authenticator: only the enrolment route accepts it,
+    # and it expires on its own.
+    kind: Mapped[str] = mapped_column(String(20), default="access", nullable=False)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
     # Bumped at most once a minute by the authentication dependency; the session list shows
     # it so a person can recognise a device they are not using.

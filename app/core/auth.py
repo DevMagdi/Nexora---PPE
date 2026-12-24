@@ -88,6 +88,10 @@ def create_access_token(
 # A setup token only exists between a correct password and a confirmed authenticator: it can
 # reach the enrolment endpoints and nothing else.
 SETUP_TOKEN_EXPIRE_MINUTES = 10
+# The kind of session a setup token belongs to. A session of this kind is accepted by the
+# enrolment route alone, and an access or media token is never accepted there.
+SETUP_SESSION_KIND = "totp_setup"
+ACCESS_SESSION_KIND = "access"
 
 
 def decode_token_payload(token: str, expected_type: TokenType = "access") -> dict:
@@ -247,32 +251,38 @@ async def _load_user_from_token(
     user = await db.get(User, int(payload["sub"]))
     if user is None or not user.is_active or user.token_version != int(payload.get("ver", 0)):
         raise _unauthorized()
-    await _check_session(db, payload, user)
+    await _check_session(db, payload, user, expected_type=expected_type)
     return user
 
 
-async def _check_session(db: AsyncSession, payload: dict, user: User) -> None:
-    """A token minted for a session dies with that session.
+async def _check_session(
+    db: AsyncSession, payload: dict, user: User, *, expected_type: TokenType
+) -> None:
+    """A token minted for a session dies with that session, and a setup session goes no further.
 
-    A token with no session id is only possible from a holder of the signing key, who can
-    mint anything anyway; it still has to pass the account's own version check above. Every
-    token the product issues carries one.
+    Every token names a session, including the enrolment token, which names a short-lived
+    session of its own kind. That kind is accepted by the enrolment route and by nothing else,
+    so there is no token in the product that skips the session check.
     """
     from app.db.models import UserSession
 
     session_id = payload.get("sid")
     if not session_id:
-        # Every access or media token the product issues names its session: a token without
-        # one cannot be revoked, listed, or attributed to a device, so it is refused. The one
-        # exception is the enrolment token, which exists before any session does and reaches
-        # nothing but the enrolment endpoint.
-        if payload.get("token_type") != "totp_setup":
-            raise _unauthorized()
-        return
+        # A token with no session cannot be revoked, listed or attributed to a device.
+        raise _unauthorized()
     session = await db.get(UserSession, str(session_id))
     if session is None or session.user_id != user.id or session.revoked_at is not None:
         raise _unauthorized()
     now = datetime.now(UTC).replace(tzinfo=None)
+    if session.kind == SETUP_SESSION_KIND:
+        # A setup session reaches the enrolment route and nowhere else, and only until it
+        # expires or is consumed by a successful enrolment.
+        if expected_type != "totp_setup":
+            raise _unauthorized()
+        if session.expires_at is not None and session.expires_at <= now:
+            raise _unauthorized()
+    elif expected_type == "totp_setup":
+        raise _unauthorized()
     if session.last_seen_at is None or now - session.last_seen_at >= LAST_SEEN_RESOLUTION:
         session.last_seen_at = now
 

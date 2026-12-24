@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import totp
 from app.core.auth import (
+    SETUP_SESSION_KIND,
+    SETUP_TOKEN_EXPIRE_MINUTES,
     access_cookie_name,
     clear_session_cookies,
     clear_setup_cookie,
@@ -23,6 +25,7 @@ from app.core.auth import (
     set_media_cookie,
     set_session_cookies,
     set_setup_cookie,
+    setup_cookie_name,
     verify_password,
 )
 from app.core.config import settings
@@ -159,6 +162,20 @@ def _session_id_from_request(request: Request) -> str | None:
         return None
 
 
+def _setup_session_id(request: Request) -> str | None:
+    """The setup session behind the enrolment cookie, if the request carries one."""
+    token = request.cookies.get(setup_cookie_name(), "")
+    if not token:
+        header = request.headers.get("authorization", "")
+        token = header[7:] if header.lower().startswith("bearer ") else ""
+    if not token:
+        return None
+    try:
+        return decode_token_payload(token, expected_type="totp_setup").get("sid")
+    except HTTPException:
+        return None
+
+
 def _totp_secret_of(user: User) -> str | None:
     if not user.totp_secret_enc:
         return None
@@ -276,6 +293,15 @@ async def login(
                 target_type="user",
                 target_id=user.id,
             )
+            setup_session = UserSession(
+                id=str(uuid.uuid4()),
+                user_id=user.id,
+                kind=SETUP_SESSION_KIND,
+                expires_at=utc_now() + timedelta(minutes=SETUP_TOKEN_EXPIRE_MINUTES),
+                ip_hash=hash_identifier(get_client_ip(request)),
+                user_agent=(request.headers.get("user-agent") or "").strip()[:200] or None,
+            )
+            db.add(setup_session)
             await db.commit()
             set_setup_cookie(
                 response,
@@ -283,6 +309,7 @@ async def login(
                     str(user.id),
                     token_type="totp_setup",
                     token_version=user.token_version,
+                    session_id=setup_session.id,
                 ),
             )
             return LoginResponse(
@@ -414,6 +441,13 @@ async def enrol_totp(
 
     user.totp_confirmed_at = utc_now()
     user.totp_last_counter = matched
+    # The setup session is spent: the token that reached this route cannot be used again.
+    setup_session_id = _setup_session_id(request)
+    if setup_session_id:
+        setup_session = await db.get(UserSession, setup_session_id)
+        if setup_session is not None and setup_session.user_id == user.id:
+            setup_session.revoked_at = utc_now()
+            setup_session.revoked_reason = "enrolment_completed"
     session = await _open_session(db, request, user)
     _audit(
         db,
