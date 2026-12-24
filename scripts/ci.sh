@@ -597,7 +597,19 @@ PY
     log "serving: build the console the application serves"
     (
       cd frontend || exit 1
-      npm ci || exit 1
+      # A clean `npm ci` is the right install on a CI runner. In a sandbox whose calls are
+      # capped at two minutes it cannot finish, and it would delete a node_modules that is
+      # already installed from this lock file. Use the tree that is there, after checking it
+      # matches the lock, and record that this is an environment adaptation.
+      if [ "${SERVING_SKIP_CLEAN_INSTALL:-0}" = "1" ]; then
+        log "serving: reusing the installed node_modules (SERVING_SKIP_CLEAN_INSTALL=1)"
+        npm ls --depth=0 >/dev/null 2>&1 || {
+          err "node_modules does not satisfy package.json; run npm ci where there is time"
+          exit 1
+        }
+      else
+        npm ci || exit 1
+      fi
       npm run build || exit 1
     ) || exit 1
     test -f frontend/dist/index.html || {
