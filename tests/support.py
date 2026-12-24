@@ -14,6 +14,29 @@ from app.core.auth import create_access_token
 from app.db.models import User, UserSession
 
 
+def login_with_second_factor(client, username: str, password: str):
+    """Sign in the way a person does when the account needs an authenticator.
+
+    A password-only login for an admin or supervisor answers with a seed and no session, so
+    the helper confirms a code from that seed and returns the login response. Used by the
+    sync TestClient suites that need a real signed-in session.
+    """
+    from app.core import totp as totp_codes
+    from app.core.csrf import CSRF_COOKIE, CSRF_HEADER
+
+    response = client.post("/api/v1/auth/login", data={"username": username, "password": password})
+    body = response.json()
+    if isinstance(body, dict) and body.get("totp_setup_required"):
+        code = totp_codes.code_at(body["totp_secret"])
+        enrolled = client.post(
+            "/api/v1/auth/totp/enrol",
+            json={"code": code},
+            headers={CSRF_HEADER: client.cookies.get(CSRF_COOKIE, "")},
+        )
+        assert enrolled.status_code == 200, enrolled.text
+    return response
+
+
 def drop_session_cookies(client) -> None:
     """Sign a test client out without losing the CSRF cookie a real browser keeps."""
     for name in list(client.cookies.keys()):

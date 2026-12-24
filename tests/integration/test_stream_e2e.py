@@ -19,6 +19,7 @@ from app.core.auth import hash_password, media_cookie_name
 from app.db.models import Base, Camera, User
 from app.db.session import get_db
 from app.main import FRONTEND_DIST, create_app
+from tests.support import login_with_second_factor
 
 CAMERA_ID = 4
 
@@ -202,10 +203,7 @@ def _expect_ws_rejection(client: TestClient, url: str, headers: dict) -> tuple[i
 
 
 def _login(client: TestClient) -> None:
-    response = client.post(
-        "/api/v1/auth/login",
-        data={"username": "admin", "password": "admin123"},
-    )
+    response = login_with_second_factor(client, "admin", "admin123")
     assert response.status_code == 200
 
 

@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-from app.core.auth import create_access_token, hash_password
+from app.core.auth import hash_password
 from app.db.models import Camera, User
+from tests.support import auth_headers
 
 
-def _token(user):
-    return {
-        "Authorization": f"Bearer {create_access_token(str(user.id), token_version=user.token_version)}"
-    }
+async def _token(db, user):
+    return await auth_headers(db, user)
 
 
 async def _user(db, name, role):
@@ -45,7 +44,7 @@ async def test_admin_issues_one_time_users_and_audits(test_client):
 
 async def test_disable_or_role_change_revokes_tokens(test_client, db_session):
     target = await _user(db_session, "managed-supervisor", "supervisor")
-    old_headers = _token(target)
+    old_headers = await _token(db_session, target)
     response = await test_client.patch(f"/api/v1/auth/users/{target.id}", json={"is_active": False})
     assert response.status_code == 200
     assert not response.json()["is_active"]
@@ -54,7 +53,7 @@ async def test_disable_or_role_change_revokes_tokens(test_client, db_session):
 
 async def test_viewer_is_read_only(test_client, db_session):
     user = await _user(db_session, "readonly", "viewer")
-    headers = _token(user)
+    headers = await _token(db_session, user)
     camera = Camera(
         name="Factory gate",
         source_type="rtsp",
@@ -94,7 +93,7 @@ async def test_viewer_is_read_only(test_client, db_session):
 
 async def test_supervisor_operates_but_cannot_administer(test_client, db_session):
     user = await _user(db_session, "safety-supervisor", "supervisor")
-    headers = _token(user)
+    headers = await _token(db_session, user)
     response = await test_client.post(
         "/api/v1/cameras",
         headers=headers,
