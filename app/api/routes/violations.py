@@ -11,6 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import apply_site_scope
+from app.core.alert_sounds import EXTRA_ALERT_TYPES
 from app.core.auth import get_current_user, require_capability
 from app.core.config import settings
 from app.core.ppe import PPE_CLASSES
@@ -52,7 +53,7 @@ def _apply_filters(q, camera_id, violation_type, from_dt, to_dt, site_id=None, e
         raise HTTPException(status_code=422, detail="The start time must not be after the end time")
     if violation_type is not None and violation_type not in {
         rule["negative"] for rule in PPE_CLASSES.values()
-    }:
+    } | set(EXTRA_ALERT_TYPES):
         raise HTTPException(status_code=422, detail="Unsupported industrial violation type")
     if site_id is not None:
         q = q.where(Camera.site_id == site_id)
