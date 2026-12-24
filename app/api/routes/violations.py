@@ -110,6 +110,7 @@ async def list_violations(
 
 @router.get("/export")
 async def export_violations(
+    request: Request,
     camera_id: int | None = Query(None, gt=0),
     site_id: int | None = Query(None, gt=0),
     event_status: Literal["all", "open", "resolved"] = Query("all", alias="status"),
@@ -162,6 +163,24 @@ async def export_violations(
                 _spreadsheet_safe(violation.frame_path or ""),
             ]
         )
+
+    # An export is a copy of the record leaving the building; it is written down who took it.
+    add_audit_event(
+        db,
+        "violations.exported",
+        actor_user_id=user.id,
+        target_type="violation",
+        target_id=None,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={
+            "rows": len(violations),
+            "camera_id": camera_id,
+            "site_id": site_id,
+            "status": event_status,
+            "violation_type": violation_type,
+        },
+    )
+    await db.commit()
 
     output.seek(0)
     return StreamingResponse(

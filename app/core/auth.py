@@ -342,6 +342,36 @@ async def get_setup_user(
     return user
 
 
+# A refusal is worth recording once, not once per request: a logged-in account that keeps
+# asking for something it may not have must not be able to fill the audit table.
+_DENIAL_AUDIT_WINDOW = timedelta(minutes=1)
+_denial_audit_seen: dict[tuple[int, str, str], datetime] = {}
+
+
+async def _record_denial(db: AsyncSession, request: Request, user: User, requirement: str) -> None:
+    from app.core.rate_limit import get_client_ip
+    from app.db.audit import add_audit_event, hash_identifier
+
+    now = datetime.now(UTC)
+    key = (user.id, requirement, request.url.path)
+    last = _denial_audit_seen.get(key)
+    if last is not None and now - last < _DENIAL_AUDIT_WINDOW:
+        return
+    _denial_audit_seen[key] = now
+    if len(_denial_audit_seen) > 5000:  # bounded: this is a throttle, not a log
+        _denial_audit_seen.clear()
+    add_audit_event(
+        db,
+        "auth.denied",
+        actor_user_id=user.id,
+        target_type="permission",
+        target_id=requirement,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={"path": request.url.path, "method": request.method, "role": user.role},
+    )
+    await db.commit()
+
+
 def require_capability(capability: str):
     """Ask what the account may do, not what it is called.
 
@@ -351,8 +381,13 @@ def require_capability(capability: str):
     """
     from app.core.roles import can
 
-    async def dependency(user: User = Depends(get_current_user)) -> User:
+    async def dependency(
+        request: Request,
+        user: User = Depends(get_current_user),
+        db: AsyncSession = Depends(get_db),
+    ) -> User:
         if not can(user.role, capability):
+            await _record_denial(db, request, user, capability)
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
             )
@@ -364,8 +399,13 @@ def require_capability(capability: str):
 def require_roles(*roles: str):
     allowed = set(roles)
 
-    async def dependency(user: User = Depends(get_current_user)) -> User:
+    async def dependency(
+        request: Request,
+        user: User = Depends(get_current_user),
+        db: AsyncSession = Depends(get_db),
+    ) -> User:
         if user.role not in allowed:
+            await _record_denial(db, request, user, "role:" + ",".join(sorted(allowed)))
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
             )

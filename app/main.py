@@ -5,6 +5,7 @@ import os
 import re
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from alembic import command
@@ -186,6 +187,35 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     logger.info("Shutdown complete")
 
 
+# One evidence-view row per person and file per minute: enough to answer who looked, not
+# enough for a page of thumbnails to become a page of audit rows.
+_EVIDENCE_AUDIT_WINDOW = timedelta(minutes=1)
+_evidence_audit_seen: dict[tuple[int, str], datetime] = {}
+
+
+def _record_evidence_view(db, request: Request, user: User, path: str) -> None:
+    from app.core.rate_limit import get_client_ip
+    from app.db.audit import add_audit_event, hash_identifier
+
+    now = datetime.now(UTC)
+    key = (user.id, path)
+    last = _evidence_audit_seen.get(key)
+    if last is not None and now - last < _EVIDENCE_AUDIT_WINDOW:
+        return
+    _evidence_audit_seen[key] = now
+    if len(_evidence_audit_seen) > 5000:
+        _evidence_audit_seen.clear()
+    add_audit_event(
+        db,
+        "evidence.viewed",
+        actor_user_id=user.id,
+        target_type="frame",
+        target_id=path,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={"path": request.url.path},
+    )
+
+
 def create_app() -> FastAPI:
     app = FastAPI(
         title="Mantik Industrial PPE API",
@@ -315,6 +345,7 @@ def create_app() -> FastAPI:
     @app.get("/frames/{file_path:path}", tags=["frames"])
     async def get_violation_frame(
         file_path: str,
+        request: Request,
         user: User = Depends(get_current_user_media),
         db: AsyncSession = Depends(get_db),
     ):
@@ -338,6 +369,12 @@ def create_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="Frame not found") from None
         if not resolved.is_file():
             raise HTTPException(status_code=404, detail="Frame not found")
+
+        # Looking at the evidence is part of the record: an investigation asks who saw the
+        # picture, not only who resolved the violation. Throttled per person and file so a
+        # gallery of thumbnails does not write a row per tile.
+        _record_evidence_view(db, request, user, normalized)
+        await db.commit()
 
         return FileResponse(
             resolved,

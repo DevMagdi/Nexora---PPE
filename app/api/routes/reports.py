@@ -8,11 +8,13 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import get_current_user, require_capability
+from app.core.rate_limit import get_client_ip
+from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import Camera, CameraHealthEvent, Site, User, Violation
 from app.db.session import get_db
 from app.reports.shift import (
@@ -45,6 +47,7 @@ async def list_shifts(user: User = Depends(get_current_user)):
 
 @router.get("/shift", response_model=ShiftReportResponse)
 async def shift_report(
+    request: Request,
     site_id: int = Query(..., ge=1),
     day: date = Query(...),
     shift: str = Query("morning"),
@@ -128,6 +131,19 @@ async def shift_report(
         ],
         generated_at=datetime.now(UTC),
     )
+
+    # A report is the shift's record leaving the console: who asked for it is recorded with
+    # the window it covers.
+    add_audit_event(
+        db,
+        "report.shift_generated",
+        actor_user_id=user.id,
+        target_type="site",
+        target_id=site_id,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={"day": day.isoformat(), "shift": shift},
+    )
+    await db.commit()
 
     return ShiftReportResponse(
         site=report.site,

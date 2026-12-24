@@ -771,10 +771,11 @@ async def reset_user_password(
 
 @router.get("/audit-log", response_model=list[AuditLogResponse])
 async def get_audit_log(
+    request: Request,
     page: int = 1,
     page_size: int = 50,
     db: AsyncSession = Depends(get_db),
-    admin: User = Depends(require_roles("admin")),
+    user: User = Depends(require_roles("admin", "hse")),
 ):
     if page < 1 or page_size < 1 or page_size > 200:
         raise HTTPException(status_code=422, detail="Invalid pagination values")
@@ -784,6 +785,18 @@ async def get_audit_log(
         .offset((page - 1) * page_size)
         .limit(page_size)
     )
+    # Reading the record is itself a record: who looked at the audit trail is a question an
+    # investigation asks, and the HSE officer now has access to it as well as the admin.
+    _audit(
+        db,
+        request,
+        "audit.read",
+        actor_user_id=user.id,
+        target_type="audit_log",
+        target_id=None,
+        details={"page": page, "page_size": page_size},
+    )
+    await db.commit()
     return [
         AuditLogResponse(
             id=event.id,
