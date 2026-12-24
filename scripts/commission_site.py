@@ -96,14 +96,25 @@ class Client:
     def close(self) -> None:
         self._client.close()
 
-    def login(self, username: str, password: str) -> None:
-        response = self._client.post(
-            "/api/v1/auth/login", data={"username": username, "password": password}
-        )
+    def login(self, username: str, password: str, totp_code: str | None = None) -> None:
+        data = {"username": username, "password": password}
+        if totp_code:
+            data["totp_code"] = totp_code
+        response = self._client.post("/api/v1/auth/login", data=data)
         response.raise_for_status()
         body = response.json()
+        if body.get("totp_setup_required"):
+            # An admin or supervisor has to confirm an authenticator before it may hold a
+            # session. Commissioning is usually the first sign-in, so say what to do instead
+            # of reporting a bare "did not authenticate".
+            raise RuntimeError(
+                "this account needs its authenticator set up first: sign in once in the console, "
+                "confirm the code, then run this again with --totp-code"
+            )
         if not body.get("authenticated"):
-            raise RuntimeError("login did not authenticate")
+            raise RuntimeError(
+                "login did not authenticate (an admin or supervisor account needs --totp-code)"
+            )
 
     def get(self, path: str) -> Any:
         response = self._client.get(path)
@@ -431,6 +442,11 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="that commit's tree hash; recorded in the handover so the bytes are identifiable",
     )
+    parser.add_argument(
+        "--totp-code",
+        default=None,
+        help="the six-digit code from the account's authenticator; required for an admin or supervisor",
+    )
     parser.add_argument("--out", default="handover", help="directory for the record")
     args = parser.parse_args(argv)
 
@@ -442,7 +458,7 @@ def main(argv: list[str] | None = None) -> int:
 
     client = Client(args.base_url, args.ca_cert)
     try:
-        client.login(args.username, password)
+        client.login(args.username, password, args.totp_code)
         checks, facts = collect(
             client, args.expected_sha256, args.expected_commit, args.expected_tree
         )
