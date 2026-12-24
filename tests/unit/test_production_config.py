@@ -25,7 +25,7 @@ def _production_values() -> dict[str, str]:
 
 def test_valid_production_configuration():
     settings = Settings(_env_file=None, **_production_values())
-    assert settings.ACCESS_TOKEN_EXPIRE_MINUTES == 240
+    assert settings.ACCESS_TOKEN_EXPIRE_MINUTES == 60
     assert settings.cors_origins == ["https://nexora.example"]
     assert settings.allowed_hosts == ["nexora.example"]
 
