@@ -133,8 +133,8 @@ test("a catalogue the API sends is explained, and a role change is confirmed by 
   })
 
   const role = page.getByLabel("دور shift.supervisor")
-  await expect(role).toHaveValue("supervisor")
-  await role.selectOption("auditor")
+  await expect(role).toHaveValue(USERS[1].role)
+  await role.selectOption(CATALOGUE[3].key)
 
   const dialog = page.getByRole("dialog")
   await expect(dialog).toBeVisible()
@@ -151,12 +151,12 @@ test("a catalogue the API sends is explained, and a role change is confirmed by 
   // Cancelling leaves the account exactly as the server described it.
   await dialog.getByRole("button", { name: "إلغاء" }).click()
   await expect(dialog).toBeHidden()
-  await expect(role).toHaveValue("supervisor")
+  await expect(role).toHaveValue(USERS[1].role)
 
-  await role.selectOption("auditor")
+  await role.selectOption(CATALOGUE[3].key)
   await page.getByRole("dialog").getByRole("button", { name: "تأكيد تغيير الدور" }).click()
   await expect(page.getByRole("status")).toContainText("تم تغيير دور «shift.supervisor»")
-  await expect(role).toHaveValue("auditor")
+  await expect(role).toHaveValue(CATALOGUE[3].key)
 })
 
 test("a refused change says why in Arabic and leaves the role untouched", async ({ page }) => {
@@ -169,16 +169,16 @@ test("a refused change says why in Arabic and leaves the role untouched", async 
     })
   })
   const role = page.getByLabel("دور shift.supervisor")
-  await role.selectOption("viewer")
+  await role.selectOption(CATALOGUE[2].key)
   await page.getByRole("dialog").getByRole("button", { name: "تأكيد تغيير الدور" }).click()
 
   const dialog = page.getByRole("dialog")
   await expect(dialog.getByRole("alert")).toContainText("مدير نشط")
   // The row is not left showing a role the server refused.
-  await expect(role).toHaveValue("supervisor")
+  await expect(role).toHaveValue(USERS[1].role)
   await page.screenshot({ path: "test-results/screenshots/users-failure.png", fullPage: true })
   await dialog.getByRole("button", { name: "إلغاء" }).click()
-  await expect(role).toHaveValue("supervisor")
+  await expect(role).toHaveValue(USERS[1].role)
 })
 
 test("an account cannot be changed from the row that owns it", async ({ page }) => {
@@ -289,8 +289,8 @@ test("a role the catalogue does not list is still shown as that role", async ({ 
     ],
   })
   const role = page.getByLabel("دور records.auditor")
-  await expect(role).toHaveValue("auditor")
-  await expect(role).toContainText("auditor")
+  await expect(role).toHaveValue(CATALOGUE[3].key)
+  await expect(role).toContainText(CATALOGUE[3].key)
 })
 
 test("a change in flight cannot be dismissed by the backdrop or Escape", async ({ page }) => {
@@ -341,7 +341,7 @@ test("the create form does not choose a role for you", async ({ page }) => {
   await expect(submit).toBeDisabled()
   await page.getByLabel("اسم المستخدم", { exact: true }).fill("shift.viewer")
   await expect(submit).toBeDisabled()
-  await role.selectOption("viewer")
+  await role.selectOption(CATALOGUE[2].key)
   await expect(submit).toBeEnabled()
 })
 
@@ -401,12 +401,12 @@ test("a role revoked mid-flow is reported in Arabic and changes nothing", async 
     return route.fulfill({ status: 403, json: { detail: "Forbidden" } })
   })
   const role = page.getByLabel("دور shift.supervisor")
-  await role.selectOption("viewer")
+  await role.selectOption(CATALOGUE[2].key)
   await page.getByRole("dialog").getByRole("button", { name: "تأكيد تغيير الدور" }).click()
   const dialog = page.getByRole("dialog")
   await expect(dialog.getByRole("alert")).toContainText("مدير نظام")
   await expect(dialog).toBeVisible()
-  await expect(role).toHaveValue("supervisor")
+  await expect(role).toHaveValue(USERS[1].role)
   await expect(page.getByRole("status")).toHaveCount(0)
 })
 
@@ -435,7 +435,7 @@ test("a refused request can be retried and succeeds the second time", async ({ p
     return route.fulfill({ json: { ...USERS[1], ...patch } })
   })
   const role = page.getByLabel("دور shift.supervisor")
-  await role.selectOption("viewer")
+  await role.selectOption(CATALOGUE[2].key)
   const dialog = page.getByRole("dialog")
   await dialog.getByRole("button", { name: "تأكيد تغيير الدور" }).click()
   await expect(dialog.getByRole("alert")).toContainText("تعذّر الاتصال بالخادم")

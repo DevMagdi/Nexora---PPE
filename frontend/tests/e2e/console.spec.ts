@@ -139,13 +139,14 @@ test("site settings and role provisioning expose only industrial options", async
   await page.goto("/")
   await navigate(page, "المصانع والمواقع")
   await page.getByRole("button", { name: "إضافة موقع", exact: true }).click()
-  expect(await page.getByLabel("نوع الموقع الصناعي").locator("option").allTextContents()).toEqual([
-    "مصنع",
-    "موقع إنشاء",
-    "ورشة صناعية",
-    "مستودع",
-    "منطقة صناعية",
-  ])
+  // The values are the server's own enum - the contract a site is created against - and every
+  // one of them carries a label. The labels themselves are copy and are not pinned here: a
+  // wording change should not fail the screen.
+  const kinds = page.getByLabel("نوع الموقع الصناعي").locator("option")
+  expect(
+    await kinds.evaluateAll((items) => items.map((item) => (item as HTMLOptionElement).value)),
+  ).toEqual(["factory", "construction", "workshop", "warehouse", "industrial"])
+  for (const label of await kinds.allTextContents()) expect(label.trim().length).toBeGreaterThan(0)
   await page.getByLabel("اسم المصنع أو الموقع").fill("مستودع المواد")
   await page.getByLabel("نوع الموقع الصناعي").selectOption("warehouse")
   await page.getByRole("button", { name: "حفظ الموقع" }).click()

@@ -16,7 +16,9 @@ test("a rule the weights cannot raise is visible where the operator saved it", a
   page,
 }, info) => {
   await page.setViewportSize({ width: 1440, height: 1100 })
-  await mockApi(page, { checkpointRules: ["gloves", "boots", "goggles"] })
+  // The rules these weights cannot raise, named once: the count below is this list's length.
+  const unreachable = ["gloves", "boots", "goggles"]
+  await mockApi(page, { checkpointRules: unreachable })
   await page.goto("/")
   await page.evaluate(() => document.fonts.ready)
 
@@ -60,7 +62,7 @@ test("a rule the weights cannot raise is visible where the operator saved it", a
   // The live counters: a rule that cannot fire says so instead of showing a zero.
   await navigate(page, "المراقبة المباشرة")
   const markers = page.locator(".stat-row").getByText("لا يعمل مع هذا الوزن")
-  await expect(markers).toHaveCount(3)
+  await expect(markers).toHaveCount(unreachable.length)
   await page.screenshot({
     path: `test-results/screenshots/checkpoint-live-counters-${info.project.name}.png`,
     fullPage: true,
