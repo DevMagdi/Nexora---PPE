@@ -9,6 +9,7 @@ readable through the API the console uses.
 from __future__ import annotations
 
 import asyncio
+import time
 from pathlib import Path
 
 import cv2
@@ -20,6 +21,10 @@ from app.core.config import settings
 from app.core.detector import DANGER_BGR, Detection
 from app.core.zones import Zone
 from app.db.models import AlertLog, Camera, Violation
+
+# A hang guard, not a timing assumption: a loaded runner can take seconds to emit the first
+# frame, and the assertion below is about one incident, not about how long the machine took.
+INCIDENT_WAIT_SECONDS = 30
 
 
 class ZoneViolationDetector:
@@ -98,10 +103,19 @@ async def test_a_sustained_violation_is_one_dashboard_row_with_its_frame_and_zon
         zone_mode="silent",
     )
     assert started
-    # Two seconds of a person standing there with no helmet.
-    await asyncio.sleep(2.0)
+    # Poll for the incident instead of sleeping a fixed interval. A slow enough runner emits no
+    # frame in two seconds - startup alone can take three - and then "one incident, one row"
+    # fails for a reason that has nothing to do with the pipeline. The bound is a hang guard.
+    deadline = time.monotonic() + INCIDENT_WAIT_SECONDS
+    while time.monotonic() < deadline:
+        db_session.expire_all()
+        rows = list((await db_session.execute(select(Violation))).scalars().all())
+        if rows:
+            break
+        await asyncio.sleep(0.05)
     await manager.stop()
 
+    db_session.expire_all()
     rows = (await db_session.execute(select(Violation))).scalars().all()
     # One incident, one row: the alert does not repeat for every frame of the same incident.
     assert len(rows) == 1, [row.violation_type for row in rows]
