@@ -217,9 +217,9 @@ test("an administrator cannot touch an account at or above its own level", async
   ).roles
   const myLevel = mine?.level ?? catalogue.find((role) => role.key === me.role)?.level
   expect(
-    myLevel,
+    typeof myLevel,
     "the acting account's level is published by the users list or the catalogue",
-  ).toBeTypeOf("number")
+  ).toBe("number")
   const above = rows.find((row) => row.id !== me.id && (row.level ?? 0) >= (myLevel as number))
   test.skip(
     !above,
