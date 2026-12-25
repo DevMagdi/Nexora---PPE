@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import HTTPException, Request
-from sqlalchemy import false, select
+from sqlalchemy import false, func, or_, select
 
 from app.camera.manager import CameraManager
 from app.core.roles import requires_portfolio, requires_zone
@@ -33,7 +33,15 @@ def apply_zone_scope(query, user: User, zone_column):
         # Deny closed: the dependency refuses such an account before it gets here, and a query
         # that leaked the whole site because the zone was blank would be the same bug again.
         return query.where(false())
-    return query.where(zone_column == zone)
+    # A violation with no zone is not "in somebody else's zone": it is a record from a camera
+    # whose polygon was never drawn, or from a detection that landed outside every polygon.
+    # Matching on the zone alone made those rows invisible to every zone-scoped account, and the
+    # last rung of the site chain - the safety officer - is always zone-scoped, so an alert from
+    # an unzoned camera was seen by nobody who had to act on it. They are visible to every
+    # zone-scoped account at the same site, which the site scope on the same query confines.
+    return query.where(
+        or_(zone_column == zone, zone_column.is_(None), func.trim(zone_column) == "")
+    )
 
 
 def apply_portfolio_scope(query, user: User, site_column):
@@ -52,11 +60,20 @@ def portfolio_visible(user: User, site_id: int | None) -> bool:
 
 
 def zone_visible(user: User, zone: str | None) -> bool:
-    """Whether a single row's zone is inside the account's zone."""
+    """Whether a single row is inside what this account may see.
+
+    The twin of ``apply_zone_scope``, and it has to answer the same way: a row with no zone
+    belongs to the site rather than to nobody, so a zone-scoped account may see it. When these
+    two disagree the list shows a row the detail route answers 404 for, which is how the same
+    violation became visible and invisible depending on the screen.
+    """
     if not requires_zone(user.role):
         return True
     own = (user.zone or "").strip()
-    return bool(own) and (zone or "").strip() == own
+    if not own:
+        return False
+    row_zone = (zone or "").strip()
+    return not row_zone or row_zone == own
 
 
 def camera_visible(user: User, camera: Camera) -> bool:

@@ -10,6 +10,11 @@ class ViolationResponse(BaseModel):
     camera_id: int
     violation_type: str
     zone: str | None = None
+    # True when the row carries no zone: a camera with no polygon drawn, or a detection that fell
+    # outside every polygon. It is still a real record at this site and every zone-scoped account
+    # there sees it, so the console labels it "outside the zones" instead of leaving a blank cell
+    # that reads as missing data.
+    outside_zones: bool = False
     confidence: float
     timestamp: datetime
     resolved_at: datetime | None = None

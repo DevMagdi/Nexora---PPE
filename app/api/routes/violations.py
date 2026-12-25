@@ -173,6 +173,9 @@ def _to_response(
         camera_id=v.camera_id,
         violation_type=v.violation_type,
         zone=v.zone,
+        # The console needs to tell "no zone" from "zone not shown": one is a row outside the
+        # polygons, the other is a field it failed to render.
+        outside_zones=not (v.zone or "").strip(),
         confidence=v.confidence,
         timestamp=v.timestamp,
         resolved_at=v.resolved_at,

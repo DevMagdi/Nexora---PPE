@@ -319,3 +319,74 @@ async def test_a_zone_confined_account_cannot_exist_without_a_zone(test_client, 
     account_id = allowed.json()["id"]
     cleared = await test_client.patch(f"/api/v1/auth/users/{account_id}", json={"zone": ""})
     assert cleared.status_code == 422, cleared.text
+
+
+async def test_a_violation_outside_every_zone_is_still_seen_at_its_site(test_client, db_session):
+    """A safety record is never invisible because its camera had no polygon.
+
+    A detection outside every drawn polygon - or from a camera whose zones were never configured
+    - is stored with `zone` NULL. Matching the zone alone hid those rows from every zone-scoped
+    account, and the safety officer is always zone-scoped, so the alert nobody drew a polygon for
+    was the alert nobody could see. They are visible to every zone-scoped account at the same
+    site, and still not visible across sites.
+    """
+    from datetime import timedelta
+
+    from app.db.models import Violation, utc_now
+
+    home = Site(name="مصنع بلا مناطق", kind="factory")
+    other = Site(name="مصنع آخر", kind="factory")
+    db_session.add_all([home, other])
+    await db_session.commit()
+    await db_session.refresh(home)
+    await db_session.refresh(other)
+
+    home_camera = Camera(name="home cam", site_id=home.id, source_type="file", source_uri="a.mp4")
+    other_camera = Camera(
+        name="other cam", site_id=other.id, source_type="file", source_uri="b.mp4"
+    )
+    db_session.add_all([home_camera, other_camera])
+    await db_session.commit()
+    await db_session.refresh(home_camera)
+    await db_session.refresh(other_camera)
+
+    now = utc_now()
+    unzoned = Violation(
+        camera_id=home_camera.id,
+        violation_type="NO-Hardhat",
+        zone=None,
+        confidence=0.9,
+        timestamp=now - timedelta(minutes=5),
+    )
+    elsewhere = Violation(
+        camera_id=other_camera.id,
+        violation_type="NO-Vest",
+        zone=None,
+        confidence=0.9,
+        timestamp=now - timedelta(minutes=5),
+    )
+    db_session.add_all([unzoned, elsewhere])
+    await db_session.commit()
+
+    officer = User(
+        username="officer-unzoned",
+        role="hse_officer",
+        site_id=home.id,
+        zone="خط التعبئة",
+        password_hash=hash_password("StrongPass!2026-Local"),
+        is_active=True,
+        must_change_password=False,
+    )
+    db_session.add(officer)
+    await db_session.commit()
+    await db_session.refresh(officer)
+    headers = await auth_headers(db_session, officer)
+
+    queue = await test_client.get("/api/v1/violations/queue", headers=headers)
+    assert queue.status_code == 200, queue.text
+    seen = {row["id"] for row in queue.json()["open"]}
+    assert unzoned.id in seen, "an unzoned violation at this officer's site must be visible"
+    assert elsewhere.id not in seen, "a violation at another site must not be"
+
+    detail = await test_client.get(f"/api/v1/violations/{unzoned.id}", headers=headers)
+    assert detail.status_code == 200, detail.text
