@@ -19,11 +19,11 @@ from app.api.routes.cameras import _to_response, _validate_site
 from app.camera.source_security import validate_file_uri
 from app.core.auth import require_capability
 from app.core.config import settings
+from app.core.detector import DetectionUnavailable
 from app.core.frame_annotator import annotate_frame
 from app.core.postprocess import resolve_ppe_conflicts
 from app.core.ppe import display_classes, sanitize_enabled_classes
 from app.core.rate_limit import enforce_heavy_limit
-from app.core.detector import DetectionUnavailable
 from app.db.audit import add_audit_event
 from app.db.models import Camera, User
 from app.db.session import get_db

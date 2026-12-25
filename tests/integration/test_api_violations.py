@@ -67,7 +67,8 @@ async def test_get_and_resolve_violation(test_client, db_session):
     assert r.json()["is_resolved"] is False
 
     res = await test_client.post(
-        f"/api/v1/violations/{v.id}/resolve", json={"action": "تم إبلاغ المشرف وارتدى العامل الخوذة"}
+        f"/api/v1/violations/{v.id}/resolve",
+        json={"action": "تم إبلاغ المشرف وارتدى العامل الخوذة"},
     )
     assert res.status_code == 200
     assert res.json()["is_resolved"] is True

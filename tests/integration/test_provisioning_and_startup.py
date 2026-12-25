@@ -11,8 +11,7 @@ from app import cli, model_check
 from app.core.auth import verify_password
 from app.core.config import settings
 from app.core.model_policy import MODEL_POLICY_STATEMENT
-from app.core.roles import ROLES, requires_site
-from app.core.roles import PLATFORM_ADMIN
+from app.core.roles import PLATFORM_ADMIN, ROLES, requires_site
 from app.db.models import AuditLog, Site, User
 from app.db.repository import ensure_bootstrap_user
 

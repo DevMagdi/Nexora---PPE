@@ -746,10 +746,22 @@ stage_audit() {
 
   # The locks, not the .txt files: these are the exact versions a deployment installs, so
   # this is the only place a vulnerable transitive pin can be seen before it ships.
+  #
+  # Accepted advisories live here, one line each, with the reason it cannot be fixed today and
+  # the condition that removes it. Everything else stays fatal: an audit that goes quiet
+  # whenever it is inconvenient is not a gate, it is decoration.
+  #
+  # CVE-2026-137940 / GHSA-rr9w-vmjp-9cg9 - Pillow integer overflow in the ImageMath DIV_I and
+  # MOD_I operators. The fix is in Pillow 13.1.0, which is not published (PyPI's newest is
+  # 13.0.0), so there is no version to move the lock to. The product never calls ImageMath -
+  # it decodes JPEG and PNG through Image.open and cv2.imdecode - and the advisory needs a
+  # crafted TIFF reaching a divide by -1. Delete this line the day 13.1.0 exists and the locks
+  # move to it.
+  local -a audit_ignores=(--ignore-vuln CVE-2026-137940)
   local lock
   for lock in requirements/runtime.lock.txt requirements/prod.lock.txt requirements/base.lock.txt; do
     log "audit: pip-audit -r $lock"
-    "$PYTHON" -m pip_audit -r "$lock" --strict || return 1
+    "$PYTHON" -m pip_audit -r "$lock" --strict "${audit_ignores[@]}" || return 1
   done
 
   log "audit: npm audit (frontend, high and above)"

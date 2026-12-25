@@ -20,9 +20,7 @@ def ppe_classes(request: Request, user: User = Depends(get_current_user)):
 
 
 @router.get("/system")
-def system_meta(
-    request: Request, user: User = Depends(require_capability("view_model_identity"))
-):
+def system_meta(request: Request, user: User = Depends(require_capability("view_model_identity"))):
     """The installation's own shape - checkpoint, confidence, capability matrix.
 
     Gated on one capability rather than a list of role names: it names the model the site

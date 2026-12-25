@@ -151,7 +151,8 @@ async def test_admin_cannot_promote_through_api_or_disable_self(test_client, tes
     response = await test_client.post(
         # Provisioning an administrator is the CLI's job, so the request model does not accept
         # the name at all: the API answers a validation error rather than a permission one.
-        "/api/v1/auth/users", json={"username": "new-admin", "role": "platform_admin"}
+        "/api/v1/auth/users",
+        json={"username": "new-admin", "role": "platform_admin"},
     )
     assert response.status_code == 403
     assert "cannot create or change" in response.json()["detail"]
@@ -253,9 +254,7 @@ async def test_the_catalogue_says_which_roles_this_actor_may_hand_out(test_clien
     contractor_headers = await _token(db_session, contractor)
     contractor_view = await test_client.get("/api/v1/auth/roles", headers=contractor_headers)
     assert contractor_view.status_code == 200
-    contractor_roles = {
-        role["key"]: role["assignable"] for role in contractor_view.json()["roles"]
-    }
+    contractor_roles = {role["key"]: role["assignable"] for role in contractor_view.json()["roles"]}
     assert {key for key, ok in contractor_roles.items() if ok} == {
         "contractor_user",
         "service_account",
