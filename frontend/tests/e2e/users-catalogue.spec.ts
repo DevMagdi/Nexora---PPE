@@ -72,47 +72,62 @@ test("a role the catalogue serves can be assigned through the screen", async ({ 
   const target = roles.find((role) => role.assignable && role.key !== account?.role)
   expect(target).toBeTruthy()
 
-  await page.goto("/#users")
-  // A site role on an account with no site is refused by the server, and rightly: it would read
-  // every plant. The seed leaves this account without a site, so the spec gives it one first -
-  // which is the order the screen itself imposes.
-  if (!account?.site_id) {
-    const scope = page.getByLabel("نطاق line.supervisor")
-    const sites = await scope
-      .locator("option")
-      .evaluateAll((options) =>
-        options
-          .map((option) => (option as HTMLOptionElement).value)
-          .filter((value) => value && value !== ""),
-      )
-    expect(sites.length).toBeGreaterThan(0)
-    await scope.selectOption(sites[0])
-    const scopeDialog = page.getByRole("dialog")
-    await expect(scopeDialog).toBeVisible()
-    await scopeDialog.getByRole("button", { name: "تأكيد تغيير النطاق" }).click()
-    await expect(page.getByRole("status")).toContainText("تم تحديث نطاق")
+  // The account has to be able to hold the role before the screen can be asked to give it one:
+  // the server refuses a site role on an account with no site, and a zone role on an account with
+  // no zone. Both are real rules, so the spec satisfies them through the API - a real zone read
+  // from the site's own cameras - and then tests the screen's role change on its own.
+  const sites = (await (await page.request.get("/api/v1/sites")).json()) as { id: number }[]
+  const cameras = (await (await page.request.get("/api/v1/cameras")).json()) as {
+    id: number
+    site_id: number
+  }[]
+  // The site the signed-in administrator is confined to, when it is confined to one: the server
+  // refuses a foreign site, and that refusal would be the spec's fault, not the screen's.
+  const me = (await (await page.request.get("/api/v1/auth/me")).json()) as {
+    site_id: number | null
   }
+  const site = sites.find((entry) => entry.id === me.site_id) ?? sites[0]
+  expect(site).toBeTruthy()
+  const camera = cameras.find((entry) => entry.site_id === site.id)
+  let zone: string | null = null
+  if (camera) {
+    const drawn = (await (await page.request.get(`/api/v1/cameras/${camera.id}/zones`)).json()) as {
+      name: string
+    }[]
+    zone = drawn[0]?.name ?? null
+  }
+  const headers = await csrfHeaders(page.request)
+  const scoped = await page.request.patch(`/api/v1/auth/users/${account?.id}`, {
+    data: { site_id: site.id, ...(zone ? { zone } : {}) },
+    headers,
+  })
+  expect(scoped.status()).toBe(200)
 
+  await page.goto("/#users")
   await page.getByLabel("دور line.supervisor").selectOption(target?.key as string)
   const dialog = page.getByRole("dialog")
   await expect(dialog).toContainText(target?.label_ar as string)
   await dialog.getByRole("button", { name: "تأكيد تغيير الدور" }).click()
+
+  // The write first, the announcement second: if the server refused, this names the step that
+  // failed instead of leaving a missing status region to be guessed at.
+  await expect
+    .poll(
+      async () => {
+        const after = (await (await page.request.get("/api/v1/auth/users")).json()) as {
+          username: string
+          role: string
+        }[]
+        return after.find((user) => user.username === "line.supervisor")?.role
+      },
+      { message: "the screen's role change never reached the server" },
+    )
+    .toBe(target?.key)
   await expect(page.getByRole("status")).toContainText(target?.label_ar as string)
 
-  const after = (await (await page.request.get("/api/v1/auth/users")).json()) as {
-    username: string
-    role: string
-  }[]
-  expect(after.find((user) => user.username === "line.supervisor")?.role).toBe(target?.key)
-
-  // Back to the role the other tests expect, through the API, with the token every write needs.
+  // And back to no site and no zone, which is how the seed leaves it and what other specs expect.
   await page.request.patch(`/api/v1/auth/users/${account?.id}`, {
-    data: { role: account?.role },
-    headers: await csrfHeaders(page.request),
-  })
-  // And back to no site, which is how the seed leaves it and what another spec expects.
-  await page.request.patch(`/api/v1/auth/users/${account?.id}`, {
-    data: { site_id: null },
+    data: { site_id: null, zone: null },
     headers: await csrfHeaders(page.request),
   })
 })

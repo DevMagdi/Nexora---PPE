@@ -24,6 +24,43 @@ export const IMAGE = Buffer.from(
 const stamp = "2026-10-24T10:00:00Z"
 
 /** Browser contract fixtures only; production never imports this module. */
+/**
+ * The role catalogue the mock serves, importable so a spec can assert the rule about it rather
+ * than a copy of its contents: the create form offers every assignable role, in the server's
+ * level order, and nothing else.
+ */
+export const CATALOGUE_ROLES = [
+  { key: "admin", label_ar: "مدير النظام", assignable: false, level: 100 },
+  { key: "supervisor", label_ar: "مشرف الموقع", assignable: true, level: 40 },
+  { key: "hse", label_ar: "مسؤول السلامة (HSE)", assignable: true, level: 50 },
+  { key: "site_manager", label_ar: "مدير المصنع", assignable: true, level: 80 },
+  { key: "contractor", label_ar: "مقاول", assignable: true, level: 10 },
+  { key: "viewer", label_ar: "مشاهد", assignable: true, level: 20 },
+  // The roles the server actually serves, beside the legacy names the account fixtures
+  // use: a violation's `responsible_role` carries these keys, and the console ranks a
+  // role only with the catalogue's number. Not assignable here, so the create form
+  // still offers the six names the other specs exercise.
+  { key: "platform_admin", label_ar: "مدير المنصة", assignable: false, level: 100 },
+  { key: "site_admin", label_ar: "مدير الموقع", assignable: false, level: 70 },
+  { key: "hse_manager", label_ar: "مدير السلامة (HSE)", assignable: false, level: 60 },
+  { key: "auditor", label_ar: "مدقق", assignable: false, level: 55 },
+  { key: "hse_officer", label_ar: "مسؤول السلامة (HSE)", assignable: false, level: 50 },
+  {
+    key: "site_supervisor",
+    label_ar: "مشرف الموقع",
+    assignable: false,
+    level: 40,
+  },
+  {
+    key: "contractor_admin",
+    label_ar: "مدير المقاولين",
+    assignable: false,
+    level: 30,
+  },
+  { key: "contractor_user", label_ar: "مستخدم مقاول", assignable: false, level: 10 },
+  { key: "service_account", label_ar: "حساب خدمة", assignable: false, level: 5 },
+]
+
 export async function mockApi(
   page: Page,
   options: {
@@ -237,42 +274,7 @@ export async function mockApi(
     // The role catalogue the real route serves. A spec that needs a broken one overrides this
     // route; every other spec gets the six roles the server actually has, so a screen that
     // reads the catalogue is exercised the way production runs it.
-    if (path === "/auth/roles" && method === "GET")
-      // The levels are part of the catalogue the server serves, and the console ranks roles
-      // with nothing else: a fixture without them leaves every close button off.
-      return json({
-        roles: [
-          { key: "admin", label_ar: "مدير النظام", assignable: false, level: 100 },
-          { key: "supervisor", label_ar: "مشرف الموقع", assignable: true, level: 40 },
-          { key: "hse", label_ar: "مسؤول السلامة (HSE)", assignable: true, level: 50 },
-          { key: "site_manager", label_ar: "مدير المصنع", assignable: true, level: 80 },
-          { key: "contractor", label_ar: "مقاول", assignable: true, level: 10 },
-          { key: "viewer", label_ar: "مشاهد", assignable: true, level: 20 },
-          // The roles the server actually serves, beside the legacy names the account fixtures
-          // use: a violation's `responsible_role` carries these keys, and the console ranks a
-          // role only with the catalogue's number. Not assignable here, so the create form
-          // still offers the six names the other specs exercise.
-          { key: "platform_admin", label_ar: "مدير المنصة", assignable: false, level: 100 },
-          { key: "site_admin", label_ar: "مدير الموقع", assignable: false, level: 70 },
-          { key: "hse_manager", label_ar: "مدير السلامة (HSE)", assignable: false, level: 60 },
-          { key: "auditor", label_ar: "مدقق", assignable: false, level: 55 },
-          { key: "hse_officer", label_ar: "مسؤول السلامة (HSE)", assignable: false, level: 50 },
-          {
-            key: "site_supervisor",
-            label_ar: "مشرف الموقع",
-            assignable: false,
-            level: 40,
-          },
-          {
-            key: "contractor_admin",
-            label_ar: "مدير المقاولين",
-            assignable: false,
-            level: 30,
-          },
-          { key: "contractor_user", label_ar: "مستخدم مقاول", assignable: false, level: 10 },
-          { key: "service_account", label_ar: "حساب خدمة", assignable: false, level: 5 },
-        ],
-      })
+    if (path === "/auth/roles" && method === "GET") return json({ roles: CATALOGUE_ROLES })
     // Whether this deployment can detect at all. The console gates the analysis and the source
     // start on it, so a fixture that omits it leaves those controls waiting for an answer.
     if (path === "/meta/ppe-classes")

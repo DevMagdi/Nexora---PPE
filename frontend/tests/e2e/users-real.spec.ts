@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test"
 
+import { chooseCreateRole, openCreate } from "./create-account.mjs"
 import { csrfHeaders } from "./csrf.mjs"
 import { totpCode } from "./totp.mjs"
 
@@ -112,11 +113,10 @@ test("creating an account writes a real row that survives a reload and can sign 
 }) => {
   const username = `shift.viewer.${Date.now().toString().slice(-6)}`
   await openUsers(page)
-  await page.getByRole("button", { name: "إضافة مستخدم" }).click()
-  await page.getByLabel("اسم المستخدم", { exact: true }).fill(username)
+  await openCreate(page, username)
   // The form has no default role, on purpose: the least senior role here is a service account,
   // so a default taken from the list would create a machine identity. The spec says which.
-  await page.getByRole("dialog").getByLabel("الدور", { exact: true }).selectOption("viewer")
+  await chooseCreateRole(page, "viewer")
   await page.getByRole("button", { name: "إصدار الحساب" }).click()
   await expect(page.getByRole("heading", { name: "بيانات الدخول المؤقتة" })).toBeVisible()
   const password = (await page.locator("code").innerText()).trim()
@@ -142,8 +142,8 @@ test("creating an account writes a real row that survives a reload and can sign 
 
 test("a duplicate username is refused by the real server and reads in Arabic", async ({ page }) => {
   await openUsers(page)
-  await page.getByRole("button", { name: "إضافة مستخدم" }).click()
-  await page.getByLabel("اسم المستخدم", { exact: true }).fill("line.supervisor")
+  await openCreate(page, "line.supervisor")
+  await chooseCreateRole(page, "viewer")
   await page.getByRole("button", { name: "إصدار الحساب" }).click()
   const dialog = page.getByRole("dialog")
   await expect(dialog.getByRole("alert")).toContainText("اسم المستخدم مستخدم بالفعل")

@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test"
 import AxeBuilder from "@axe-core/playwright"
-import { IMAGE, mockApi, navigate } from "./fixtures"
+import { CATALOGUE_ROLES, IMAGE, mockApi, navigate } from "./fixtures"
+import { chooseCreateRole, openCreate } from "./create-account.mjs"
 
 test("login uses the fixed identity and validates credentials", async ({ page }, info) => {
   await mockApi(page, { signedIn: false })
@@ -150,19 +151,34 @@ test("site settings and role provisioning expose only industrial options", async
   await page.getByRole("button", { name: "حفظ الموقع" }).click()
   await expect(page.getByRole("heading", { name: "مستودع المواد", exact: true })).toBeVisible()
   await navigate(page, "المستخدمون والأدوار")
-  await page.getByRole("button", { name: "إضافة مستخدم" }).click()
-  await page.getByLabel("اسم المستخدم", { exact: true }).fill("shift.viewer")
-  // The roles the server names, in least-privilege order, and never an admin: the screen keeps
-  // no list of its own, so what it offers is what GET /auth/roles answered.
+  await openCreate(page, "shift.viewer")
+  // The rule, not a copy of the list: what the catalogue says is assignable is offered, in the
+  // server's level order, and nothing else is - no placeholder pretending to be a role, and no
+  // administrative or machine role. An exact array would break on every legitimate change to the
+  // catalogue, and it did, three times in one afternoon.
   const offered = await page
     .getByLabel("الدور", { exact: true })
     .locator("option")
     .allTextContents()
-  // Least privilege first, admin never, ordered by the level the catalogue publishes - which
-  // is the server's own number, not an order the console keeps. The contractor role is the
-  // lowest, so it comes first now that the fixture serves the catalogue the server serves.
-  expect(offered).toEqual(["مقاول", "مشاهد", "مشرف الموقع", "مسؤول السلامة (HSE)", "مدير المصنع"])
-  expect(offered).not.toContain("مدير النظام")
+  const placeholder = "اختر الدور"
+  const choices = offered.filter((label) => label !== placeholder)
+  expect(offered[0]).toBe(placeholder)
+  const assignable = CATALOGUE_ROLES.filter((role) => role.assignable)
+  for (const role of assignable) expect(choices).toContain(role.label_ar)
+  // A label two roles share cannot prove which one is offered, so only the labels that belong
+  // to no assignable role are asserted absent - which is where the machine and admin roles sit.
+  const assignableLabels = new Set(assignable.map((role) => role.label_ar))
+  const neverOffered = CATALOGUE_ROLES.filter((role) => !role.assignable)
+    .map((role) => role.label_ar)
+    .filter((label) => !assignableLabels.has(label))
+  expect(neverOffered.length).toBeGreaterThan(0)
+  for (const label of neverOffered) expect(choices).not.toContain(label)
+  expect(choices).not.toContain("حساب خدمة")
+  const levels = choices.map(
+    (label) => CATALOGUE_ROLES.find((role) => role.label_ar === label)?.level,
+  )
+  expect(levels).toEqual([...levels].sort((left, right) => (left ?? 0) - (right ?? 0)))
+  await chooseCreateRole(page, "viewer")
   await page.getByRole("button", { name: "إصدار الحساب" }).click()
   await expect(page.getByRole("heading", { name: "بيانات الدخول المؤقتة" })).toBeVisible()
   await expect(page.getByRole("dialog")).toContainText("Temporary!2026-Site")
