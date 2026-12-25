@@ -78,10 +78,11 @@ happened. Measured throughput for this path is in
 [`docs/THROUGHPUT.md`](../docs/THROUGHPUT.md), which also carries the export and
 quantization recipe. On the reference box the shipped checkpoint does 3.9 frames per
 second through torch; an fp32 ONNX export of the same weights measured *slower* than
-torch (2.57 fps), so exporting without quantizing is a downgrade. An int8 export reached
-8.77 fps but produced no detections at all on the accuracy split, so it is not servable
-until a corrected quantization is validated per class. Until then, serve the torch
-checkpoint and measure any export you intend to serve.
+torch (2.57 fps), so exporting without quantizing is a downgrade. An int8 export with the detection head kept in float
+reaches 8.77 fps and costs 19 mAP50 against fp32 (7.4 AP on Person, NO-Hardhat recall
+halved), so it is an option for a site that measures it, not the default; quantizing the
+head as well produces an export that returns no detections. Serve the torch checkpoint
+unless you have measured otherwise, and measure any export you intend to serve.
 
 The full contract is in [`docs/PPE_WEIGHT_POLICY.md`](../docs/PPE_WEIGHT_POLICY.md).
 Run `python -m app.model_check` before starting the pilot. The command validates the

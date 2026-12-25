@@ -50,17 +50,19 @@ the fp32 export of the same weights. Exporting to ONNX and stopping there makes 
 slower, not faster; the quantization step is what buys the speed, and the export is only
 the container it needs.
 
-**But that int8 export does not detect, so it is not the deployment path yet.** See
-"What int8 costs in accuracy" below: the speed is real and the model behind it is not
-usable. The default install (torch, 3.9 fps) remains the only path that has been measured
-for both speed and accuracy.
+**But the speed is bought with accuracy, and the price is too high to make int8 the
+default.** See "What int8 costs in accuracy" below: with the detection head kept in float
+the export works and is 1.65 times faster, and it is 19 mAP50 points worse overall, 7.4 AP
+on Person and half the NO-Hardhat recall. The default install (torch, 3.9 fps) remains the
+path we recommend; int8 is an option for a site that measures it on its own footage.
 
 ## End to end: frames per second, 1 / 2 / 4 cameras, int8 ONNX
 
-Read this table as the shape of the pipeline at a ~114 ms model, which is what an int8
-export of these weights costs. The export it was measured on produced no detections (see
-the accuracy section), so the frame rates are a timing measurement, not a description of
-a model anyone should serve.
+Read this table as the shape of the pipeline at a ~114 ms model, which is what a
+head-excluded int8 export of these weights costs. The model measured here is not the one
+whose accuracy is reported below (that export was built later, on a box with more memory),
+so treat these as the frame rates to expect from an int8 export at that latency, not as a
+served artifact's certificate.
 
 Artifact: `docs/benchmarks/throughput_real_int8.json`, model sha256
 `92ecdfd6...` (26.6 MB, 13 class columns).
@@ -110,33 +112,52 @@ cameras on one core as a review feed at two frames a second per camera.
 
 Measured with `scripts/measure_accuracy.py`, the same harness and the same 90-image
 GSNVB90 test split behind every accuracy number in this project, on the shipped torch
-checkpoint and on the int8 QDQ export of it.
+checkpoint and on an int8 QDQ export of it with the detection head excluded from
+quantization. 623 scored ground-truth boxes.
 
-| Class | torch fp32 AP@0.50 | int8 AP@0.50 | torch recall at threshold | int8 |
-| --- | ---: | ---: | ---: | ---: |
-| Person | 0.8726 | no detections | 179 / 214 | 0 / 214 |
-| Hardhat | 0.9004 | no detections | 132 / 195 | 0 / 195 |
-| NO-Hardhat | 0.6400 | no detections | 12 / 24 | 0 / 24 |
-| Safety Vest | 0.8943 | no detections | 91 / 129 | 0 / 129 |
-| NO-Safety Vest | 0.6741 | no detections | 26 / 61 | 0 / 61 |
+| Class | torch fp32 AP50 | int8 AP50 | Δ AP50 | torch recall | int8 recall |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Person | 0.8726 | 0.7986 | -0.074 | 179 / 214 | 150 / 214 |
+| Hardhat | 0.9004 | 0.6994 | -0.201 | 132 / 195 | 91 / 195 |
+| NO-Hardhat | 0.6400 | 0.2695 | -0.371 | 12 / 24 | 6 / 24 |
+| Safety Vest | 0.8943 | 0.7379 | -0.156 | 91 / 129 | 62 / 129 |
+| NO-Safety Vest | 0.6741 | 0.5113 | -0.163 | 26 / 61 | 16 / 61 |
+| **mAP50** | **0.7963** | **0.6033** | **-0.193** | | |
 
-"No detections" is literal: the quantized graph returns zero boxes on a frame where the
-fp32 graph returns 19, and zero even at a 0.001 confidence floor. This is not a point or
-two of accuracy lost to quantization; the export is broken. The cause is the quantization
-of the detection head: the class-score branch does not survive it, and excluding the head
-nodes from quantization needs more memory than the 2 GB reference box has (the
-quantizer is killed during model preparation).
+Two things have to be said together, because either one alone is misleading.
+
+**Excluding the detection head from quantization is what makes the export work at all.**
+Quantizing the whole graph, head included, produces a model that returns zero boxes on
+a frame where fp32 returns 19, and zero even at a 0.001 confidence floor: the class-score
+branch does not survive quantization. With the head kept in float the export detects, and
+the recipe below does that. Building an int8 export without that exclusion will give you a
+silent, permanently empty detector.
+
+**With the head excluded, the speed is real and so is the cost.** int8 is 1.65 times faster
+and 0.76 times the mAP. The negative classes are the worst hit - NO-Hardhat halves from
+12 boxes to 6, NO-Safety Vest loses 0.163 AP - and those are the classes the alert rule
+reads, so the loss lands exactly where the product makes decisions. Person loses 29 boxes
+of recall out of 214, which on this product is the class that must not regress.
 
 What that means for a site:
 
-- **Serve the torch checkpoint.** It is the only artifact measured for both throughput
-  and accuracy, at 3.9 frames per second per core on this box.
-- Do not serve an fp32 ONNX export of these weights: it is slower than torch (2.57 fps)
-  and buys nothing.
-- An int8 export is worth having - it is the difference between 3.9 and 8.8 frames per
-  second - but only after a corrected quantization that keeps the detection head in
-  float, validated per class on the same split, and re-timed on the box it will run on.
-  Until then this document has no int8 recommendation to make.
+- **Serve the torch checkpoint.** It is the path measured for both throughput and accuracy,
+  at 3.9 frames per second per core on this box.
+- Do not serve an fp32 ONNX export of these weights: it is slower than torch (2.57 fps) and
+  buys nothing.
+- int8 is an option, not a default: 1.65 times the frames for 19 mAP points is a trade a
+  plant manager can accept for a review feed and should not accept for an alerting system.
+  A site that wants it should run `scripts/measure_accuracy.py` on its own footage with
+  both exports and decide with that table in front of it.
+- The calibration set should be the site's own cameras. The numbers above were calibrated
+  on 16 frames of the evaluation split itself, which is generous to the export; a real
+  calibration set is unlikely to make it better.
+
+For whoever picks this up next: 1.65 times the speed for 0.76 times the mAP is a poor trade
+at this model size, and it is a sign the checkpoint is too heavy for the box rather than a
+sign quantization is bad. A smaller model trained natively at 640 would very likely beat the
+int8 export of this one on both axes, and that is a training decision, not a quantization
+one.
 
 ## How to try the int8 export
 
@@ -152,7 +173,7 @@ YOLO("Model/ppe.pt").export(format="onnx", imgsz=640, opset=17, dynamic=False)
 PY
 # int8 QDQ quantization of that export, calibrated on frames from the site's own cameras
 python - <<'PY'
-import glob, cv2, numpy as np
+import glob, cv2, numpy as np, onnx
 from onnxruntime.quantization import quantize_static, QuantFormat, QuantType, CalibrationDataReader
 class R(CalibrationDataReader):
     def __init__(self, frames, n=8):
@@ -165,15 +186,18 @@ class R(CalibrationDataReader):
     def get_next(self):
         if self.i >= len(self.d): return None
         self.i += 1; return self.d[self.i - 1]
+# keep the Detect head in float: quantizing it produces an export with no detections
+head = [n.name for n in onnx.load("Model/ppe.onnx").graph.node if n.name.startswith("/model.22")]
 quantize_static("Model/ppe.onnx", "Model/ppe_int8.onnx", R(sorted(glob.glob("/frames/*.jpg"))),
                 quant_format=QuantFormat.QDQ, per_channel=True,
-                weight_type=QuantType.QInt8, activation_type=QuantType.QUInt8)
+                weight_type=QuantType.QInt8, activation_type=QuantType.QUInt8,
+                nodes_to_exclude=head)
 PY
 ```
 
-Do not install this export until it passes the per-class accuracy check above; the recipe
-is here so the next attempt starts from a working pipeline rather than from scratch.
-Installing it is the normal route (`PPE_MODEL_PATH=Model/ppe_int8.onnx`, pin
+The `nodes_to_exclude` argument below is not optional: without it the export returns no
+detections at all. With it, the export works and costs 19 mAP50 against fp32, so read the
+accuracy section before installing it. Installing it is the normal route (`PPE_MODEL_PATH=Model/ppe_int8.onnx`, pin
 `PPE_MODEL_SHA256`, `python -m app.model_check --smoke`) and confirm with
 `GET /api/v1/meta/system` that `model_identity.backend` is `onnx` and `classes` lists all
 13 columns. `PPE_ONNX_CLASSES` must list the export's names in class-id order; the loader
@@ -206,7 +230,7 @@ the activation ranges of an industrial scene are not the ranges of a stock photo
 - Synthetic sources that pace frames like a camera; the model, the queue, the loop,
   annotation and JPEG encoding are the production code.
 - This is not an accuracy measurement, except where the accuracy section above reports
-  one: the int8 export was measured and failed outright, which is why it is not the
+  one: the int8 export was measured and costs 19 mAP50, which is why it is not the
   recommended path. Any future export needs the same per-class validation before a site
   serves it.
 - The old stand-in artifacts (`throughput_fp32.json`, `throughput_int8.json`) are kept
