@@ -7,7 +7,12 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import apply_portfolio_scope, apply_site_scope, get_camera_manager
+from app.api.deps import (
+    apply_portfolio_scope,
+    apply_site_scope,
+    get_camera_manager,
+    zone_scope_condition,
+)
 from app.core.auth import require_capability
 from app.core.model_status import detection_state
 from app.core.roles import requires_zone
@@ -49,7 +54,9 @@ async def dashboard(
     scope_filters = [Violation.camera_id.in_(camera_ids)]
     # A zone-confined account counts its own zone, not the plant around it.
     if requires_zone(user.role) and (user.zone or "").strip():
-        scope_filters.append(Violation.zone == user.zone.strip())
+        # The same rule the list uses, from the same place: a count that disagreed with the
+        # queue beside it is how a supervisor learns to distrust both.
+        scope_filters.append(zone_scope_condition(Violation.zone, user.zone.strip()))
     filters = [*scope_filters, Violation.timestamp >= start, Violation.timestamp <= now]
     total = (await db.execute(select(func.count(Violation.id)).where(*filters))).scalar_one()
     open_count = (

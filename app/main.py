@@ -415,12 +415,16 @@ def create_app() -> FastAPI:
         if requires_zone(user.role) and (user.zone or "").strip():
             # And the same zone scope: a confined account may open the evidence of its own
             # zone, and a picture from the next area answers exactly like a missing file.
+            from app.api.deps import zone_scope_condition
+
             owned = (
                 await db.execute(
                     select(Violation.id)
                     .where(
                         Violation.frame_path == normalized,
-                        Violation.zone == user.zone.strip(),
+                        # Same rule as the list: a row outside every zone belongs to the site, so
+                        # the officer who can see it must be able to open its evidence.
+                        zone_scope_condition(Violation.zone, user.zone.strip()),
                         Violation.camera_id == camera.id,
                     )
                     .limit(1)

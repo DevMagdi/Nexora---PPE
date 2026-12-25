@@ -155,7 +155,7 @@ async def _escalate_row(session, violation: Violation, moment: datetime) -> dict
     after = dict(
         status=status_of(violation.acknowledged_at, violation.resolved_at),
         responsible_role=to_role,
-        owner_user_id=None,
+        owner_user_id=violation.owner_user_id,
         escalated_at=moment.isoformat(),
         escalated_to_role=to_role,
     )
@@ -173,7 +173,9 @@ async def _escalate_row(session, violation: Violation, moment: datetime) -> dict
             escalated_at=moment,
             escalated_to_role=to_role,
             responsible_role=to_role,
-            owner_user_id=None,
+            # The owner stays on the record. Escalation widens who may act on a violation; it does
+            # not erase who had it, and a supervisor whose name vanished from an incident they
+            # acknowledged is a person who stops acknowledging anything.
             due_at=due_at,
         )
         .execution_options(synchronize_session=False)

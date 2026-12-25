@@ -599,3 +599,43 @@ async def test_an_orphaned_escalation_is_voided_with_a_reason_and_then_resolved(
     # the first role with somebody in it: nothing to skip, and a holder at the end.
     assert moved[0]["to_role"] == "hse_manager"
     assert moved[0]["skipped_roles"] == []
+
+
+async def test_escalation_keeps_the_owner_and_widens_who_can_close(test_client, db_session):
+    """Escalation widens who may act; it does not erase who had it.
+
+    A supervisor acknowledges a violation and their name is on the record. When the due time
+    passes, the row moves to a role above them - and the owner stays: a supervisor whose name
+    vanished from an incident they acknowledged is a person who stops acknowledging anything. The
+    queue follows the same rule: "waiting on me" is what this account can close, so the row leaves
+    the supervisor's list even though their name is still on it, and appears on the manager's.
+    """
+    site = await _site(db_session, "مصنع الملكية")
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera, minutes_ago=45)
+    violation_id = violation.id
+    supervisor = await _account(db_session, "sup-owner", "site_supervisor", site.id)
+    await _account(db_session, "officer-owner", "hse_officer", site.id, zone="A")
+    manager = await _account(db_session, "mgr-owner", "hse_manager", site.id)
+    supervisor_headers = await auth_headers(db_session, supervisor)
+    manager_headers = await auth_headers(db_session, manager)
+
+    claimed = await test_client.post(
+        f"/api/v1/violations/{violation_id}/acknowledge", headers=supervisor_headers
+    )
+    assert claimed.status_code == 200, claimed.text
+    assert claimed.json()["owner_user_id"] == supervisor.id
+
+    moved = await escalate_once(db_session)
+    assert any(item["violation_id"] == violation_id for item in moved)
+
+    await db_session.refresh(violation)
+    assert violation.owner_user_id == supervisor.id, "the owner stays on the record"
+    assert violation.responsible_role != "site_supervisor"
+
+    mine_for_supervisor = await test_client.get(
+        "/api/v1/violations/queue", headers=supervisor_headers
+    )
+    assert mine_for_supervisor.json()["counts"]["waiting_on_me"] == 0, mine_for_supervisor.text
+    mine_for_manager = await test_client.get("/api/v1/violations/queue", headers=manager_headers)
+    assert mine_for_manager.json()["counts"]["waiting_on_me"] >= 1, mine_for_manager.text

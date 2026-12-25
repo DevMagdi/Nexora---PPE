@@ -19,6 +19,38 @@ def apply_site_scope(query, user: User):
     return query.where(Camera.site_id == user.site_id)
 
 
+async def require_scoped_site(site_id: int, db, user: User) -> Site:
+    """The site this account may read, or 404.
+
+    An account confined to one site gets the same answer as a missing site, so a report - or a
+    violation - cannot be used to discover that another plant exists. A portfolio owner may read
+    the sites that carry its portfolio key and no others.
+
+    This lived in the reports module, so the violation detail route did not have it and a
+    portfolio owner could read any violation on any site by id. One rule, one function, both
+    callers.
+    """
+    site = await db.get(Site, site_id)
+    if site is None or (user.site_id is not None and user.site_id != site.id):
+        raise HTTPException(status_code=404, detail="Site not found")
+    if requires_portfolio(user.role):
+        portfolio = (user.portfolio or "").strip()
+        if not portfolio or (site.portfolio or "").strip() != portfolio:
+            raise HTTPException(status_code=404, detail="Site not found")
+    return site
+
+
+def zone_scope_condition(zone_column, zone: str):
+    """The one rule for "inside this account's zone", as a SQL condition.
+
+    It lives here because the rule was written in four places - the list, the queue, the
+    dashboard counts and the evidence route - and every copy was a place the next change would
+    miss. A row with no zone belongs to the whole site: it is a camera whose polygons were never
+    drawn or a detection that fell outside all of them, not a row in somebody else's area.
+    """
+    return or_(zone_column == zone, zone_column.is_(None), func.trim(zone_column) == "")
+
+
 def apply_zone_scope(query, user: User, zone_column):
     """Confine an account whose role carries a zone to that zone's rows.
 
@@ -39,9 +71,7 @@ def apply_zone_scope(query, user: User, zone_column):
     # last rung of the site chain - the safety officer - is always zone-scoped, so an alert from
     # an unzoned camera was seen by nobody who had to act on it. They are visible to every
     # zone-scoped account at the same site, which the site scope on the same query confines.
-    return query.where(
-        or_(zone_column == zone, zone_column.is_(None), func.trim(zone_column) == "")
-    )
+    return query.where(zone_scope_condition(zone_column, zone))
 
 
 def apply_portfolio_scope(query, user: User, site_column):

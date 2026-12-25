@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, case, func, or_, select, text
+from sqlalchemy import and_, case, func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +24,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.ppe import PPE_CLASSES
 from app.core.rate_limit import enforce_heavy_limit, get_client_ip
-from app.core.roles import ROLE_LABELS, ROLES, level
+from app.core.roles import ROLE_LABELS, ROLES, level, requires_portfolio
 from app.core.violation_lifecycle import (
     STARTING_ROLE,
     due_at_for,
@@ -341,10 +341,11 @@ async def _queue_payload(
     # The roles whose queue this account may close, worked out from the same level table the
     # closure itself is checked against: the screen must not offer a row the route refuses.
     closeable = [role for role in ROLES if level(role) <= level(user.role)]
-    mine = or_(
-        Violation.owner_user_id == user.id,
-        and_(Violation.owner_user_id.is_(None), Violation.responsible_role.in_(closeable)),
-    )
+    # "Waiting on me" is exactly what this account can close: every open row sitting with a role
+    # at or below its own level. Ownership does not enter into it, and that is deliberate - the
+    # row an escalation moved up keeps the previous owner's name on the record, and a list built
+    # from ownership would keep showing it to somebody the close route now refuses.
+    mine = Violation.responsible_role.in_(closeable)
 
     # One aggregate query, not five. Five counts is five round trips to a database that may be
     # on the far side of a container network, and every one of them is a chance to stall. All
@@ -354,13 +355,7 @@ async def _queue_payload(
     # product is exactly the kind of plan that takes minutes without saying why.
     scoped = base.subquery()
     overdue_in_scope = and_(scoped.c.due_at.is_not(None), scoped.c.due_at < now)
-    mine_in_scope = or_(
-        scoped.c.owner_user_id == user.id,
-        and_(
-            scoped.c.owner_user_id.is_(None),
-            scoped.c.responsible_role.in_(closeable),
-        ),
-    )
+    mine_in_scope = scoped.c.responsible_role.in_(closeable)
 
     def _count_of(condition):
         return func.sum(case((condition, 1), else_=0))
@@ -547,6 +542,12 @@ async def _get_scoped_violation(violation_id: int, db: AsyncSession, user: User)
         raise HTTPException(status_code=404, detail="Violation not found")
     if not zone_visible(user, violation.zone):
         raise HTTPException(status_code=404, detail="Violation not found")
+    if requires_portfolio(user.role):
+        # The same rule the reports path applies to a site, applied to the site this violation
+        # belongs to: a portfolio owner reads its own sites and no others, by id included.
+        from app.api.deps import require_scoped_site
+
+        await require_scoped_site(camera.site_id, db, user)
     return violation
 
 
