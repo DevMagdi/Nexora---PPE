@@ -1155,9 +1155,14 @@ class CameraManager:
                         and now - entry.clock_probe_at >= settings.CLOCK_PROBE_INTERVAL_SECONDS
                     ):
                         entry.clock_probe_at = now
-                        asyncio.create_task(
+                        # Tracked like the health notices: a probe writes a row, and a probe
+                        # still running when the manager stops would write into a disposed
+                        # engine. stop() waits for this set before the pool goes away.
+                        probe = asyncio.create_task(
                             self._probe_clock(entry), name=f"clock-{entry.camera_id}"
                         )
+                        self._health_tasks.add(probe)
+                        probe.add_done_callback(self._health_tasks.discard)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
