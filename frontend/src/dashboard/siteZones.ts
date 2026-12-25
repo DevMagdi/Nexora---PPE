@@ -54,3 +54,25 @@ export function noZonesSentence(siteName: string | null, canDrawZones: boolean):
 /** What a refused zone write says, so a 422 reads as something a person can act on. */
 export const ZONE_REFUSED_SENTENCE =
   "المنطقة المختارة غير موجودة على كاميرات هذا الموقع. أعد تحميل الصفحة واختر من المناطق المعروضة."
+
+/** Whether this account's zone is one the site's cameras actually draw. */
+export function zoneIsDrawn(zone: string | null | undefined, zones: SiteZones): boolean {
+  const name = (zone ?? "").trim()
+  return Boolean(name) && zones.names.includes(name)
+}
+
+/**
+ * An account sitting on a zone no camera draws.
+ *
+ * Keeping an account's own zone visible is right while the site still draws it. When it does
+ * not, the value is not a choice: offering it back would present a misconfiguration as an
+ * option, and the account sees nothing while its queue reads "nothing to do".
+ */
+export function unknownZoneSentence(
+  username: string,
+  zone: string,
+  siteName: string | null,
+): string {
+  const site = siteName?.trim() ? `«${siteName.trim()}»` : "هذا الموقع"
+  return `«${username}» معيَّن على المنطقة «${zone}»، وهذه المنطقة غير مرسومة على أي كاميرا في ${site}. حتى تُعيَّن له منطقة موجودة لا يرى أي مخالفة ولا أي كاميرا، وطابوره يظهر فارغًا كأنه لا عمل عليه. اختر له منطقة من عمود «النطاق» في صفه.`
+}

@@ -17,7 +17,13 @@ import Modal from "@/components/Modal"
 import { useCameras, useMe, usePermissionTable, useSites, useUsers } from "@/hooks/useNexora"
 import { createUser, getCameraZones, getRoles, resetUserPassword, updateUser } from "@/lib/api"
 import { canDo } from "@/lib/capabilities"
-import { noZonesSentence, siteZoneNames, type SiteZones } from "./siteZones"
+import {
+  noZonesSentence,
+  siteZoneNames,
+  unknownZoneSentence,
+  zoneIsDrawn,
+  type SiteZones,
+} from "./siteZones"
 import { formatDate } from "@/lib/formatters"
 import {
   activationSentence,
@@ -196,17 +202,20 @@ function ZonePicker({
       <Choice
         id={compact ? undefined : `zone-${user.id}`}
         label={`منطقة ${user.username}`}
-        value={saved}
+        value={zoneIsDrawn(saved, zones) ? saved : ""}
         disabled={disabled}
         className={compact ? "w-44" : ""}
         onChange={(next) => {
           if (next && next !== saved) onSave(next)
         }}
       >
-        {/* The account's own zone stays visible even if no camera carries it today: the row
-            must not claim the account has none when it has one the site no longer draws. */}
-        {!zones.names.includes(saved) && (
-          <option value={saved}>{saved.trim() || "لا منطقة"}</option>
+        {/* A zone the site does not draw is a fault on the account, so the picker states it and
+            offers only zones that exist. Offering the old value back would read as a choice and
+            hide the fault behind a control that looks settled. */}
+        {!zoneIsDrawn(saved, zones) && (
+          <option value="">
+            {saved.trim() ? `«${saved.trim()}» غير مرسومة — اختر منطقة` : "اختر منطقة"}
+          </option>
         )}
         {zones.names.map((name: string) => (
           <option key={name} value={name}>
@@ -216,9 +225,11 @@ function ZonePicker({
       </Choice>
       {!compact && (
         <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
-          {saved.trim()
-            ? "الحساب يرى مخالفات وكاميرات هذه المنطقة داخل موقعه فقط."
-            : "لا منطقة لهذا الحساب: لا يرى أي مخالفة ولا أي كاميرا حتى تُعيَّن."}
+          {!saved.trim()
+            ? "لا منطقة لهذا الحساب: لا يرى أي مخالفة ولا أي كاميرا حتى تُعيَّن."
+            : zoneIsDrawn(saved, zones)
+              ? "الحساب يرى مخالفات وكاميرات هذه المنطقة داخل موقعه فقط."
+              : `المنطقة المسجَّلة «${saved.trim()}» غير مرسومة على كاميرات الموقع، فلا يرى الحساب شيئًا حتى تُستبدل بمنطقة موجودة.`}
         </p>
       )}
     </div>
@@ -393,6 +404,17 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   const canDrawZones = Boolean(me.data && canDo(me.data, "manage_zones"))
   const needsZone = (user: UserAccount) =>
     roleNeedsZone(user.role, catalogue, permissions.data) === true
+  // Accounts whose zone the site no longer draws: a second, quieter way to see nothing. Only
+  // decided once the zone names have arrived, so no row is called faulty while they load.
+  const undrawnZone =
+    !zonesLoading && Array.isArray(query.data)
+      ? query.data.filter((account) => {
+          const zone = (account.zone ?? "").trim()
+          if (!zone || !needsZone(account)) return false
+          const siteZones = zonesFor(account.site_id ?? null)
+          return siteZones.drawn && !zoneIsDrawn(zone, siteZones)
+        })
+      : []
   const catalogueIssue = catalogueFallbackReason(roles.error)
   // A 200 whose body is not a list of roles is a broken answer, not a missing route.
   const catalogueBroken = catalogueIsBroken(roles.data)
@@ -887,6 +909,19 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                       </td>
                     </tr>
                   )}
+                  {undrawnZone.includes(user) && (
+                    <tr>
+                      <td colSpan={6} className="whitespace-normal">
+                        <p role="alert" className="notice notice-error text-[11px] leading-relaxed">
+                          {unknownZoneSentence(
+                            user.username,
+                            (user.zone ?? "").trim(),
+                            siteNameOf(user.site_id ?? null),
+                          )}
+                        </p>
+                      </td>
+                    </tr>
+                  )}
                 </Fragment>
               )
             })}
@@ -974,6 +1009,17 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
           {misconfigured.map((account) => `«${account.username}»`).join("، ")} — الدور يحتاج منطقة
           ولم تُعيَّن له منطقة، فلا يرى الحساب أي مخالفة ولا أي كاميرا، وطابوره يظهر فارغًا كأنه لا
           عمل عليه. عيّن المنطقة لكل حساب منهم من عمود «النطاق» في صفه.
+        </p>
+      )}
+      {undrawnZone.length > 0 && (
+        // The quietest version of the same fault: the account has a zone, and no camera draws it.
+        <p role="alert" className="notice notice-error">
+          <strong className="text-foreground">
+            خطأ إعداد في {userCountLabel(undrawnZone.length)}:
+          </strong>{" "}
+          {undrawnZone.map((account) => `«${account.username}»`).join("، ")} — المنطقة المعيَّنة لكل
+          منهم غير مرسومة على كاميرات موقعه، فلا يرى الحساب أي مخالفة ولا أي كاميرا، وطابوره يظهر
+          فارغًا كأنه لا عمل عليه. اختر لهم منطقة موجودة من عمود «النطاق» في صفوفهم.
         </p>
       )}
       {!zoneKnown && (

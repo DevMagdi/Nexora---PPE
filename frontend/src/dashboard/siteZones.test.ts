@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { noZonesSentence, siteZoneNames } from "./siteZones"
+import { noZonesSentence, siteZoneNames, unknownZoneSentence, zoneIsDrawn } from "./siteZones"
 import type { Camera, CameraZone } from "@/types"
 
 function camera(id: number, siteId: number | null): Camera {
@@ -75,5 +75,28 @@ describe("the zone names a site really has", () => {
     // An account that cannot draw them is told who can, not left with an empty control.
     const theirs = noZonesSentence("مصنع أ", false)
     expect(theirs).toContain("صلاحية إدارة المناطق")
+  })
+})
+
+describe("a zone the site does not draw", () => {
+  const drawn = siteZoneNames([camera(1, 1)], { 1: [zone("منطقة التحميل")] }, 1)
+
+  it("counts as drawn only when a camera on the account's site carries it", () => {
+    expect(zoneIsDrawn("منطقة التحميل", drawn)).toBe(true)
+    expect(zoneIsDrawn("  منطقة التحميل  ", drawn)).toBe(true)
+    expect(zoneIsDrawn("خط التعبئة", drawn)).toBe(false)
+    expect(zoneIsDrawn("", drawn)).toBe(false)
+    expect(zoneIsDrawn(null, drawn)).toBe(false)
+  })
+
+  it("says which zone is missing, on which site, and what it costs the account", () => {
+    const said = unknownZoneSentence("demo-hse_officer", "خط التعبئة", "مصنع أ")
+    expect(said).toContain("«demo-hse_officer»")
+    expect(said).toContain("«خط التعبئة»")
+    expect(said).toContain("«مصنع أ»")
+    expect(said).toContain("غير مرسومة")
+    expect(said).toContain("طابوره يظهر فارغًا")
+    // No site name is not a blank in the sentence.
+    expect(unknownZoneSentence("x", "y", null)).toContain("هذا الموقع")
   })
 })
