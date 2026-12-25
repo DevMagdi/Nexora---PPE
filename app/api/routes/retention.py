@@ -230,7 +230,11 @@ async def approve_shortening(
         raise HTTPException(
             status_code=403, detail="The person who asked for it cannot also approve it"
         )
-    if approval.site_id is not None and user.site_id is not None and approval.site_id != user.site_id:
+    if (
+        approval.site_id is not None
+        and user.site_id is not None
+        and approval.site_id != user.site_id
+    ):
         # A site administrator approves its own site's requests, not the plant next door.
         raise HTTPException(status_code=404, detail="Approval request not found")
     if approval.expires_at is not None and approval.expires_at <= utc_now():

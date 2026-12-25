@@ -56,6 +56,9 @@ class User(Base):
     # The second half of the scope for the roles that cannot exist without one: an HSE officer
     # or a contractor works in a zone, not across the whole plant.
     zone: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    # The portfolio a portfolio owner answers for. Without it the role had a scope name and no
+    # way to apply it, which read as "every site on the installation".
+    portfolio: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     # Contractor accounts carry an end date, and the login refuses after it without anybody
     # having to remember to switch the account off.
     access_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -143,6 +146,10 @@ class Site(Base):
     name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
     kind: Mapped[str] = mapped_column(String(30), nullable=False)
     location: Mapped[str] = mapped_column(String(200), default="", nullable=False)
+    # The portfolio this site belongs to. A portfolio owner's account carries the same key and
+    # reads exactly the sites under it; NULL means the site is in no portfolio, so no owner
+    # reads it through the portfolio rule.
+    portfolio: Mapped[str | None] = mapped_column(String(80), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 

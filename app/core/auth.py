@@ -407,32 +407,14 @@ def require_capability(capability: str):
     matrix said an HSE officer resolves violations and the route answered 403 because it only
     knew "admin" and "supervisor". One table, one answer.
     """
-    from app.core.roles import can, normalise_role, requires_site, requires_zone
+    from app.core.roles import normalise_role
 
     async def dependency(
         request: Request,
         user: User = Depends(get_current_user),
         db: AsyncSession = Depends(get_db),
     ) -> User:
-        if not can(user.role, capability):
-            await _record_denial(db, request, user, capability)
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions"
-            )
-        # Scope before role: a role that cannot mean anything without a site, or a site and a
-        # zone, is refused rather than quietly treated as installation-wide.
-        if requires_site(user.role) and user.site_id is None:
-            await _record_denial(db, request, user, "scope:site")
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This account has no site scope; assign one before it can act",
-            )
-        if requires_zone(user.role) and not (user.zone or "").strip():
-            await _record_denial(db, request, user, "scope:zone")
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This account has no zone scope; assign one before it can act",
-            )
+        await _enforce_capability(db, request, user, capability)
         # A service token may only use the capabilities it was issued for, even when its
         # account's role would allow more.
         issued = getattr(request.state, "service_capabilities", None)
@@ -455,7 +437,13 @@ async def _enforce_capability(
     db: AsyncSession, request: Request, user: User, capability: str
 ) -> None:
     """One answer for "may this account do this", used by both credential kinds."""
-    from app.core.roles import can, normalise_role, requires_site, requires_zone
+    from app.core.roles import (
+        can,
+        normalise_role,
+        requires_portfolio,
+        requires_site,
+        requires_zone,
+    )
 
     if not can(user.role, capability) or not normalise_role(user.role):
         await _record_denial(db, request, user, capability)
@@ -475,6 +463,13 @@ async def _enforce_capability(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This account has no zone scope; assign one before it can act",
+        )
+    if requires_portfolio(user.role) and not (user.portfolio or "").strip():
+        # The role promised a portfolio; without one it used to read the whole installation.
+        await _record_denial(db, request, user, "scope:portfolio")
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has no portfolio scope; assign one before it can act",
         )
 
 

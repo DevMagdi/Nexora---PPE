@@ -5,6 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import apply_portfolio_scope
 from app.core.auth import get_current_user, require_roles
 from app.db.audit import add_audit_event
 from app.db.models import Camera, Site, User
@@ -24,6 +25,7 @@ async def list_sites(db: AsyncSession = Depends(get_db), user: User = Depends(ge
     query = select(Site).order_by(Site.name)
     if user.site_id is not None:
         query = query.where(Site.id == user.site_id)
+    query = apply_portfolio_scope(query, user, Site.id)
     return (await db.execute(query)).scalars().all()
 
 

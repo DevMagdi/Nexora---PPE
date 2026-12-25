@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import get_current_user, require_capability
 from app.core.rate_limit import enforce_heavy_limit, get_client_ip
+from app.core.roles import requires_portfolio
 from app.db.audit import hash_identifier, record_read_event
 from app.db.models import Camera, CameraHealthEvent, Site, User, Violation
 from app.db.session import get_db
@@ -64,6 +65,10 @@ async def shift_report(
     # cannot be used to discover that another plant exists.
     if site is None or (user.site_id is not None and user.site_id != site.id):
         raise HTTPException(status_code=404, detail="Site not found")
+    if requires_portfolio(user.role):
+        portfolio = (user.portfolio or "").strip()
+        if not portfolio or (site.portfolio or "").strip() != portfolio:
+            raise HTTPException(status_code=404, detail="Site not found")
 
     start, end = shift_window(shift, day)
     start_utc = start.astimezone(UTC).replace(tzinfo=None)

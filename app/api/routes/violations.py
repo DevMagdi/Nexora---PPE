@@ -10,7 +10,12 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import apply_site_scope, apply_zone_scope, zone_visible
+from app.api.deps import (
+    apply_portfolio_scope,
+    apply_site_scope,
+    apply_zone_scope,
+    zone_visible,
+)
 from app.core.alert_sounds import EXTRA_ALERT_TYPES
 from app.core.auth import require_capability
 from app.core.config import settings
@@ -95,6 +100,7 @@ async def list_violations(
     q = q.order_by(Violation.timestamp.desc(), Violation.id.desc())
     q = _apply_filters(q, camera_id, violation_type, from_dt, to_dt, site_id, event_status)
     q = apply_site_scope(q, user)
+    q = apply_portfolio_scope(q, user, Camera.site_id)
     q = apply_zone_scope(q, user, Violation.zone)
 
     count_q = select(func.count()).select_from(q.subquery())
@@ -125,6 +131,7 @@ async def export_violations(
     q = q.order_by(Violation.timestamp.desc(), Violation.id.desc())
     q = _apply_filters(q, camera_id, violation_type, from_dt, to_dt, site_id, event_status)
     q = apply_site_scope(q, user)
+    q = apply_portfolio_scope(q, user, Camera.site_id)
     q = apply_zone_scope(q, user, Violation.zone)
     limit = settings.EXPORT_MAX_ROWS
     matched = (await db.execute(select(func.count()).select_from(q.subquery()))).scalar_one()

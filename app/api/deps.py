@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from fastapi import HTTPException, Request
-from sqlalchemy import false
+from sqlalchemy import false, select
 
 from app.camera.manager import CameraManager
-from app.core.roles import requires_zone
-from app.db.models import Camera, User
+from app.core.roles import requires_portfolio, requires_zone
+from app.db.models import Camera, Site, User
 
 
 def get_camera_manager(request: Request) -> CameraManager:
@@ -34,6 +34,21 @@ def apply_zone_scope(query, user: User, zone_column):
         # that leaked the whole site because the zone was blank would be the same bug again.
         return query.where(false())
     return query.where(zone_column == zone)
+
+
+def apply_portfolio_scope(query, user: User, site_column):
+    """Confine a portfolio owner to the sites that carry its portfolio key."""
+    if not requires_portfolio(user.role):
+        return query
+    portfolio = (user.portfolio or "").strip()
+    if not portfolio:
+        # Deny closed, exactly like a zone role with no zone.
+        return query.where(false())
+    return query.where(site_column.in_(select(Site.id).where(Site.portfolio == portfolio)))
+
+
+def portfolio_visible(user: User, site_id: int | None) -> bool:
+    return True
 
 
 def zone_visible(user: User, zone: str | None) -> bool:

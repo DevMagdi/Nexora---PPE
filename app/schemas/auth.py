@@ -97,6 +97,8 @@ class UserCreateRequest(BaseModel):
     site_id: int | None = Field(default=None, gt=0)
     # The zone an officer or a contractor works in: the second half of their scope.
     zone: str | None = Field(default=None, max_length=80)
+    # The portfolio a portfolio owner answers for: the sites that carry the same key.
+    portfolio: str | None = Field(default=None, max_length=80)
     # Contractor accounts end: the login refuses once this date has passed.
     access_expires_at: datetime | None = None
 
@@ -127,6 +129,8 @@ class UserUpdateRequest(BaseModel):
     ) = None
     is_active: bool | None = None
     site_id: int | None = Field(default=None, gt=0)
+    zone: str | None = Field(default=None, max_length=80)
+    portfolio: str | None = Field(default=None, max_length=80)
 
 
 class UserResponse(BaseModel):
@@ -138,6 +142,7 @@ class UserResponse(BaseModel):
     # knowing any role by name.
     level: int = 0
     zone: str | None = None
+    portfolio: str | None = None
     access_expires_at: datetime | None = None
     site_id: int | None = None
     is_active: bool

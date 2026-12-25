@@ -292,6 +292,11 @@ def requires_site(role: str) -> bool:
     return ROLE_SCOPE.get(normalise_role(role), SCOPE_GLOBAL) in {SCOPE_SITE, SCOPE_SITE_ZONE}
 
 
+def requires_portfolio(role: str) -> bool:
+    """True when the role means a portfolio of sites rather than the whole installation."""
+    return ROLE_SCOPE.get(normalise_role(role)) == SCOPE_PORTFOLIO
+
+
 def requires_zone(role: str) -> bool:
     return ROLE_SCOPE.get(normalise_role(role)) == SCOPE_SITE_ZONE
 

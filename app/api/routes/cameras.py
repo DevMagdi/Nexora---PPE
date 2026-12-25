@@ -7,7 +7,12 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import apply_site_scope, get_camera_manager, require_visible_camera
+from app.api.deps import (
+    apply_portfolio_scope,
+    apply_site_scope,
+    get_camera_manager,
+    require_visible_camera,
+)
 from app.camera.credential_store import effective_source_uri
 from app.camera.dvr import (
     MAIN_STREAM,
@@ -327,6 +332,7 @@ async def list_cameras(
     user: User = Depends(require_capability("view_live")),
 ):
     q = apply_site_scope(select(Camera), user)
+    q = apply_portfolio_scope(q, user, Camera.site_id)
     result = await db.execute(q)
     cameras = result.scalars().all()
     manager: CameraManager = get_camera_manager(request)

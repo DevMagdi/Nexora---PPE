@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import apply_site_scope, get_camera_manager
+from app.api.deps import apply_portfolio_scope, apply_site_scope, get_camera_manager
 from app.core.auth import require_capability
 from app.core.roles import requires_zone
 from app.db.models import Camera, Site, User, Violation, utc_now
@@ -38,6 +38,7 @@ async def dashboard(
     # dashboard cannot tell a contractor that the installation has other plants.
     scope_site_id = user.site_id if user.site_id is not None else site_id
     camera_query = apply_site_scope(select(Camera.id), user)
+    camera_query = apply_portfolio_scope(camera_query, user, Camera.site_id)
     if scope_site_id is not None:
         camera_query = camera_query.where(Camera.site_id == scope_site_id)
     camera_ids = list((await db.execute(camera_query)).scalars().all())

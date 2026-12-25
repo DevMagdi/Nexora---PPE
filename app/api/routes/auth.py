@@ -85,6 +85,7 @@ def _user_response(user: User) -> UserResponse:
         role=user.role,
         level=role_level(user.role),
         zone=user.zone,
+        portfolio=user.portfolio,
         access_expires_at=user.access_expires_at,
         site_id=user.site_id,
         is_active=user.is_active,
@@ -99,6 +100,17 @@ def _require_site_for_role(role: str | None, site_id: int | None) -> None:
         raise HTTPException(
             status_code=422,
             detail="A contractor account must be confined to one site",
+        )
+
+
+def _require_portfolio_for_role(role: str | None, portfolio: str | None) -> None:
+    """A portfolio owner without a portfolio used to read every site on the installation."""
+    from app.core.roles import requires_portfolio
+
+    if role and requires_portfolio(role) and not (portfolio or "").strip():
+        raise HTTPException(
+            status_code=422,
+            detail="A portfolio owner must be assigned a portfolio",
         )
 
 
@@ -719,12 +731,16 @@ async def create_user(
     await _validate_site(db, body.site_id)
     _refuse_foreign_site(admin, body.site_id)
     _require_site_for_role(body.role, body.site_id)
+    _require_portfolio_for_role(body.role, body.portfolio)
     password = _generate_user_password(username)
     user = User(
         username=username,
         password_hash=hash_password(password),
         role=body.role,
         site_id=body.site_id,
+        zone=body.zone,
+        portfolio=body.portfolio,
+        access_expires_at=body.access_expires_at,
         is_active=True,
         must_change_password=True,
     )
@@ -785,6 +801,12 @@ async def update_user(
     if body.is_active is not None and body.is_active != user.is_active:
         user.is_active = body.is_active
         changes.append("is_active")
+    if "zone" in body.model_fields_set and body.zone != user.zone:
+        user.zone = body.zone
+        changes.append("zone")
+    if "portfolio" in body.model_fields_set and body.portfolio != user.portfolio:
+        user.portfolio = body.portfolio
+        changes.append("portfolio")
     if "site_id" in body.model_fields_set and body.site_id != user.site_id:
         await _validate_site(db, body.site_id)
         _refuse_foreign_site(admin, body.site_id)
@@ -793,6 +815,7 @@ async def update_user(
     # The rule applies to the account's final shape, not to one field of one request: an
     # account promoted to contractor while it still spans every site is not a contractor.
     _require_site_for_role(user.role, user.site_id)
+    _require_portfolio_for_role(user.role, user.portfolio)
 
     if was_admin and (user.role != "admin" or not user.is_active):
         admins = await db.execute(
