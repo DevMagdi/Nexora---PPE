@@ -1,0 +1,121 @@
+name: land
+
+# The landing mechanism. Dispatch only - it never runs on push, so it cannot
+# fire on its own and cannot be left "running" for the next landing to find.
+#
+# Why it lives on main: GitHub only offers workflow_dispatch for a workflow
+# that exists on the default branch, so a side-branch copy cannot be dispatched.
+# The cost of that is one inert file on main; the benefit is that a landing is
+# one dispatch instead of an upload, a commit, a run and a delete commit.
+#
+# The payload is a git mbox (git format-patch output), gzipped and base64
+# encoded, split across the inputs below because a single dispatch input is
+# limited. A patch has no prerequisite commits, so unlike a thin git bundle it
+# cannot fail because main never had the commit it was cut from.
+#
+# It applies with --3way, deletes the paths named in delete_paths, and pushes.
+# It never force-pushes and never deletes a branch.
+
+on:
+  workflow_dispatch:
+    inputs:
+      c1:
+        description: payload chunk 1
+        required: false
+        type: string
+      c2:
+        description: payload chunk 2
+        required: false
+        type: string
+      c3:
+        description: payload chunk 3
+        required: false
+        type: string
+      c4:
+        description: payload chunk 4
+        required: false
+        type: string
+      c5:
+        description: payload chunk 5
+        required: false
+        type: string
+      c6:
+        description: payload chunk 6
+        required: false
+        type: string
+      delete_paths:
+        description: space separated paths to delete in a follow-up commit
+        required: false
+        type: string
+      expect_files:
+        description: number of files the payload must change (0 skips the check)
+        required: false
+        default: "0"
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: land
+  cancel-in-progress: false
+
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Apply the payload and push
+        env:
+          C1: ${{ inputs.c1 }}
+          C2: ${{ inputs.c2 }}
+          C3: ${{ inputs.c3 }}
+          C4: ${{ inputs.c4 }}
+          C5: ${{ inputs.c5 }}
+          C6: ${{ inputs.c6 }}
+          DELETE_PATHS: ${{ inputs.delete_paths }}
+          EXPECT_FILES: ${{ inputs.expect_files }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin main
+          git checkout -B main origin/main
+
+          if [ -z "$C1$C2$C3$C4$C5$C6" ]; then
+            echo "empty payload: dispatch proved, nothing to land"
+            exit 0
+          fi
+
+          printf '%s' "$C1$C2$C3$C4$C5$C6" | base64 -d | gunzip > /tmp/land.mbox
+          echo "payload bytes: $(wc -c < /tmp/land.mbox)"
+
+          base=$(git rev-parse HEAD)
+          git am --3way /tmp/land.mbox
+          echo "applied -> $(git rev-parse HEAD)"
+          git log --oneline -12
+
+          changed=$(git diff --name-only "$base" HEAD | grep -v '^[.]github/workflows/land[.]yml$' | wc -l)
+          echo "files changed by the payload: $changed (expected ${EXPECT_FILES:-0})"
+          if [ "${EXPECT_FILES:-0}" != "0" ] && [ "$changed" != "$EXPECT_FILES" ]; then
+            echo "payload changed $changed files, expected $EXPECT_FILES"
+            exit 1
+          fi
+
+          if [ -n "${DELETE_PATHS:-}" ]; then
+            for p in $DELETE_PATHS; do
+              if git ls-files --error-unmatch "$p" >/dev/null 2>&1; then
+                git rm -q "$p"
+              fi
+            done
+            if ! git diff --cached --quiet; then
+              git commit -q -m "Delete the landing workflows left behind"
+            fi
+          fi
+
+          git push origin HEAD:main
+          echo "final main -> $(git rev-parse HEAD)"
+          git ls-tree -r HEAD --name-only .github/workflows
