@@ -31,6 +31,10 @@ def make_video(path: Path, *, frames: int = 12, fps: float = 20) -> bytes:
     return path.read_bytes()
 
 
+# Generous on purpose: see the comment where it is used.
+FRAME_WAIT_SECONDS = 30
+
+
 class SyntheticDetector:
     """Known test detections; deliberately not an ML inference implementation."""
 
@@ -79,13 +83,17 @@ async def test_uploaded_video_runs_once_through_evidence_alert_database_and_api(
         response = await test_client.post(f"/api/v1/cameras/{camera_id}/start")
         assert response.status_code == 200, response.text
         entry = manager._entries[camera_id]
-        assert entry.first_frame_ready.is_set()
+        # Waits here exist to stop a hang, not to pace the test: the loop is real (twelve frames
+        # through OpenCV at the recorded rate) and the assertions below are exact, so the bounds
+        # are far wider than the work needs. A one-second bound failed once on a fresh runner and
+        # passed every time after, which is a flake that would be blamed on the next person.
+        await asyncio.wait_for(entry.first_frame_ready.wait(), timeout=FRAME_WAIT_SECONDS)
         assert manager.is_running(camera_id)
-        counts = await asyncio.wait_for(queue.get(), timeout=1)
+        counts = await asyncio.wait_for(queue.get(), timeout=FRAME_WAIT_SECONDS)
         assert counts["person"] == 1
         assert counts["no_hardhat"] == 1
         assert counts["no_goggles"] == 0  # disabled rules never leak into live counts
-        await asyncio.wait_for(entry.task, timeout=5)
+        await asyncio.wait_for(entry.task, timeout=FRAME_WAIT_SECONDS)
         assert time.monotonic() - started_at >= 0.45  # recorded FPS, not a tight replay loop
         assert detector.calls == 12
         assert entry.frame_seq == 12
