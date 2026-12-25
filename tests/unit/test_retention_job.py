@@ -155,3 +155,56 @@ async def test_a_frame_path_outside_the_frames_directory_is_never_unlinked(db_se
     # that cannot account for the evidence must not destroy the reference to it.
     assert await db_session.get(Violation, staged["old"].id) is not None
     assert outside.is_file()
+
+
+async def test_sealed_evidence_is_held_past_the_retention_setting(db_session, tmp_path):
+    """A record sealed for years is not deleted because somebody shortened the retention.
+
+    `evidence_locked_days` used to be a stored number nothing read: a site could set evidence to
+    be sealed for seven years and the sweep would still delete it after thirty days because the
+    shorter setting said so.
+    """
+    staged = await _stage(db_session, tmp_path, approved=True, days=30)
+    setting = (
+        await db_session.execute(
+            select(RetentionSetting).where(RetentionSetting.site_id == staged["site"].id)
+        )
+    ).scalar_one()
+    # Kept for thirty days, sealed for a year: the seal is the longer promise.
+    setting.evidence_locked_days = 365
+    await db_session.commit()
+
+    report = await sweep_once(session=db_session, frames_dir=tmp_path)
+
+    assert report[0]["deleted"] == 0
+    assert report[0]["held_by_lock"] == 1
+    # The picture and the row are still together, and the row still points at a file that exists.
+    assert await db_session.get(Violation, staged["old"].id) is not None
+    assert staged["frames"][0].is_file()
+
+
+async def test_after_the_seal_expires_the_sweep_deletes_row_and_picture_together(
+    db_session, tmp_path
+):
+    staged = await _stage(db_session, tmp_path, approved=True, days=30)
+    setting = (
+        await db_session.execute(
+            select(RetentionSetting).where(RetentionSetting.site_id == staged["site"].id)
+        )
+    ).scalar_one()
+    setting.evidence_locked_days = 365
+    await db_session.commit()
+
+    # The same sweep, run once the seal has run out.
+    report = await sweep_once(
+        session=db_session,
+        frames_dir=tmp_path,
+        now=utc_now() + timedelta(days=400),
+    )
+
+    assert report[0]["deleted"] == 2  # the old one and the young one are both past the seal now
+    assert report[0]["frames_removed"] == 2
+    assert not staged["frames"][0].exists()
+    assert not staged["frames"][1].exists()
+    rows = (await db_session.execute(select(Violation))).scalars().all()
+    assert rows == []

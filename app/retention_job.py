@@ -9,6 +9,9 @@ Two rules hold the whole thing up:
 * **Inert without an approval.** A setting row that carries no approver is not acted on. The
   sweep still runs, still says what it would have done, and deletes nothing. A stored change
   nobody approved must never be able to erase a client's evidence.
+* **Sealed evidence outranks the schedule.** ``evidence_locked_days`` is the period evidence is
+  sealed for. A violation whose evidence is still sealed is not swept, however old the
+  ``violations_days`` setting says it is; the sweep picks it up once the seal has run out.
 * **A frame and its row expire together.** The row is what makes the picture evidence; deleting
   the file first leaves a violation that points at nothing, and deleting the row first leaves an
   unaccounted file. Each batch removes both, and the audit row names the setting, the approver,
@@ -24,7 +27,7 @@ import asyncio
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import select, true
+from sqlalchemy import func, select, true
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -88,6 +91,31 @@ async def _sweep_setting(
         }
 
     cutoff = now - timedelta(days=setting.violations_days)
+    # The seal is measured from the violation itself, and it is the longer of the two when the
+    # retention setting asks for less: a record sealed for seven years is not deleted after
+    # three because somebody shortened the retention.
+    sealed_until = now - timedelta(days=setting.evidence_locked_days)
+    effective_cutoff = min(cutoff, sealed_until)
+    held_by_lock = int(
+        await session.scalar(
+            select(func.count(Violation.id))
+            .join(Camera, Camera.id == Violation.camera_id)
+            .where(
+                Camera.site_id.in_(site_ids),
+                Violation.timestamp < cutoff,
+                Violation.timestamp >= effective_cutoff,
+            )
+        )
+        or 0
+    )
+    if held_by_lock:
+        logger.info(
+            "Retention: %d violation(s) for site(s) %s are still sealed for another %.0f day(s); "
+            "left in place",
+            held_by_lock,
+            site_ids,
+            max(0.0, (effective_cutoff - cutoff).total_seconds() / 86400),
+        )
     deleted = 0
     frames_removed = 0
     batches = 0
@@ -102,7 +130,7 @@ async def _sweep_setting(
                     .join(Camera, Camera.id == Violation.camera_id)
                     .where(
                         Camera.site_id.in_(site_ids),
-                        Violation.timestamp < cutoff,
+                        Violation.timestamp < effective_cutoff,
                         Violation.id.notin_(skipped) if skipped else true(),
                     )
                     .order_by(Violation.timestamp)
@@ -156,8 +184,10 @@ async def _sweep_setting(
                 "approval_id": setting.approval_id,
                 "approved_by": setting.approved_by,
                 "site_ids": site_ids,
-                "cutoff": cutoff.isoformat(),
+                "cutoff": effective_cutoff.isoformat(),
                 "violations_days": setting.violations_days,
+                "evidence_locked_days": setting.evidence_locked_days,
+                "held_by_lock": held_by_lock,
                 "count": len(rows),
                 "batch": batches,
             },
@@ -183,7 +213,8 @@ async def _sweep_setting(
         "setting_id": setting.id,
         "site_ids": site_ids,
         "approved": True,
-        "cutoff": cutoff.isoformat(),
+        "cutoff": effective_cutoff.isoformat(),
+        "held_by_lock": held_by_lock,
         "deleted": deleted,
         "frames_removed": frames_removed,
         "batches": batches,
