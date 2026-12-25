@@ -674,15 +674,32 @@ def _refuse_unless_outranks(actor: User, target_role: str) -> None:
     Without this a site administrator can mint a platform administrator, which makes every
     other boundary in the product decorative.
     """
-    from app.core.roles import level, normalise_role
+    from app.core.roles import level, may_assign, normalise_role
 
-    if level(actor.role) <= level(target_role):
+    if not may_assign(actor.role, target_role):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
                 f"A {normalise_role(actor.role) or actor.role} account cannot create or change "
                 f"an account at level {level(target_role)} or above"
             ),
+        )
+
+
+def _refuse_foreign_site(actor: User, site_id: int | None) -> None:
+    """An account confined to one site administers that site and no other.
+
+    Without this a site administrator created an account in another plant, was handed its
+    initial password in the response, and could sign in as it: one site's administrator reading
+    another site's record. The site is the tenant boundary in this product, so it holds on the
+    administrative paths too.
+    """
+    if actor.site_id is None:
+        return
+    if site_id != actor.site_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="An account confined to a site administers that site only",
         )
 
 
@@ -700,6 +717,7 @@ async def create_user(
 
     _refuse_unless_outranks(admin, body.role)
     await _validate_site(db, body.site_id)
+    _refuse_foreign_site(admin, body.site_id)
     _require_site_for_role(body.role, body.site_id)
     password = _generate_user_password(username)
     user = User(
@@ -742,6 +760,7 @@ async def update_user(
 
     # Rule 2 applies to editing too: an account at or above the actor's level is out of reach,
     # and a role change must land strictly below it.
+    _refuse_foreign_site(admin, user.site_id)
     if level(user.role) >= level(admin.role) and user.id != admin.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -768,6 +787,7 @@ async def update_user(
         changes.append("is_active")
     if "site_id" in body.model_fields_set and body.site_id != user.site_id:
         await _validate_site(db, body.site_id)
+        _refuse_foreign_site(admin, body.site_id)
         user.site_id = body.site_id
         changes.append("site_id")
     # The rule applies to the account's final shape, not to one field of one request: an

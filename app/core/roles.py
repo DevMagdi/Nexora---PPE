@@ -304,6 +304,26 @@ def level(role: str) -> int:
     return ROLE_LEVELS.get(normalise_role(role), 0)
 
 
+# A role that administers accounts, and the roles it may hand out. A contractor administrator
+# administers contractors: the client's own staff, and the roles above them, are not its to
+# create, even where the level ordering would allow it.
+ASSIGNABLE_ROLES: dict[str, frozenset[str]] = {
+    CONTRACTOR_ADMIN: frozenset({CONTRACTOR_USER, SERVICE_ACCOUNT}),
+}
+
+
+def may_assign(actor_role: str, target_role: str) -> bool:
+    """Whether this account may create, or promote another account to, target_role."""
+    actor = normalise_role(actor_role)
+    target = normalise_role(target_role)
+    if not actor or not target:
+        return False
+    allowed = ASSIGNABLE_ROLES.get(actor)
+    if allowed is not None and target not in allowed:
+        return False
+    return outranks(actor, target)
+
+
 def outranks(actor_role: str, target_role: str) -> bool:
     """Whether the actor may create, promote or edit an account holding target_role."""
     return level(actor_role) > level(target_role)

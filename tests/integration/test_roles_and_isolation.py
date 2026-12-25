@@ -167,3 +167,73 @@ async def test_admin_cannot_promote_through_api_or_disable_self(test_client, tes
 async def test_audit_pagination_validation(test_client):
     for params in [{"page": 0}, {"page_size": 201}]:
         assert (await test_client.get("/api/v1/auth/audit-log", params=params)).status_code == 422
+
+
+async def test_a_site_administrator_cannot_create_an_account_in_another_site(
+    test_client, db_session
+):
+    """The site is the tenant boundary, so it holds on the administrative path too.
+
+    The response to a created account carries its initial password. Without this check a site
+    administrator created an account in another plant, was handed the password, and could sign
+    in as it - one site's administrator reading another site's record.
+    """
+    home = Site(name="Home plant", kind="factory")
+    other = Site(name="Other plant", kind="factory")
+    db_session.add_all([home, other])
+    await db_session.commit()
+    await db_session.refresh(home)
+    await db_session.refresh(other)
+
+    admin = await _user(db_session, "site-a-admin", "site_admin")
+    admin.site_id = home.id
+    await db_session.commit()
+    headers = await _token(db_session, admin)
+
+    foreign = await test_client.post(
+        "/api/v1/auth/users",
+        json={"username": "intruder", "role": "viewer", "site_id": other.id},
+        headers=headers,
+    )
+    assert foreign.status_code == 403
+    assert "that site only" in foreign.json()["detail"]
+
+    own = await test_client.post(
+        "/api/v1/auth/users",
+        json={"username": "colleague", "role": "viewer", "site_id": home.id},
+        headers=headers,
+    )
+    assert own.status_code == 201
+
+
+async def test_a_contractor_administrator_cannot_create_the_clients_own_roles(
+    test_client, db_session
+):
+    """A contractor administrator administers contractors.
+
+    Level ordering alone let it mint a viewer (level 20 is below its own 30), which is a role
+    the client's own staff hold, not the contractor's to hand out.
+    """
+    site = Site(name="Contractor site", kind="factory")
+    db_session.add(site)
+    await db_session.commit()
+    await db_session.refresh(site)
+
+    contractor = await _user(db_session, "contractor-admin", "contractor_admin")
+    contractor.site_id = site.id
+    await db_session.commit()
+    headers = await _token(db_session, contractor)
+
+    viewer = await test_client.post(
+        "/api/v1/auth/users",
+        json={"username": "client-viewer", "role": "viewer", "site_id": site.id},
+        headers=headers,
+    )
+    assert viewer.status_code == 403
+
+    own_kind = await test_client.post(
+        "/api/v1/auth/users",
+        json={"username": "contractor-worker", "role": "contractor_user", "site_id": site.id},
+        headers=headers,
+    )
+    assert own_kind.status_code == 201
