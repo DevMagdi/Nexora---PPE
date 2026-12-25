@@ -1,13 +1,14 @@
 """Seed the serving stage's database with the rows the real-API specs need.
 
 `frontend/tests/e2e/users-real.spec.ts` addresses accounts by id (user 1 is the signed-in
-administrator, user 2 is the supervisor whose role and site scope it edits) and signs in as
-`line.supervisor` with a literal password. That contract has to exist in the database before
-the browser starts, and it is the only thing this script creates.
+administrator, user 2 is the supervisor whose role and site scope it edits, user 3 is the second
+administrator the level rule needs a target for) and signs in as `line.supervisor` with a literal
+password. That contract has to exist in the database before the browser starts, and it is the only
+thing this script creates.
 
-This is not the demo dataset. It is the smallest deterministic set of rows those two specs
-address, it asserts the ids it depends on instead of assuming them, and it is safe to run twice:
-every row is matched by its natural key and rewritten to the same values.
+This is not the demo dataset. It is the smallest deterministic set of rows those specs address, it
+asserts the ids it depends on instead of assuming them, and it is safe to run twice: every row is
+matched by its natural key and rewritten to the same values.
 
 Run with the application's own settings in the environment (DATABASE_URL, BOOTSTRAP_PASSWORD),
 after the application has applied its migrations:  python tests/serving/seed.py
@@ -23,7 +24,7 @@ from sqlalchemy import select
 
 from app.core.auth import hash_password
 from app.core.config import settings
-from app.core.roles import normalise_role
+from app.core.roles import PLATFORM_ADMIN, normalise_role
 from app.db.models import Site, User, utc_now
 from app.db.secret_box import encrypt_text
 from app.db.session import AsyncSessionLocal
@@ -34,6 +35,11 @@ ADMIN_ID = 1
 SUPERVISOR_USERNAME = "line.supervisor"
 # The literal `users-real.spec.ts` signs in with, so it is a fixture, not a secret.
 SUPERVISOR_PASSWORD = "LineSupervisor!2026"
+# The second administrator. `users-real.spec.ts` asserts that an administrator cannot touch an
+# account at or above its own level, and that rule needs a target: the signed-in administrator is
+# the highest account this script used to write, so the spec had nothing to aim at and skipped.
+SECOND_ADMIN_USERNAME = "platform.admin"
+SECOND_ADMIN_ID = 3
 
 # The two accounts the specs sign in as can arm zones and change the vest colour, so they
 # need a second factor. In a test stack the seed gives them one it knows, so the specs can
@@ -56,6 +62,35 @@ async def _user(session, username: str) -> User | None:
     return (
         await session.execute(select(User).where(User.username == username))
     ).scalar_one_or_none()
+
+
+async def _ensure_second_administrator() -> int:
+    """The administrator the level rule needs a target for.
+
+    `users-real.spec.ts` asserts that an administrator cannot touch an account at or above its
+    own level. The signed-in administrator is the highest account this seed used to write, so
+    the rule had nothing to aim at and the spec skipped - a skip the serving gate refuses,
+    because a rule with no fixture is a rule nobody tests.
+
+    Provisioning an administrator is the CLI's job, not the API's: `platform_admin` is not in
+    the create payload's list on purpose. So this calls the same function `python -m app.cli
+    create-user` calls, and the account carries the CLI's own audit action. Writing the row
+    here instead would be a second, quieter provisioning path that could drift from the one an
+    installation actually uses.
+
+    Idempotent: the account is matched by its username and only created when it is missing, so
+    a second run of this script leaves it alone.
+    """
+    from app.cli import _create_user
+
+    async with AsyncSessionLocal() as session:
+        existing = await _user(session, SECOND_ADMIN_USERNAME)
+        if existing is not None:
+            return existing.id
+    # Outside that session on purpose: `_create_user` opens its own connection, and two open
+    # connections against a SQLite file is a lock, not a fixture.
+    user_id, _issued_password = await _create_user(SECOND_ADMIN_USERNAME, PLATFORM_ADMIN)
+    return user_id
 
 
 async def main() -> int:
@@ -117,23 +152,28 @@ async def main() -> int:
             )
             return 1
 
+        accounts = [
+            {"id": admin.id, "username": admin.username, "role": admin.role},
+            {"id": supervisor.id, "username": supervisor.username, "role": supervisor.role},
+        ]
+
+    # After the session closes, so the two accounts above keep the ids the specs address.
+    second_admin = await _ensure_second_administrator()
+    if second_admin != SECOND_ADMIN_ID:
         print(
-            json.dumps(
-                {
-                    "site": SITE_NAME,
-                    "totp_secret": SERVING_TOTP_SECRET,
-                    "users": [
-                        {"id": admin.id, "username": admin.username, "role": admin.role},
-                        {
-                            "id": supervisor.id,
-                            "username": supervisor.username,
-                            "role": supervisor.role,
-                        },
-                    ],
-                },
-                ensure_ascii=False,
-            )
+            f"the level rule's target must be user {SECOND_ADMIN_ID}; this database has "
+            f"{SECOND_ADMIN_USERNAME}={second_admin}",
+            file=sys.stderr,
         )
+        return 1
+    accounts.append({"id": second_admin, "username": SECOND_ADMIN_USERNAME, "role": PLATFORM_ADMIN})
+
+    print(
+        json.dumps(
+            {"site": SITE_NAME, "totp_secret": SERVING_TOTP_SECRET, "users": accounts},
+            ensure_ascii=False,
+        )
+    )
     return 0
 
 
