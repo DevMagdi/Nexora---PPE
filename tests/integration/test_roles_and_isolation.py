@@ -161,10 +161,12 @@ async def test_admin_cannot_promote_through_api_or_disable_self(test_client, tes
             "/api/v1/auth/users", json={"username": "new-user", "sector": "obsolete"}
         )
     ).status_code == 422
+    # Forbidden, not a bad request: the input is well formed and the policy refuses it. The
+    # status this test used to assert was the bug the end-to-end spec caught.
     for body in [{"role": "viewer"}, {"is_active": False}]:
         assert (
             await test_client.patch(f"/api/v1/auth/users/{test_user.id}", json=body)
-        ).status_code == 400
+        ).status_code == 403
 
 
 async def test_audit_pagination_validation(test_client):

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test"
 
+import { csrfHeaders } from "./csrf.mjs"
 import { totpCode } from "./totp.mjs"
 
 /**
@@ -17,6 +18,7 @@ test.describe("second factor enrolment", () => {
     // Issued by the signed-in admin, the way a site administrator creates an account.
     const issued = await page.request.post("/api/v1/auth/users", {
       data: { username, role: "supervisor", site_id: null },
+      headers: await csrfHeaders(page.request),
     })
     expect(issued.ok()).toBeTruthy()
     const account = (await issued.json()) as { id: number; initial_password?: string }
@@ -37,8 +39,10 @@ test.describe("second factor enrolment", () => {
     expect(setup.totp_secret).toBeTruthy()
 
     // Confirming a code from that seed opens the session.
+    // The login above replaced the session and its token; read the new one.
     const enrolled = await page.request.post("/api/v1/auth/totp/enrol", {
       data: { code: totpCode(setup.totp_secret as string) },
+      headers: await csrfHeaders(page.request),
     })
     expect(enrolled.ok()).toBeTruthy()
     expect(((await enrolled.json()) as { authenticated: boolean }).authenticated).toBe(true)

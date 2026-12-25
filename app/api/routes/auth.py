@@ -861,8 +861,11 @@ async def update_user(
         body.is_active is False
         or normalise_role(body.role or user.role) != normalise_role(user.role)
     ):
+        # Forbidden, not a bad request: the request is well formed and the policy refuses it.
+        # 400 told a client its input was wrong when the input was fine.
         raise HTTPException(
-            status_code=400, detail="You cannot deactivate or demote your own admin account"
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot deactivate or demote your own admin account",
         )
 
     # The stored role is the catalogue's name; "admin" is only a legacy alias that

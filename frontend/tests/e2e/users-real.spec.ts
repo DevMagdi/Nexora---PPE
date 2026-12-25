@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test"
 
+import { csrfHeaders } from "./csrf.mjs"
 import { totpCode } from "./totp.mjs"
 
 /**
@@ -25,7 +26,10 @@ test.beforeAll(async ({ playwright }) => {
     baseURL: BASE,
     storageState: process.env.REAL_STATE ?? "/tmp/nexora-real/state.json",
   })
-  await context.patch("/api/v1/auth/users/2", { data: { role: "supervisor", site_id: null } })
+  await context.patch("/api/v1/auth/users/2", {
+    data: { role: "supervisor", site_id: null },
+    headers: await csrfHeaders(context),
+  })
   await context.dispose()
 })
 
@@ -93,8 +97,13 @@ test("the signed-in row is read-only, and the server refuses the same change", a
   await expect(selfRow).toContainText("حسابك")
   await expect(selfRow.getByRole("button")).toHaveCount(0)
 
-  const refused = await page.request.patch("/api/v1/auth/users/1", { data: { is_active: false } })
-  expect(refused.status()).toBe(400)
+  // With the token, so the request reaches the rule instead of the token check: a refusal
+  // because of who you are is 403, and the detail says which rule refused.
+  const refused = await page.request.patch("/api/v1/auth/users/1", {
+    data: { is_active: false },
+    headers: await csrfHeaders(page.request),
+  })
+  expect(refused.status()).toBe(403)
   expect((await refused.json()).detail).toContain("cannot deactivate")
 })
 
@@ -165,8 +174,11 @@ test("a real 403 for a supervisor, and the console does not offer the screen", a
   expect(response.status()).toBe(200)
   const refused = await supervisor.request.patch("/api/v1/auth/users/1", {
     data: { role: "viewer" },
+    headers: await csrfHeaders(supervisor.request),
   })
   expect(refused.status()).toBe(403)
+  // The refusal is about the actor's level, not about the token it also needed.
+  expect((await refused.json()).detail).toMatch(/at or above your level/i)
   const list = await supervisor.request.get("/api/v1/auth/users")
   expect(list.status()).toBe(403)
 
@@ -185,9 +197,10 @@ test("a real 403 for a supervisor, and the console does not offer the screen", a
 })
 
 test("two changes to one account fired at once leave one consistent role", async ({ page }) => {
+  const headers = await csrfHeaders(page.request)
   const [first, second] = await Promise.all([
-    page.request.patch("/api/v1/auth/users/2", { data: { role: "viewer" } }),
-    page.request.patch("/api/v1/auth/users/2", { data: { role: "supervisor" } }),
+    page.request.patch("/api/v1/auth/users/2", { data: { role: "viewer" }, headers }),
+    page.request.patch("/api/v1/auth/users/2", { data: { role: "supervisor" }, headers }),
   ])
   expect([200, 409]).toContain(first.status())
   expect([200, 409]).toContain(second.status())
@@ -201,5 +214,8 @@ test("two changes to one account fired at once leave one consistent role", async
   await expect(page.getByLabel("دور line.supervisor")).toHaveValue(stored?.role ?? "")
 
   // Leave the account as the other tests expect to find it, so a rerun starts equal.
-  await page.request.patch("/api/v1/auth/users/2", { data: { role: "supervisor" } })
+  await page.request.patch("/api/v1/auth/users/2", {
+    data: { role: "supervisor" },
+    headers: await csrfHeaders(page.request),
+  })
 })
