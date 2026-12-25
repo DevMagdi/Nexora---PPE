@@ -15,8 +15,15 @@ import type { RangeKey, ViolationFilters } from "@/types"
 export function useMe() {
   return useQuery({ queryKey: ["me"], queryFn: me, retry: false, staleTime: 30_000 })
 }
-export function useCameras() {
-  return useQuery({ queryKey: ["cameras"], queryFn: getCameras, refetchInterval: 5_000 })
+export function useCameras(enabled = true) {
+  // The camera list is gated on view_live, so a role without it must not ask at all: a
+  // refused request would surface as a failed screen the account cannot do anything about.
+  return useQuery({
+    queryKey: ["cameras"],
+    queryFn: getCameras,
+    refetchInterval: 5_000,
+    enabled,
+  })
 }
 export function useSites() {
   return useQuery({ queryKey: ["sites"], queryFn: getSites })
@@ -32,11 +39,14 @@ export function useHealth() {
     retry: false,
   })
 }
-export function useDashboard(range: RangeKey, siteId?: number) {
+export function useDashboard(range: RangeKey, siteId?: number, enabled = true) {
+  // Same rule: the record is read by the roles that may read it. A live-only viewer gets the
+  // live screen instead of a dashboard request it is not allowed to make.
   return useQuery({
     queryKey: ["dashboard", range, siteId],
     queryFn: () => getDashboard(range, siteId),
     refetchInterval: 10_000,
+    enabled,
   })
 }
 export function useViolations(params: ViolationFilters) {

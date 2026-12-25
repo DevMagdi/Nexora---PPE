@@ -11,6 +11,13 @@ export function getErrorMessage(error: unknown, fallback = "حدث خطأ غير
   if (axios.isAxiosError(error)) {
     if (!error.response || error.response.status >= 500)
       return "تعذّر الاتصال بالخادم. تحقّق من تشغيل الخدمة والموديل المعتمد ثم أعد المحاولة."
+    const status = error.response?.status
+    // A refusal is the permission model working, not a fault: the screen says what happened
+    // in the reader's language, and never echoes a backend string back at them.
+    if (status === 401) return "انتهت الجلسة. سجّل الدخول من جديد للمتابعة."
+    if (status === 403) return "صلاحيات حسابك لا تتيح هذا الإجراء."
+    if (status === 404) return "العنصر المطلوب غير موجود أو خارج نطاق حسابك."
+    if (status === 429) return "محاولات كثيرة في وقت قصير. انتظر قليلًا ثم أعد المحاولة."
     const detail = (error.response?.data as { detail?: unknown } | undefined)?.detail
     if (typeof detail === "string") {
       if (detail.includes("ALLOWED_HTTP_CAMERA_PREFIXES"))
@@ -25,6 +32,9 @@ export function getErrorMessage(error: unknown, fallback = "حدث خطأ غير
         return "نوع المصدر لا يطابق الرابط؛ HLS يحتاج HTTP(S) بامتداد m3u8 وRTSP يحتاج البروتوكول المطابق."
       if (detail.includes("Port field conflicts"))
         return "المنفذ لا يطابق المنفذ المكتوب داخل الرابط؛ صحّح أحدهما."
+      // A backend detail with no Arabic in it is a machine string, not a sentence for the
+      // person reading the screen; the console answers in the reader's language or not at all.
+      if (!/[\u0600-\u06FF]/.test(detail)) return fallback
       return detail
     }
     if (detail && typeof detail === "object" && "message" in detail) {
