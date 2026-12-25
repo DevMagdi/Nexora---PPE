@@ -86,6 +86,7 @@ export default function CamerasPage({
   sites,
   meta,
   canOperate,
+  canManageZones,
   onLive,
   refresh,
   notify,
@@ -94,6 +95,9 @@ export default function CamerasPage({
   sites: Site[]
   meta?: SystemMeta
   canOperate: boolean
+  /** Zone geometry is its own capability: the safety manager owns the zones of a site and
+   *  not its cameras, so the editor must not hide behind the camera flag. */
+  canManageZones: boolean
   onLive: (id: number) => void
   refresh: () => Promise<void>
   notify: (message: string, error?: boolean) => void
@@ -285,14 +289,6 @@ export default function CamerasPage({
                       <Button
                         variant="ghost"
                         size="icon"
-                        aria-label={`مناطق ${camera.name}`}
-                        onClick={() => setZonesFor(camera)}
-                      >
-                        <Map />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
                         aria-label={`تعديل ${camera.name}`}
                         onClick={() => setForm(camera)}
                       >
@@ -307,6 +303,16 @@ export default function CamerasPage({
                         <Trash2 />
                       </Button>
                     </>
+                  )}
+                  {canManageZones && (
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={`مناطق ${camera.name}`}
+                      onClick={() => setZonesFor(camera)}
+                    >
+                      <Map />
+                    </Button>
                   )}
                 </div>
               </div>
