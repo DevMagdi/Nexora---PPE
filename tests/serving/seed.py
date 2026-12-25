@@ -39,7 +39,6 @@ SUPERVISOR_PASSWORD = "LineSupervisor!2026"
 # account at or above its own level, and that rule needs a target: the signed-in administrator is
 # the highest account this script used to write, so the spec had nothing to aim at and skipped.
 SECOND_ADMIN_USERNAME = "platform.admin"
-SECOND_ADMIN_ID = 3
 
 # The two accounts the specs sign in as can arm zones and change the vest colour, so they
 # need a second factor. In a test stack the seed gives them one it knows, so the specs can
@@ -78,14 +77,22 @@ async def _ensure_second_administrator() -> int:
     here instead would be a second, quieter provisioning path that could drift from the one an
     installation actually uses.
 
-    Idempotent: the account is matched by its username and only created when it is missing, so
-    a second run of this script leaves it alone.
+    Idempotent: the account is matched by its username, and a row that already carries the name
+    is rewritten to the values the spec needs rather than left as it was found. A database a
+    developer has already used can hold `platform.admin` with a drifted role, or switched off -
+    and then the level rule has no target again while this script reports success and the
+    serving gate fails pointing at the spec. That is the same contract the rest of this file
+    keeps: every row is matched by its natural key and rewritten to the same values.
     """
     from app.cli import _create_user
 
     async with AsyncSessionLocal() as session:
         existing = await _user(session, SECOND_ADMIN_USERNAME)
         if existing is not None:
+            if existing.role != PLATFORM_ADMIN or not existing.is_active:
+                existing.role = PLATFORM_ADMIN
+                existing.is_active = True
+                await session.commit()
             return existing.id
     # Outside that session on purpose: `_create_user` opens its own connection, and two open
     # connections against a SQLite file is a lock, not a fixture.
@@ -159,10 +166,13 @@ async def main() -> int:
 
     # After the session closes, so the two accounts above keep the ids the specs address.
     second_admin = await _ensure_second_administrator()
-    if second_admin != SECOND_ADMIN_ID:
+    # Not the two ids the specs address by number: the account only has to be a third one, an
+    # active administrator, which `_ensure_second_administrator` has just guaranteed. An exact
+    # id would fail a developer's non-empty database for a reason nothing depends on.
+    if second_admin in (ADMIN_ID, SUPERVISOR_ID):
         print(
-            f"the level rule's target must be user {SECOND_ADMIN_ID}; this database has "
-            f"{SECOND_ADMIN_USERNAME}={second_admin}",
+            f"{SECOND_ADMIN_USERNAME} must be a third account, not one of the two the specs "
+            f"address by id; this database has {SECOND_ADMIN_USERNAME}={second_admin}",
             file=sys.stderr,
         )
         return 1
