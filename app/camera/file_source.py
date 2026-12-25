@@ -15,6 +15,8 @@ class FileSource(CameraSource):
     """Process uploaded/site videos once, at their recorded frame rate."""
 
     reconnect_allowed = False
+    # Every frame of a clip is evidence, so none is dropped for being late.
+    complete_analysis = True
 
     def __init__(self, path: str) -> None:
         self.path = path
@@ -22,6 +24,7 @@ class FileSource(CameraSource):
         self._cap: cv2.VideoCapture | None = None
         self._lock = threading.Lock()
         self._fps = 25.0
+        self._total_frames: int | None = None
         self._next_frame_at = 0.0
 
     def _open(self) -> bool:
@@ -33,6 +36,10 @@ class FileSource(CameraSource):
                 return False
             fps = self._cap.get(cv2.CAP_PROP_FPS)
             self._fps = fps if math.isfinite(fps) and 0 < fps <= 240 else 25.0
+            # A container can answer nan or inf here, and int() raises on both: a clip whose
+            # length is unknown reports None rather than taking the source down.
+            counted = self._cap.get(cv2.CAP_PROP_FRAME_COUNT)
+            self._total_frames = int(counted) if math.isfinite(counted) and counted > 0 else None
             self._next_frame_at = time.monotonic()
             self.exhausted = False
             return True
@@ -63,6 +70,11 @@ class FileSource(CameraSource):
 
     async def release(self) -> None:
         await asyncio.to_thread(self._release)
+
+    @property
+    def total_frames(self) -> int | None:
+        """How many frames the clip holds, or None when the container does not say."""
+        return self._total_frames
 
     @property
     def is_open(self) -> bool:

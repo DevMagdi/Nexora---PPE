@@ -1667,9 +1667,17 @@ class CameraManager:
                 # behind the site while every camera looked "connected".
                 if entry.processing_task is not None:
                     if not entry.processing_task.done():
-                        self._inference.note_dropped(camera_id)
-                        await asyncio.sleep(0)
-                        continue
+                        if getattr(entry.source, "complete_analysis", False):
+                            # A file is evidence, not a live view. Waiting here costs time - the
+                            # whole clip at model speed - and that is the point: an analysis of a
+                            # recorded incident that quietly skipped a third of it, and said
+                            # nothing, is worse than a slower answer.
+                            with contextlib.suppress(Exception):
+                                await entry.processing_task
+                        else:
+                            self._inference.note_dropped(camera_id)
+                            await asyncio.sleep(0)
+                            continue
                     # A frame task that failed ends this camera exactly as a failure in the
                     # loop used to: recorded as an error, not retried forever in the dark.
                     failure = entry.processing_failure or entry.processing_task.exception()
@@ -1844,6 +1852,16 @@ class CameraManager:
         subs = self._ws_subscribers.get(camera_id, [])
         if q in subs:
             subs.remove(q)
+
+    def analysis_progress(self, camera_id: int) -> tuple[int, int | None] | None:
+        """Frames analysed and frames expected, for a source that has an end.
+
+        A live camera answers None: it has no total, and "0 of 0" would read as finished.
+        """
+        entry = self._entries.get(camera_id)
+        if entry is None or not getattr(entry.source, "complete_analysis", False):
+            return None
+        return entry.frame_seq, getattr(entry.source, "total_frames", None)
 
     def get_latest_frame(self, camera_id: int) -> bytes | None:
         entry = self._entries.get(camera_id)

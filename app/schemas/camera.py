@@ -130,6 +130,10 @@ class CameraResponse(BaseModel):
     # The camera's own health, stated rather than implied by a calm screen: blind,
     # moved, wrong clock or too small a picture.
     health: dict | None = None
+    # A file is evidence and every frame of it is analysed, so these say how far it has got:
+    # "N of N" when it finished, "k of N" while it runs. None for a live camera, which has no end.
+    frames_analysed: int | None = None
+    frames_total: int | None = None
     # True while a detected view change means the drawn zones need a person to confirm
     # them before violations count again.
     # True when no work zone is drawn on this camera: its detections land outside every polygon,

@@ -103,7 +103,10 @@ async def test_uploaded_video_runs_once_through_evidence_alert_database_and_api(
         # timing assumption about the runner: it fails on a slow one, and a real regression would
         # then be argued away as "that flaky test".
         dropped = manager._inference.stats()["dropped"]
-        assert detector.calls + dropped == 12, (detector.calls, dropped)
+        # A file is evidence, not a live view: nothing is dropped for being late, so every one of
+        # the twelve frames reached the model and the analysis covers the whole clip.
+        assert dropped == 0
+        assert detector.calls == 12
         # frame_seq counts the frames that reached the model, so it tracks the inferences, not
         # the frames read: the total is what the invariant above covers.
         assert entry.frame_seq == detector.calls
@@ -135,6 +138,11 @@ async def test_uploaded_video_runs_once_through_evidence_alert_database_and_api(
         assert log.status_code == 200 and log.json()["total"] == 1
         media = await test_client.get(log.json()["items"][0]["frame_url"])
         assert media.status_code == 200 and media.headers["content-type"] == "image/jpeg"
+        # And the response says what it covered, so nobody has to guess whether a file's
+        # analysis was partial.
+        camera_view = await test_client.get(f"/api/v1/cameras/{camera_id}")
+        assert camera_view.json()["frames_analysed"] == 12
+        assert camera_view.json()["frames_total"] == 12
         summary = await test_client.get("/api/v1/dashboard", params={"range": "24h"})
         assert summary.json()["total_events"] == 1
         assert summary.json()["open_events"] == 1

@@ -96,6 +96,9 @@ def _to_response(cam: Camera, manager: CameraManager, detector=None) -> CameraRe
             # Filled from zone_gate_drops by the route that has a session, not from the row.
             "zone_gate_dropped_last_hour",
             "zone_gate_dropped_last_day",
+            # Answered by the running worker for a file replay, not stored on the camera row.
+            "frames_analysed",
+            "frames_total",
         }
     }
     # Stated on every response, not only on the one that saved the camera: a reload has to
@@ -124,6 +127,11 @@ def _to_response(cam: Camera, manager: CameraManager, detector=None) -> CameraRe
         status, error = "error", cam.last_error
     values["last_error"] = error
     values["port"] = urlsplit(cam.source_uri).port if cam.source_type in NETWORK_TYPES else None
+    # A manager double answers anything, so the shape is checked rather than the attribute:
+    # only a real worker returns the pair, and a double's answer stays None like a live camera's.
+    progress = manager.analysis_progress(cam.id) if hasattr(manager, "analysis_progress") else None
+    if isinstance(progress, tuple) and len(progress) == 2:
+        values["frames_analysed"], values["frames_total"] = progress
     return CameraResponse(**values, is_running=running, connection_status=status)
 
 
