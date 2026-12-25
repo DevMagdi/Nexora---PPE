@@ -280,10 +280,20 @@ async def test_the_catalogue_says_which_roles_this_actor_may_hand_out(test_clien
     contractor_view = await test_client.get("/api/v1/auth/roles", headers=contractor_headers)
     assert contractor_view.status_code == 200
     contractor_roles = {role["key"]: role["assignable"] for role in contractor_view.json()["roles"]}
+    # The rule, not a remembered set: the catalogue offers exactly what a screen may hand out
+    # for this actor, and the API refuses a role it does not offer.
+    from app.core.roles import ROLES, may_hand_out
+
     assert {key for key, ok in contractor_roles.items() if ok} == {
-        "contractor_user",
-        "service_account",
+        role for role in ROLES if may_hand_out("contractor_admin", role)
     }
+    refused = await test_client.post(
+        "/api/v1/auth/users",
+        json={"username": "contractor-machine", "role": "service_account", "site_id": 1},
+        headers=contractor_headers,
+    )
+    assert refused.status_code == 403, refused.text
+    assert "cannot create or change" in refused.text
     # The whole catalogue is still published, so a screen can still name a role it may not hand
     # out - the list it offers is a filter on this answer, not a second list.
     assert "site_admin" in contractor_roles
@@ -294,8 +304,13 @@ async def test_the_catalogue_says_which_roles_this_actor_may_hand_out(test_clien
     admin_view = await test_client.get("/api/v1/auth/roles", headers=admin_headers)
     assert admin_view.status_code == 200
     admin_roles = {role["key"]: role["assignable"] for role in admin_view.json()["roles"]}
-    # Provisioning an administrator belongs to the CLI, never to a screen.
-    assert admin_roles["platform_admin"] is False
+    assert {key for key, ok in admin_roles.items() if ok} == {
+        role for role in ROLES if may_hand_out("platform_admin", role)
+    }
+    # The two the CLI owns, and only those, are absent from every screen's list.
+    from app.core.roles import CLI_ONLY_ROLES
+
+    assert {key for key, ok in admin_roles.items() if not ok} >= set(CLI_ONLY_ROLES)
     assert admin_roles["viewer"] is True
     assert admin_roles["site_admin"] is True
 

@@ -329,15 +329,34 @@ def level(role: str) -> int:
 # administers contractors: the client's own staff, and the roles above them, are not its to
 # create, even where the level ordering would allow it.
 ASSIGNABLE_ROLES: dict[str, frozenset[str]] = {
-    CONTRACTOR_ADMIN: frozenset({CONTRACTOR_USER, SERVICE_ACCOUNT}),
+    CONTRACTOR_ADMIN: frozenset({CONTRACTOR_USER}),
 }
+
+# Roles no screen may hand out, whatever the actor's seniority. A platform administrator is
+# provisioned by the CLI; a service account cannot sign in at all (the login route refuses it by
+# design), so an account issued from a screen with that role is a login nobody can use. Both come
+# from `python -m app.cli create --role ...`. Adding one here removes it from every screen at
+# once, and the API refuses it too, because `may_assign` reads the same set.
+CLI_ONLY_ROLES: frozenset[str] = frozenset({PLATFORM_ADMIN, SERVICE_ACCOUNT})
+
+
+def may_hand_out(actor_role: str | None, target_role: str) -> bool:
+    """What a screen may offer: never a CLI-only role, otherwise whatever the actor may assign.
+
+    One function, so the catalogue and the route cannot disagree about a role the console
+    offers and the API refuses - the disagreement that put a service account in a create form.
+    """
+    target = normalise_role(target_role)
+    if not target or target in CLI_ONLY_ROLES:
+        return False
+    return actor_role is None or may_assign(actor_role, target)
 
 
 def may_assign(actor_role: str, target_role: str) -> bool:
     """Whether this account may create, or promote another account to, target_role."""
     actor = normalise_role(actor_role)
     target = normalise_role(target_role)
-    if not actor or not target:
+    if not actor or not target or target in CLI_ONLY_ROLES:
         return False
     allowed = ASSIGNABLE_ROLES.get(actor)
     if allowed is not None and target not in allowed:

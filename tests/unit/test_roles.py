@@ -196,9 +196,12 @@ async def test_the_server_names_every_role_and_says_which_may_be_assigned(test_c
     assert [row["key"] for row in body["roles"]] == list(ROLES)
     for row in body["roles"]:
         assert row["label_ar"] == ROLE_LABELS[row["key"]]
-    # Provisioning an administrator is the CLI's job, so no screen offers it.
+    # The rule, not a remembered list: the catalogue offers exactly what a screen may hand out
+    # for this actor. A catalogue change (a role becoming CLI-only, say) needs no edit here.
+    from app.core.roles import may_hand_out
+
     assert [row["key"] for row in body["roles"] if row["assignable"]] == [
-        role for role in ROLES if role != roles.PLATFORM_ADMIN
+        role for role in ROLES if may_hand_out(roles.PLATFORM_ADMIN, role)
     ]
 
 
