@@ -83,7 +83,7 @@ export default function App({ user }: { user: MeResponse }) {
   const canViewRecord = canDo(user, "view_violations")
   const cameras = useCameras(canViewLive)
   const sites = useSites()
-  const system = useSystem()
+  const system = useSystem(canDo(user, "view_model_identity"))
   const health = useHealth()
   const stats = useDashboard(range, site ? Number(site) : undefined, canViewRecord)
   const refresh = useRefresh()

@@ -28,8 +28,11 @@ export function useCameras(enabled = true) {
 export function useSites() {
   return useQuery({ queryKey: ["sites"], queryFn: getSites })
 }
-export function useSystem() {
-  return useQuery({ queryKey: ["system"], queryFn: getSystemMeta, staleTime: 60_000 })
+export function useSystem(enabled = true) {
+  // The installation's own model identity is a capability, so a role without it asks nothing:
+  // otherwise every screen load made a request the server answers with 403, twice, in the
+  // network panel of a role that was never going to read the answer.
+  return useQuery({ queryKey: ["system"], queryFn: getSystemMeta, staleTime: 60_000, enabled })
 }
 export function useHealth() {
   return useQuery({
