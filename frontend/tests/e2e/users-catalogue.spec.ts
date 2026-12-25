@@ -65,21 +65,27 @@ test("the server serves the catalogue, and the screen shows the names it serves"
   const site = sites.find((entry) => entry.id === me.site_id) ?? sites[0]
   expect(site).toBeTruthy()
 
+  // A plain alphanumeric name: the API's pattern allows dots, but a fixture name made only of
+  // letters and digits cannot be the reason a row goes missing.
+  const wanted = `catalogueRole${stamp}`
   const madeAccount = await page.request.post("/api/v1/auth/users", {
-    data: { username: `catalogue.role.${stamp}`, role: "viewer", site_id: site.id },
+    data: { username: wanted, role: "viewer", site_id: site.id },
     headers,
   })
   expect(madeAccount.status()).toBe(201)
-  const username = ((await madeAccount.json()) as { username: string }).username
-  const created = (
-    (await (await page.request.get("/api/v1/auth/users")).json()) as {
-      id: number
-      username: string
-      role: string
-    }[]
-  ).find((user) => user.username === username)
-  expect(created).toBeTruthy()
-
+  const listed = (await (await page.request.get("/api/v1/auth/users")).json()) as {
+    id: number
+    username: string
+    role: string
+  }[]
+  const created = listed.find((user) => user.username === wanted)
+  // The message carries the list, so a creation that did not take is named here instead of
+  // showing up as a control that never appears.
+  expect(
+    created,
+    `the account ${wanted} is not in the users list: ${listed.map((user) => user.username).join(", ")}`,
+  ).toBeTruthy()
+  const username = created?.username ?? wanted
   // Whatever the catalogue says is assignable, as long as it is a change: the spec does not need
   // to know which roles those are.
   const target = roles.find((role) => role.assignable && role.key !== created?.role)
@@ -102,7 +108,11 @@ test("the server serves the catalogue, and the screen shows the names it serves"
   }
 
   await page.goto("/#users")
-  await page.getByLabel(`دور ${username}`).selectOption(target?.key as string)
+  const row = page.getByLabel(`دور ${username}`)
+  await expect(row, `the users table offers no role control for ${username}`).toBeVisible({
+    timeout: 15000,
+  })
+  await row.selectOption(target?.key as string)
   const dialog = page.getByRole("dialog")
   await expect(dialog).toContainText(target?.label_ar as string)
   await dialog.getByRole("button", { name: "تأكيد تغيير الدور" }).click()

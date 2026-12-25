@@ -184,6 +184,14 @@ export function userErrorMessage(error: unknown): string {
     // The server answers these two in English; the person reading this screen should not see it.
     if (status === 401)
       return "انتهت الجلسة أو لم تعد صالحة. سجّل الدخول من جديد؛ لم يتغيّر أي حساب."
+    // A 403 is not always about permission. The server checks the double-submit token before
+    // it looks at who is asking, so a page whose session has gone is refused with a CSRF
+    // message - and telling an administrator "this needs an admin account" sends them to ask
+    // for a permission they already hold.
+    if (status === 403 && /csrf/i.test(detail))
+      return "انتهت الجلسة أو صلاحية الصفحة: لم يعد الطلب يحمل ما يثبت أنه من هذه الجلسة. أعد تحميل الصفحة، وسجّل الدخول من جديد إن طُلب منك."
+    if (status === 403 && /origin/i.test(detail))
+      return "رُفض الطلب لأن مصدره غير موثوق. أعد تحميل الصفحة ثم أعد المحاولة."
     if (status === 403) return "هذه العملية تحتاج حساب مدير نظام."
     if (status === 409) return "تعارض مع حالة الحساب الحالية؛ حدّث القائمة ثم أعد المحاولة."
     if (status === 422) {

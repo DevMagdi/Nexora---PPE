@@ -179,6 +179,10 @@ test("a real 401 mid-action reads in Arabic and never looks like success", async
   await openUsers(page)
   // Drop this context's cookies only: the real server then answers 401 for the change,
   // and the session other tests share stays valid.
+  // Clearing the cookies removes the double-submit token with the session, and the server
+  // checks that token before it looks at who is asking: the refusal is a CSRF 403, not a 401.
+  // What the screen must not say is "this needs an admin account" - the account is an admin,
+  // which the test above proves by reaching the server's own policy refusal.
   await page.context().clearCookies()
   await page.getByLabel("دور line.supervisor").selectOption("viewer")
   await page.getByRole("dialog").getByRole("button", { name: "تأكيد تغيير الدور" }).click()

@@ -302,6 +302,16 @@ describe("account errors speak Arabic", () => {
     expect(userErrorMessage(siteValidation)).toContain("رفض الموقع")
   })
 
+  it("blames the session, not the account, when the server refuses the request token", () => {
+    // The token is checked before the server looks at who is asking, so a page whose session has
+    // gone is refused with a 403. Telling an administrator they need an admin account is wrong.
+    const refused = httpError(403, "CSRF token missing or invalid")
+    expect(userErrorMessage(refused)).toContain("انتهت الجلسة")
+    expect(userErrorMessage(refused)).not.toContain("مدير نظام")
+    // A real permission refusal still says so.
+    expect(userErrorMessage(httpError(403, "You do not have permission"))).toContain("مدير نظام")
+  })
+
   it("says a role that needs a site needs one, instead of repeating the server's English", () => {
     const refused = httpError(422, "A contractor account must be confined to one site")
     expect(userErrorMessage(refused)).toContain("هذا الدور يحتاج موقعًا")
