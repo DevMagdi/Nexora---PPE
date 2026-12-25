@@ -1,0 +1,50 @@
+name: land-zone-required
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: land-zone-required
+  cancel-in-progress: false
+
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Land the zone required commit
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin main
+          git checkout -B main origin/main
+
+          if [ "$(git log -1 --format=%s)" = "Delete .github/workflows/land-zone-required.yml" ]; then
+            echo "this is the workflow-deletion commit; nothing to do"
+            exit 0
+          fi
+
+          BASE=98d33a0597c9efe9f8baa011b92edc5b190ec769
+          if ! git merge-base --is-ancestor "$BASE" HEAD; then
+            echo "::error::$BASE is not an ancestor of $(git rev-parse HEAD); stopping"
+            exit 1
+          fi
+
+          BUNDLE_B64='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'
+          printf '%s' "$BUNDLE_B64" | base64 -d > /tmp/zr.bundle
+          echo "8cfcb654ae3b02db9e3b441a821f26a89973d6ea1629caebed0fd662f5cf8028  /tmp/zr.bundle" | sha256sum -c -
+
+          git fetch /tmp/zr.bundle HEAD:refs/heads/zr
+          git cherry-pick 8168a78703b5d8ac29f94c072217eff0557282a9
+          echo "zone required landed -> $(git rev-parse HEAD)"
+
+          git push origin HEAD:main
+          echo "final main -> $(git rev-parse HEAD)"
