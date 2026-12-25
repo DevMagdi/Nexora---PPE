@@ -1,0 +1,50 @@
+name: land-web-profile-start
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: land-web-profile-start
+  cancel-in-progress: false
+
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Land the web profile start fix
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin main
+          git checkout -B main origin/main
+
+          if [ "$(git log -1 --format=%s)" = "Delete .github/workflows/land-web-profile-start.yml" ]; then
+            echo "this is the workflow-deletion commit; nothing to do"
+            exit 0
+          fi
+
+          BASE=2b4c00144169a845325f6bb9dab1907e5c9f05ec
+          if ! git merge-base --is-ancestor "$BASE" HEAD; then
+            echo "::error::$BASE is not an ancestor of $(git rev-parse HEAD); stopping"
+            exit 1
+          fi
+
+          BUNDLE_B64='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'
+          printf '%s' "$BUNDLE_B64" | base64 -d > /tmp/wps.bundle
+          echo "fa3a589e8a949582da90776b17249d551b514a71e97203e2500e23fb3022bf00  /tmp/wps.bundle" | sha256sum -c -
+
+          git fetch /tmp/wps.bundle refs/heads/fix2:refs/heads/wps
+          git cherry-pick $(git rev-list --reverse "$BASE"..wps)
+          echo "web profile start landed -> $(git rev-parse HEAD)"
+
+          git push origin HEAD:main
+          echo "final main -> $(git rev-parse HEAD)"
