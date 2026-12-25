@@ -84,11 +84,20 @@ def _nms_per_class(
     """
     import cv2
 
+    # cv2.dnn.NMSBoxes takes (x, y, width, height), not corners. Handing it corners made
+    # every box's width and height the far corner's coordinate, so a box away from the origin
+    # covered a far larger rectangle than it should and suppressed neighbours of its own class
+    # that do not actually overlap it. Two helmet boxes 33% overlapped were read as 79%
+    # overlapped and one of them was dropped.
+    widths = xyxy[:, 2] - xyxy[:, 0]
+    heights = xyxy[:, 3] - xyxy[:, 1]
+    xywh = np.stack([xyxy[:, 0], xyxy[:, 1], widths, heights], axis=1)
+
     kept: list[int] = []
     for class_id in np.unique(class_ids):
         subset = np.flatnonzero(class_ids == class_id)
         for picked in cv2.dnn.NMSBoxes(
-            xyxy[subset].tolist(), confidences[subset].tolist(), confidence, iou_threshold
+            xywh[subset].tolist(), confidences[subset].tolist(), confidence, iou_threshold
         ):
             kept.append(int(subset[int(picked)]))
     kept.sort(key=lambda index: -float(confidences[index]))

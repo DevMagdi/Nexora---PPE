@@ -121,6 +121,26 @@ def test_decode_applies_nms_per_class_only() -> None:
     assert names == ["helmet", "no-helmet"]
 
 
+def test_nms_measures_the_boxes_it_is_given() -> None:
+    """NMS must compare corners, not corners-as-sizes.
+
+    Two helmet boxes 33% overlapped, well under the 0.45 threshold: both are real people and
+    both must survive. Fed to OpenCV as if the far corner's coordinate were the box's width
+    and height, the same pair reads as 79% overlapped and one of them is suppressed.
+    """
+    output = _empty_output(anchors=2)
+    output[0, :4, 0] = [300, 300, 80, 80]
+    output[0, 4 + 2, 0] = 0.90
+    output[0, :4, 1] = [340, 300, 80, 80]
+    output[0, 4 + 2, 1] = 0.85
+
+    rows = decode(output, TRAINED_ORDER, 0.45, 1.0, 0, 0, 640, 640)
+
+    assert [name for _, name, _, _, _, _, _ in rows] == ["helmet", "helmet"]
+    boxes = sorted((x1, y1, x2, y2) for _, _, _, x1, y1, x2, y2 in rows)
+    assert boxes == [(260, 260, 340, 340), (300, 260, 380, 340)]
+
+
 def test_backend_selection_follows_the_suffix_and_can_be_pinned(monkeypatch) -> None:
     monkeypatch.setattr(settings, "PPE_MODEL_BACKEND", "auto")
     assert PPEDetector._select_backend(Path("/models/best_int8.onnx")) == "onnx"
