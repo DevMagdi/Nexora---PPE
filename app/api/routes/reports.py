@@ -17,8 +17,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import get_current_user, require_capability
 from app.core.rate_limit import enforce_heavy_limit, get_client_ip
+from app.core.roles import requires_zone
 from app.db.audit import hash_identifier, record_read_event
-from app.db.models import Camera, CameraHealthEvent, Site, User, Violation
+from app.db.models import Camera, CameraHealthEvent, CameraZone, Site, User, Violation
 from app.db.session import get_db
 from app.reports.head_states import head_state_rows, head_state_window
 from app.reports.shift import (
@@ -46,6 +47,19 @@ async def _scoped_site(site_id: int, db: AsyncSession, user: User) -> Site:
     from app.api.deps import require_scoped_site
 
     return await require_scoped_site(site_id, db, user)
+
+
+def _zone_scope(query, user):
+    """The zone rule, applied to a report the same way the queue applies it.
+
+    A zone-confined officer holds ``view_reports`` and read the whole plant in the shift report
+    while their queue showed three rows - the same defect as the queue, in the one place the
+    rule never reached. The rule itself is not re-implemented here: it is ``apply_zone_scope``
+    from deps, which is what the list, the queue, the counts and the evidence route call.
+    """
+    from app.api.deps import apply_zone_scope
+
+    return apply_zone_scope(query, user, Violation.zone)
 
 
 def _csv_safe(value):
@@ -93,24 +107,28 @@ async def shift_report(
     start_utc = start.astimezone(UTC).replace(tzinfo=None)
     end_utc = end.astimezone(UTC).replace(tzinfo=None)
 
-    cameras = (
-        await db.execute(select(Camera.id, Camera.name).where(Camera.site_id == site.id))
-    ).all()
+    camera_query = select(Camera.id, Camera.name).where(Camera.site_id == site.id)
+    if requires_zone(user.role):
+        # The cameras this account's zone actually covers, from the zones drawn on them. A
+        # report that names every camera at the plant is the same leak in a different column.
+        zone = (user.zone or "").strip()
+        camera_query = camera_query.join(CameraZone, CameraZone.camera_id == Camera.id).where(
+            CameraZone.name == zone
+        )
+    cameras = (await db.execute(camera_query)).all()
     camera_names = {row[0]: row[1] for row in cameras}
 
-    rows = (
-        (
-            await db.execute(
-                select(Violation)
-                .join(Camera, Camera.id == Violation.camera_id)
-                .where(
-                    Camera.site_id == site.id,
-                    Violation.timestamp >= start_utc,
-                    Violation.timestamp < end_utc,
-                )
-                .order_by(Violation.timestamp)
-            )
+    row_query = (
+        select(Violation)
+        .join(Camera, Camera.id == Violation.camera_id)
+        .where(
+            Camera.site_id == site.id,
+            Violation.timestamp >= start_utc,
+            Violation.timestamp < end_utc,
         )
+    )
+    rows = (
+        (await db.execute(_zone_scope(row_query, user).order_by(Violation.timestamp)))
         .scalars()
         .all()
     )
@@ -231,9 +249,15 @@ async def export_head_states(
     start, end = shift_window(shift, day)
     start_utc = start.astimezone(UTC).replace(tzinfo=None)
     end_utc = end.astimezone(UTC).replace(tzinfo=None)
-    cameras = (
-        await db.execute(select(Camera.id, Camera.name).where(Camera.site_id == site.id))
-    ).all()
+    # The same zone rule as the shift report: an export is the report leaving the building, and
+    # it covered every camera at the plant for an account confined to one zone.
+    camera_query = select(Camera.id, Camera.name).where(Camera.site_id == site.id)
+    if requires_zone(user.role):
+        zone = (user.zone or "").strip()
+        camera_query = camera_query.join(CameraZone, CameraZone.camera_id == Camera.id).where(
+            CameraZone.name == zone
+        )
+    cameras = (await db.execute(camera_query)).all()
     names = {row[0]: row[1] for row in cameras}
     rows = await head_state_rows(db, list(names), start_utc, end_utc)
 
