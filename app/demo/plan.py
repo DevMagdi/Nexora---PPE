@@ -152,6 +152,23 @@ class PlannedHealthEvent:
 
 
 @dataclass(frozen=True)
+class DemoAccount:
+    """A login the demo ships with, so a fresh installation is walkable without hand edits.
+
+    ``zone_from_camera`` names a camera whose first work zone becomes the account's zone. The
+    name must be a real zone on that site: an account confined to a zone that does not exist
+    passes "has a zone" and still sees nothing, which is the failure that made two violations
+    invisible tonight.
+    """
+
+    username: str
+    role: str
+    site_index: int | None = None
+    zone_from_camera: int | None = None
+    portfolio: str | None = None
+
+
+@dataclass(frozen=True)
 class DemoPlan:
     anchor: datetime  # naive UTC
     sites: tuple[DemoSite, ...]
@@ -365,6 +382,53 @@ DEMO_CAMERAS: tuple[DemoCamera, ...] = (
 
 DEMO_SITE_NAMES: tuple[str, ...] = tuple(site.name for site in DEMO_SITES)
 DEMO_CAMERA_NAMES: tuple[str, ...] = tuple(camera.name for camera in DEMO_CAMERAS)
+
+# The logins a fresh installation ships with, so the demo can be walked end to end without
+# anyone typing a zone name by hand. One per role that can be scoped without inventing a
+# portfolio or a contractor contract: those two need a real assignment, and the seed says so
+# rather than making one up.
+DEMO_ACCOUNTS: tuple[DemoAccount, ...] = (
+    DemoAccount(username="demo-platform_admin", role="platform_admin"),
+    DemoAccount(username="demo-site_admin", role="site_admin", site_index=0),
+    DemoAccount(username="demo-hse_manager", role="hse_manager", site_index=0),
+    # The two zone-confined accounts take their zone from a camera that really has one.
+    DemoAccount(
+        username="demo-hse_officer",
+        role="hse_officer",
+        site_index=0,
+        zone_from_camera=0,
+    ),
+    DemoAccount(
+        username="demo-site_supervisor",
+        role="site_supervisor",
+        site_index=0,
+        zone_from_camera=0,
+    ),
+    DemoAccount(username="demo-viewer", role="viewer", site_index=0),
+    DemoAccount(username="demo-auditor", role="auditor", site_index=0),
+)
+
+
+def account_zone(account: DemoAccount) -> str | None:
+    """The zone this account is confined to, or None.
+
+    Read from the plan's own cameras so the name is a zone that exists. A zone-confined
+    account pointed at a name no camera carries is the bug that made two violations invisible
+    tonight: it passes every "has a zone" check and sees an empty screen.
+    """
+    if account.zone_from_camera is None:
+        return None
+    camera = DEMO_CAMERAS[account.zone_from_camera]
+    if account.site_index is not None and camera.site_index != account.site_index:
+        raise ValueError(
+            f"{account.username}: zone comes from a camera on site {camera.site_index}, "
+            f"but the account is scoped to site {account.site_index}"
+        )
+    for zone in camera.zones:
+        if zone.kind == "work":
+            return zone.name
+    raise ValueError(f"{account.username}: camera {camera.name} has no work zone to scope to")
+
 
 
 # ----------------------------------------------------------------------
@@ -696,6 +760,7 @@ def build_plan(anchor: datetime | None = None) -> DemoPlan:
 __all__ = [
     "DEMO_COMPANY",
     "DEMO_TENANT",
+    "DEMO_ACCOUNTS",
     "DEMO_CAMERAS",
     "DEMO_CAMERA_NAMES",
     "DEMO_MARKER",
@@ -706,10 +771,12 @@ __all__ = [
     "EVIDENCE_PREFIX",
     "LOCATION_MARKER_SUFFIX",
     "SITE_MARKER_SUFFIX",
+    "DemoAccount",
     "DemoCamera",
     "DemoPlan",
     "DemoSite",
     "DemoZone",
+    "account_zone",
     "DeclaredOutage",
     "PlannedHealthEvent",
     "PlannedViolation",

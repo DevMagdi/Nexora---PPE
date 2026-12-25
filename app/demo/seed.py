@@ -13,19 +13,22 @@ two: the previous demo rows are removed by the marker this seed puts on every na
 then the new ones are inserted. With a pinned anchor the second run produces the same values
 as the first.
 
-Nothing here touches accounts. The bootstrap administrator, and any account an operator
-creates later, is left alone.
+Accounts: the demo logins are written only when `DEMO_ACCOUNT_PASSWORD` is set, and only the
+`demo-` ones. Any other account - the bootstrap administrator, an operator's own - is left
+alone, and the seed never deletes one it did not name.
 """
 
 from __future__ import annotations
 
 import contextlib
+import os
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
 from sqlalchemy import delete, select
 
+from app.core.auth import hash_password
 from app.core.config import settings
 from app.db.audit import add_audit_event
 from app.db.models import (
@@ -35,17 +38,20 @@ from app.db.models import (
     CameraHealthEvent,
     CameraZone,
     Site,
+    User,
     Violation,
 )
 from app.db.session import AsyncSessionLocal
 from app.demo.evidence import card_path, render_evidence_card
 from app.demo.plan import (
+    DEMO_ACCOUNTS,
     DEMO_CAMERA_NAMES,
     DEMO_SEED_VERSION,
     DEMO_SITE_NAMES,
     DEMO_TENANT,
     EVIDENCE_PREFIX,
     DemoPlan,
+    account_zone,
     build_plan,
     current_shift,
 )
@@ -79,6 +85,7 @@ class DemoSeedResult:
     shift_key: str
     shift_label: str
     day: date
+    accounts: int = 0  # demo logins written; 0 when DEMO_ACCOUNT_PASSWORD is unset
 
 
 @dataclass(frozen=True)
@@ -211,6 +218,64 @@ async def _refuse_if_tenant_data(db) -> None:
         )
 
 
+DEMO_ACCOUNT_PREFIX = "demo-"
+# The password is never written into the repository. The seed takes it from the environment,
+# and refuses to invent one: a demo login with a committed default password is a real
+# credential on a host that may be reachable.
+DEMO_PASSWORD_ENV = "DEMO_ACCOUNT_PASSWORD"
+
+
+async def _seed_accounts(db, plan: DemoPlan) -> int:
+    """Write or correct the demo logins, one per username. Running twice changes nothing twice."""
+    password = os.environ.get(DEMO_PASSWORD_ENV)
+    if not password:
+        # Coherent demo, no logins: the data is what the tests and the console need. The
+        # accounts are opt-in because they need a password that is not in this file.
+        return 0
+
+    written = 0
+    for definition in DEMO_ACCOUNTS:
+        zone = account_zone(definition)
+        site_id = None
+        if definition.site_index is not None:
+            site = (
+                await db.execute(
+                    select(Site).where(Site.name == plan.sites[definition.site_index].name)
+                )
+            ).scalar_one()
+            site_id = site.id
+        wanted = {
+            "role": definition.role,
+            "site_id": site_id,
+            "zone": zone,
+            "portfolio": definition.portfolio,
+            "is_active": True,
+            # A demo login that demands a password change on first use is a demo nobody can
+            # walk through. The account is a demonstration, and the password is not reused.
+            "must_change_password": False,
+        }
+        user = (
+            await db.execute(select(User).where(User.username == definition.username))
+        ).scalar_one_or_none()
+        if user is None:
+            user = User(username=definition.username, password_hash=hash_password(password))
+            db.add(user)
+            for field, value in wanted.items():
+                setattr(user, field, value)
+        else:
+            # Correct, do not duplicate: an existing demo account whose zone was cleared by
+            # hand or whose role drifted is put back to what the plan says.
+            for field, value in wanted.items():
+                setattr(user, field, value)
+            # A locked-out demo account is a broken demo. The seed clears the lock, and only
+            # the lock: the password the operator set is left alone.
+            user.failed_login_attempts = 0
+            user.locked_until = None
+        written += 1
+    await db.flush()
+    return written
+
+
 async def _delete_demo_rows(db, frames: Path) -> tuple[int, int, int, int, int, int]:
     """Remove the previous demo dataset, returning what was removed."""
     sites, cameras = await _find_demo_rows(db)
@@ -221,6 +286,9 @@ async def _delete_demo_rows(db, frames: Path) -> tuple[int, int, int, int, int, 
     removed_health = 0
     removed_zones = 0
     removed_alerts = 0
+    # The demo logins go with the demo data. Usernames are unique, so a rerun that left them
+    # behind would collide on the second run.
+    await db.execute(delete(User).where(User.username.startswith(DEMO_ACCOUNT_PREFIX)))
 
     if camera_ids:
         frames_rows = (
@@ -378,6 +446,8 @@ async def seed_demo(
                     )
                     zones += 1
 
+            accounts = await _seed_accounts(db, plan)
+
             violations: list[Violation] = []
             evidence_files = 0
             sequence = 0
@@ -496,6 +566,7 @@ async def seed_demo(
         camera_names=tuple(camera.name for camera in plan.cameras),
         shift_key=shift_key,
         shift_label=SHIFTS[shift_key].label,
+        accounts=accounts,
         day=day,
     )
 
