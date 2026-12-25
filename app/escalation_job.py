@@ -223,6 +223,11 @@ async def _sweep(session, *, moment: datetime) -> list[dict]:
         # The fill above runs first and flushes, so every row in scope now has a due time; a row
         # that still has none is not a row this sweep can judge.
         Violation.escalated_at.is_(None),
+        # Acknowledged rows are not escalated: a human has taken the incident, and moving it
+        # away from them is not escalation, it is interference. A row somebody took and did not
+        # finish is a different failure, and it is surfaced as its own condition rather than by
+        # reassigning the row out from under them.
+        Violation.acknowledged_at.is_(None),
         Violation.due_at.is_not(None),
         Violation.due_at < moment,
     )

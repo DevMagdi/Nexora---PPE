@@ -89,6 +89,17 @@ async def dashboard(
             select(func.count(Violation.id)).where(*scope_filters, stranded_condition(now))
         )
     ).scalar_one()
+    acknowledged_overdue_count = (
+        await db.execute(
+            select(func.count(Violation.id)).where(
+                *scope_filters,
+                Violation.resolved_at.is_(None),
+                Violation.acknowledged_at.is_not(None),
+                Violation.due_at.is_not(None),
+                Violation.due_at < now,
+            )
+        )
+    ).scalar_one()
     blocked_count = (
         await db.execute(
             select(func.count(Violation.id))
@@ -151,6 +162,8 @@ async def dashboard(
         # Owed an escalation with nobody above to take it: a site that needs an account in an
         # empty role, not a queue anybody can work.
         "blocked_events": blocked_count,
+        # Taken by a person, still open, past its due time: not a queue problem, a follow-up.
+        "acknowledged_overdue_events": acknowledged_overdue_count,
         "total_cameras": len(camera_ids),
         "running_cameras": len(live),
         "sites": (

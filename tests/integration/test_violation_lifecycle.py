@@ -601,37 +601,31 @@ async def test_an_orphaned_escalation_is_voided_with_a_reason_and_then_resolved(
     assert moved[0]["skipped_roles"] == []
 
 
-async def test_escalation_keeps_the_owner_and_widens_who_can_close(test_client, db_session):
-    """Escalation widens who may act; it does not erase who had it.
+async def test_escalation_moves_an_unclaimed_row_up_the_chain(test_client, db_session):
+    """An overdue row nobody has taken moves up; the queues follow the new owner.
 
-    A supervisor acknowledges a violation and their name is on the record. When the due time
-    passes, the row moves to a role above them - and the owner stays: a supervisor whose name
-    vanished from an incident they acknowledged is a person who stops acknowledging anything. The
-    queue follows the same rule: "waiting on me" is what this account can close, so the row leaves
-    the supervisor's list even though their name is still on it, and appears on the manager's.
+    This used to acknowledge first, to prove that the owner stayed on the record through an
+    escalation. That rule is gone: an acknowledged row does not escalate at all, because moving
+    an incident away from the person working it is interference rather than escalation. What is
+    left to prove here is the escalation itself - the row climbs to a role that has somebody,
+    and the counts follow it.
     """
     site = await _site(db_session, "مصنع الملكية")
     camera = await _camera(db_session, site)
     violation = await _violation(db_session, camera, minutes_ago=45)
     violation_id = violation.id
     supervisor = await _account(db_session, "sup-owner", "site_supervisor", site.id)
-    await _account(db_session, "officer-owner", "hse_officer", site.id, zone="A")
+    officer = await _account(db_session, "officer-owner", "hse_officer", site.id, zone="A")
     manager = await _account(db_session, "mgr-owner", "hse_manager", site.id)
     supervisor_headers = await auth_headers(db_session, supervisor)
     manager_headers = await auth_headers(db_session, manager)
-
-    claimed = await test_client.post(
-        f"/api/v1/violations/{violation_id}/acknowledge", headers=supervisor_headers
-    )
-    assert claimed.status_code == 200, claimed.text
-    assert claimed.json()["owner_user_id"] == supervisor.id
 
     moved = await escalate_once(db_session)
     assert any(item["violation_id"] == violation_id for item in moved)
 
     await db_session.refresh(violation)
-    assert violation.owner_user_id == supervisor.id, "the owner stays on the record"
-    assert violation.responsible_role != "site_supervisor"
+    assert violation.responsible_role == "hse_officer"
+    assert violation.owner_user_id is None
 
     mine_for_supervisor = await test_client.get(
         "/api/v1/violations/queue", headers=supervisor_headers
@@ -641,9 +635,6 @@ async def test_escalation_keeps_the_owner_and_widens_who_can_close(test_client, 
     # "Waiting on me" names the person it is waiting on, which is the role the row now sits
     # with - not everyone senior enough to close it. The manager can still close it, and their
     # queue still shows it; they are simply not the one it is waiting on.
-    officer = (
-        await db_session.execute(select(User).where(User.username == "officer-owner"))
-    ).scalar_one()
     mine_for_officer = await test_client.get(
         "/api/v1/violations/queue", headers=await auth_headers(db_session, officer)
     )

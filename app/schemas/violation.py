@@ -111,3 +111,5 @@ class ViolationQueueResponse(BaseModel):
     # Past due with nobody above them: the escalation has nowhere to go, which is a
     # configuration error at the site rather than anybody's queue.
     blocked: list[ViolationResponse] = []
+    # Acknowledged, still open, past due: somebody took it and is not finishing it.
+    acknowledged_overdue: list[ViolationResponse] = []

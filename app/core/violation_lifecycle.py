@@ -189,8 +189,18 @@ def starting_role() -> str:
     return STARTING_ROLE
 
 
-def may_close(role: str | None, responsible_role: str | None) -> bool:
+def may_close(
+    role: str | None,
+    responsible_role: str | None,
+    *,
+    owner_user_id: int | None = None,
+    user_id: int | None = None,
+) -> bool:
     """Whether this account's role is at or above the role the violation now belongs to.
+
+    The named owner can always close their own row. Acknowledging is a person taking an
+    incident; the record then carries their name as its owner, and an account that may not
+    close what it owns is a record naming an owner who may not act.
 
     Escalation changes ownership, and an ownership change that anybody can undo by closing the
     row anyway is decoration. A supervisor can close their own queue; once the item has moved
@@ -198,6 +208,8 @@ def may_close(role: str | None, responsible_role: str | None) -> bool:
     (``resolve_violations``) is separate and still applies: this answers "is it yours now",
     not "are you allowed to close things".
     """
+    if user_id is not None and owner_user_id is not None and owner_user_id == user_id:
+        return True
     owner = normalise_role(responsible_role) or STARTING_ROLE
     return level(role) >= level(owner)
 

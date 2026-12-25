@@ -169,6 +169,7 @@ def _to_response(
     *,
     now: datetime | None = None,
     viewer_role: str | None = None,
+    viewer_id: int | None = None,
 ) -> ViolationResponse:
     names = names or {}
     moment = now or utc_now()
@@ -190,7 +191,13 @@ def _to_response(
             # Both halves of the same question, and both from the server: the capability the route
             # checks first, then the ownership rule it checks second. An auditor reads everything
             # and closes nothing; a supervisor closes what has not climbed past them.
-            can(viewer_role, "resolve_violations") and may_close(viewer_role, responsible_role)
+            can(viewer_role, "resolve_violations")
+            and may_close(
+                viewer_role,
+                responsible_role,
+                owner_user_id=v.owner_user_id,
+                user_id=viewer_id,
+            )
             if viewer_role is not None
             else None
         ),
@@ -302,7 +309,10 @@ async def list_violations(
         total=total,
         page=page,
         page_size=page_size,
-        items=[_to_response(v, names, now=moment, viewer_role=user.role) for v in items],
+        items=[
+            _to_response(v, names, now=moment, viewer_role=user.role, viewer_id=user.id)
+            for v in items
+        ],
     )
 
 
@@ -379,6 +389,13 @@ async def _queue_payload(
     # product is exactly the kind of plan that takes minutes without saying why.
     scoped = base.subquery()
     overdue_in_scope = and_(scoped.c.due_at.is_not(None), scoped.c.due_at < now)
+    # Somebody took this and is not finishing it. A different failure from an unowned row that
+    # nobody has picked up, and it is the manager's to chase rather than the sweep's to reassign.
+    acknowledged_overdue_in_scope = and_(
+        scoped.c.acknowledged_at.is_not(None),
+        scoped.c.due_at.is_not(None),
+        scoped.c.due_at < now,
+    )
     unowned_in_scope = func.trim(func.coalesce(scoped.c.responsible_role, "")) == ""
     if can_close:
         mine_in_scope = or_(
@@ -408,6 +425,7 @@ async def _queue_payload(
         _count_of(scoped.c.escalated_at.is_not(None)),
         _count_of(mine_in_scope),
         _count_of(stranded_in_scope),
+        _count_of(acknowledged_overdue_in_scope),
     ).select_from(scoped)
     blocked_in_scope = (
         await db.execute(
@@ -423,6 +441,7 @@ async def _queue_payload(
         "waiting_on_me": int(row[4] or 0),
         "stranded": int(row[5] or 0),
         "blocked": int(blocked_in_scope or 0),
+        "acknowledged_overdue": int(row[6] or 0),
     }
     await stage.done("counts")
 
@@ -445,6 +464,22 @@ async def _queue_payload(
     # the site administrator's configuration problem rather than anybody's queue.
     blocked_rows = list((await db.execute(page(blocked_condition()))).scalars().all())
     await stage.done("blocked")
+    acknowledged_overdue_rows = list(
+        (
+            await db.execute(
+                page(
+                    and_(
+                        Violation.acknowledged_at.is_not(None),
+                        Violation.due_at.is_not(None),
+                        Violation.due_at < now,
+                    )
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await stage.done("acknowledged_overdue")
 
     stranded_rows = list(
         (
@@ -465,17 +500,44 @@ async def _queue_payload(
     )
     await stage.done("stranded")
     names = await _names_for(
-        db, [*overdue_rows, *mine_rows, *open_rows, *stranded_rows, *blocked_rows]
+        db,
+        [
+            *overdue_rows,
+            *mine_rows,
+            *open_rows,
+            *stranded_rows,
+            *blocked_rows,
+            *acknowledged_overdue_rows,
+        ],
     )
     await stage.done("names")
     return ViolationQueueResponse(
         now=now,
         counts=counts,
-        overdue=[_to_response(v, names, now=now, viewer_role=user.role) for v in overdue_rows],
-        waiting_on_me=[_to_response(v, names, now=now, viewer_role=user.role) for v in mine_rows],
-        open=[_to_response(v, names, now=now, viewer_role=user.role) for v in open_rows],
-        stranded=[_to_response(v, names, now=now, viewer_role=user.role) for v in stranded_rows],
-        blocked=[_to_response(v, names, now=now, viewer_role=user.role) for v in blocked_rows],
+        overdue=[
+            _to_response(v, names, now=now, viewer_role=user.role, viewer_id=user.id)
+            for v in overdue_rows
+        ],
+        waiting_on_me=[
+            _to_response(v, names, now=now, viewer_role=user.role, viewer_id=user.id)
+            for v in mine_rows
+        ],
+        open=[
+            _to_response(v, names, now=now, viewer_role=user.role, viewer_id=user.id)
+            for v in open_rows
+        ],
+        stranded=[
+            _to_response(v, names, now=now, viewer_role=user.role, viewer_id=user.id)
+            for v in stranded_rows
+        ],
+        blocked=[
+            _to_response(v, names, now=now, viewer_role=user.role, viewer_id=user.id)
+            for v in blocked_rows
+        ],
+        acknowledged_overdue=[
+            _to_response(v, names, now=now, viewer_role=user.role, viewer_id=user.id)
+            for v in acknowledged_overdue_rows
+        ],
     )
 
 
@@ -634,7 +696,9 @@ async def get_violation(
     user: User = Depends(require_capability("view_violations")),
 ):
     violation = await _get_scoped_violation(violation_id, db, user)
-    return _to_response(violation, await _names_for(db, [violation]), viewer_role=user.role)
+    return _to_response(
+        violation, await _names_for(db, [violation]), viewer_role=user.role, viewer_id=user.id
+    )
 
 
 @router.post("/{violation_id}/acknowledge", response_model=ViolationResponse)
@@ -654,11 +718,21 @@ async def acknowledge_violation(
     violation = await _get_scoped_violation(violation_id, db, user)
     if violation.resolved_at is not None:
         raise HTTPException(status_code=409, detail="This violation is already closed")
-    if not may_close(user.role, violation.responsible_role):
+    if not may_close(
+        user.role,
+        violation.responsible_role,
+        owner_user_id=violation.owner_user_id,
+        user_id=user.id,
+    ):
         raise HTTPException(status_code=403, detail=_ownership_refusal(violation))
     if violation.acknowledged_at is not None:
         if violation.acknowledged_by == user.id:
-            return _to_response(violation, await _names_for(db, [violation]), viewer_role=user.role)
+            return _to_response(
+                violation,
+                await _names_for(db, [violation]),
+                viewer_role=user.role,
+                viewer_id=user.id,
+            )
         raise HTTPException(
             status_code=409,
             detail="Another account has already acknowledged this violation",
@@ -683,7 +757,9 @@ async def acknowledge_violation(
     )
     await db.commit()
     await db.refresh(violation)
-    return _to_response(violation, await _names_for(db, [violation]), viewer_role=user.role)
+    return _to_response(
+        violation, await _names_for(db, [violation]), viewer_role=user.role, viewer_id=user.id
+    )
 
 
 def _ownership_refusal(violation: Violation) -> str:
@@ -714,8 +790,15 @@ async def close_violation(
     if violation.resolved_at is not None:
         # Idempotent on purpose: a retried request, or two supervisors pressing at once, must
         # not move the moment the incident was closed or rewrite what the first one said.
-        return _to_response(violation, await _names_for(db, [violation]), viewer_role=user.role)
-    if not may_close(user.role, violation.responsible_role):
+        return _to_response(
+            violation, await _names_for(db, [violation]), viewer_role=user.role, viewer_id=user.id
+        )
+    if not may_close(
+        user.role,
+        violation.responsible_role,
+        owner_user_id=violation.owner_user_id,
+        user_id=user.id,
+    ):
         raise HTTPException(status_code=403, detail=_ownership_refusal(violation))
 
     before = _lifecycle_state(violation)
@@ -747,4 +830,6 @@ async def close_violation(
     )
     await db.commit()
     await db.refresh(violation)
-    return _to_response(violation, await _names_for(db, [violation]), viewer_role=user.role)
+    return _to_response(
+        violation, await _names_for(db, [violation]), viewer_role=user.role, viewer_id=user.id
+    )
