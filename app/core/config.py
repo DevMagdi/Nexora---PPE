@@ -183,6 +183,10 @@ class Settings(BaseSettings):
     ALERT_QUEUE_MAX: int = Field(default=32, ge=1, le=1000)
     # On shutdown, queued alerts get this long to finish before they are dropped.
     ALERT_SHUTDOWN_DRAIN_SECONDS: float = Field(default=5.0, ge=0, le=60)
+    # A handler that fails is tried again before the alert is recorded as failed: a phone that
+    # was briefly offline is not the same event as a channel that is broken.
+    ALERT_SEND_ATTEMPTS: int = Field(default=2, ge=1, le=10)
+    ALERT_SEND_BACKOFF_SECONDS: float = Field(default=0.2, ge=0, le=30)
     # One CSV export may not exceed this many rows; the API answers with a clear error
     # naming the limit so the caller narrows the range instead of exhausting memory.
     EXPORT_MAX_ROWS: int = Field(default=50_000, ge=1, le=1_000_000)

@@ -82,3 +82,52 @@ async def test_error_handler_does_not_block_others():
 async def test_empty_dispatcher():
     dispatcher = AlertDispatcher([])
     await dispatcher.dispatch(make_violation())
+
+
+class FlakyHandler(AlertHandler):
+    handler_type = "flaky"
+
+    def __init__(self, fail_times: int) -> None:
+        self.calls = 0
+        self.fail_times = fail_times
+
+    async def send(self, violation: ViolationEvent) -> bool:
+        self.calls += 1
+        return self.calls > self.fail_times
+
+
+async def test_a_handler_that_fails_once_is_tried_again():
+    """A phone that was briefly offline is not a broken channel."""
+    flaky = FlakyHandler(fail_times=1)
+    dispatcher = AlertDispatcher([flaky])
+    with patch("app.alerts.dispatcher.record_alert_log", new=AsyncMock()) as mock_log:
+        await dispatcher.dispatch(make_violation())
+
+    assert flaky.calls == 2
+    # One row for the outcome, not one per attempt: the failure panel counts channels, not tries.
+    assert mock_log.await_count == 1
+    assert mock_log.await_args.kwargs["success"] is True
+
+
+async def test_a_handler_that_never_delivers_is_recorded_as_failed():
+    broken = FlakyHandler(fail_times=99)
+    dispatcher = AlertDispatcher([broken])
+    with patch("app.alerts.dispatcher.record_alert_log", new=AsyncMock()) as mock_log:
+        await dispatcher.dispatch(make_violation())
+
+    assert broken.calls > 1
+    assert mock_log.await_count == 1
+    assert mock_log.await_args.kwargs["success"] is False
+    assert mock_log.await_args.kwargs["error_msg"]
+
+
+async def test_one_violation_is_not_sent_twice_by_the_same_handler():
+    """A duplicate enqueue must not ring the supervisor twice for one event."""
+    handler = SuccessHandler()
+    dispatcher = AlertDispatcher([handler])
+    with patch("app.alerts.dispatcher.record_alert_log", new=AsyncMock()) as mock_log:
+        await dispatcher.dispatch(make_violation())
+        await dispatcher.dispatch(make_violation())
+
+    assert handler.called
+    assert mock_log.await_count == 1
