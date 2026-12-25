@@ -1,5 +1,6 @@
 import axios from "axios"
 import { getErrorMessage } from "@/lib/utils"
+import { ZONE_REFUSED_SENTENCE } from "./siteZones"
 import type { PermissionTable, RoleOption, Site } from "@/types"
 
 /**
@@ -186,6 +187,7 @@ export function userErrorMessage(error: unknown): string {
     if (status === 403) return "هذه العملية تحتاج حساب مدير نظام."
     if (status === 409) return "تعارض مع حالة الحساب الحالية؛ حدّث القائمة ثم أعد المحاولة."
     if (status === 422) {
+      if (/zone/i.test(detail)) return ZONE_REFUSED_SENTENCE
       // A role the write schema does not accept yet is the likely cause here: the catalogue
       // can offer a role this build's enum has not learned. The raw validator text is
       // English and names pydantic internals, so it is mapped rather than printed.

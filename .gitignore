@@ -60,6 +60,9 @@ Model/باكب/
 !frontend/src/lib/
 !frontend/src/lib/**
 frontend/node_modules/
+# A worktree can carry node_modules as a symlink; that is a directory to the shell and not to
+# git, so the trailing-slash rule misses it and a bundle would ship the link.
+frontend/node_modules
 frontend/dist/
 frontend/.vite/
 *.tsbuildinfo

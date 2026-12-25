@@ -319,6 +319,12 @@ export interface ViolationQueue {
   overdue: Violation[]
   waiting_on_me: Violation[]
   open: Violation[]
+  /**
+   * Acknowledged, still open, past due: somebody took the violation and is not finishing it.
+   * Absent on a server that does not publish the list yet, and then the screen says nothing
+   * about a case it cannot see.
+   */
+  acknowledged_overdue?: Violation[]
 }
 export interface ViolationListResponse {
   total: number

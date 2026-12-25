@@ -5,6 +5,8 @@ import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import { getViolationQueue } from "@/lib/api"
 import { classLabel, formatDate, formatTime, num } from "@/lib/formatters"
 import { isOverdue, ownerLabel, overdueText, statusLabel, zoneText } from "@/violations/lifecycle"
+// Imported on its own line so a later edit to the list above does not have to carry it.
+import { escalationText } from "@/violations/lifecycle"
 import type { Camera, Violation } from "@/types"
 
 /**
@@ -74,6 +76,7 @@ export default function SupervisorPage({
       note: "لم يعلن أحد مسؤوليته عنها",
     },
   ]
+  const acknowledgedOverdue = data.acknowledged_overdue
   const cameraName = (id: number) =>
     cameras.find((camera) => camera.id === id)?.name ?? `كاميرا ${id}`
 
@@ -128,7 +131,14 @@ export default function SupervisorPage({
                     </span>
                   )}
                 </td>
-                <td className="text-[11px]">{ownerLabel(item)}</td>
+                <td className="text-[11px]">
+                  {ownerLabel(item)}
+                  {escalationText(item) && (
+                    <span className="mt-1 block text-[10px] text-destructive">
+                      {escalationText(item)}
+                    </span>
+                  )}
+                </td>
                 <td>
                   <div className="flex gap-1">
                     <Button
@@ -216,6 +226,24 @@ export default function SupervisorPage({
         )}
         {rows(data.waiting_on_me, "لا شيء بانتظارك", "لا يوجد حدث داخل نطاق دورك لم يُغلق بعد.")}
       </section>
+      {acknowledgedOverdue && (
+        <section className="panel overflow-hidden">
+          <div className="panel-header">
+            <div>
+              <h2>مستلمة ومتأخرة</h2>
+              <p>
+                استلمها أحدهم وما زالت مفتوحة بعد موعدها: مسؤولية معلنة ولم تُنجز. تظهر هنا حتى
+                يراها المدير دون أن يسأل.
+              </p>
+            </div>
+          </div>
+          {rows(
+            acknowledgedOverdue,
+            "لا شيء مستلم ومتأخر",
+            "كل ما استُلم إما أُغلق أو ما زال داخل موعده.",
+          )}
+        </section>
+      )}
       <section className="panel overflow-hidden">
         <div className="panel-header">
           <div>

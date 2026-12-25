@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react"
-import { useMutation, useQuery } from "@tanstack/react-query"
+import { useMutation, useQueries, useQuery } from "@tanstack/react-query"
 import {
   Check,
   ChevronDown,
@@ -14,8 +14,10 @@ import {
 import { Button } from "@/components/ui/button"
 import { Empty, ErrorPanel, InlineError, Loading } from "@/components/Feedback"
 import Modal from "@/components/Modal"
-import { useMe, usePermissionTable, useSites, useUsers } from "@/hooks/useNexora"
-import { createUser, getRoles, resetUserPassword, updateUser } from "@/lib/api"
+import { useCameras, useMe, usePermissionTable, useSites, useUsers } from "@/hooks/useNexora"
+import { createUser, getCameraZones, getRoles, resetUserPassword, updateUser } from "@/lib/api"
+import { canDo } from "@/lib/capabilities"
+import { noZonesSentence, siteZoneNames, type SiteZones } from "./siteZones"
 import { formatDate } from "@/lib/formatters"
 import {
   activationSentence,
@@ -41,7 +43,7 @@ import {
   zoneRequirementKnown,
   zoneSentence,
 } from "./userRoles"
-import type { IssuedAccount, RoleOption, Site, UserAccount } from "@/types"
+import type { CameraZone, IssuedAccount, RoleOption, Site, UserAccount } from "@/types"
 
 /** Every change to an account waits here until an administrator confirms what it does. */
 type Pending =
@@ -153,23 +155,37 @@ function PortfolioField({
  * Shown only for a role the server says needs one, and shown even when it is empty - an empty
  * field that says "لا منطقة" is how the administrator sees the fault and fixes it in place.
  */
-function ZoneField({
+function ZonePicker({
   user,
+  zones,
+  loading,
+  canDrawZones,
+  siteName,
   disabled,
   onSave,
   compact = false,
 }: {
   user: UserAccount
+  zones: SiteZones
+  loading: boolean
+  canDrawZones: boolean
+  siteName: string | null
   disabled: boolean
   onSave: (next: string) => void
-  /** In a table cell the label is carried by the field above it. */
+  /** In a table cell the label is carried by the column and the picker saves on choice. */
   compact?: boolean
 }) {
-  // The saved value is the initial value, and the caller keys this field by it, so a saved
-  // zone replaces the draft without an effect that writes state on every render pass.
-  const [draft, setDraft] = useState(user.zone ?? "")
   const saved = user.zone ?? ""
-  const changed = draft.trim() !== saved.trim() && draft.trim().length > 0
+  if (loading)
+    return (
+      <p className="mt-2 text-[10px] text-muted-foreground">جارٍ قراءة مناطق الموقع من كاميراته…</p>
+    )
+  if (!zones.drawn)
+    return (
+      <div role="status" className="notice mt-2">
+        <p className="text-[11px] leading-relaxed">{noZonesSentence(siteName, canDrawZones)}</p>
+      </div>
+    )
   return (
     <div className={compact ? "mt-2" : ""}>
       {!compact && (
@@ -177,28 +193,27 @@ function ZoneField({
           المنطقة
         </label>
       )}
-      <div className="flex items-center gap-2">
-        <input
-          id={`zone-${user.id}`}
-          aria-label={compact ? `منطقة ${user.username}` : undefined}
-          className={compact ? "field w-40" : "field"}
-          maxLength={80}
-          value={draft}
-          disabled={disabled}
-          spellCheck={false}
-          autoComplete="off"
-          onChange={(event) => setDraft(event.target.value)}
-          placeholder="المنطقة داخل الموقع"
-        />
-        <Button
-          type="button"
-          variant="outline"
-          disabled={!changed || disabled}
-          onClick={() => onSave(draft.trim())}
-        >
-          حفظ
-        </Button>
-      </div>
+      <Choice
+        id={compact ? undefined : `zone-${user.id}`}
+        label={`منطقة ${user.username}`}
+        value={saved}
+        disabled={disabled}
+        className={compact ? "w-44" : ""}
+        onChange={(next) => {
+          if (next && next !== saved) onSave(next)
+        }}
+      >
+        {/* The account's own zone stays visible even if no camera carries it today: the row
+            must not claim the account has none when it has one the site no longer draws. */}
+        {!zones.names.includes(saved) && (
+          <option value={saved}>{saved.trim() || "لا منطقة"}</option>
+        )}
+        {zones.names.map((name: string) => (
+          <option key={name} value={name}>
+            {name}
+          </option>
+        ))}
+      </Choice>
       {!compact && (
         <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
           {saved.trim()
@@ -290,6 +305,29 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   const query = useUsers()
   const wide = useWideLayout()
   const sites = useSites()
+  // A zone is drawn on a camera, so the site's real zone names come from its cameras: the
+  // server refuses a zone no camera carries, and a free-text field could only produce that 422.
+  const cameras = useCameras()
+  const cameraList = cameras.data ?? []
+  const zoneQueries = useQueries({
+    queries: cameraList.map((camera) => ({
+      queryKey: ["camera-zones", camera.id],
+      queryFn: () => getCameraZones(camera.id),
+      staleTime: 60_000,
+    })),
+  })
+  // Built from the query results directly rather than from the camera array, so the map is
+  // stable across renders that do not change the data.
+  const zonesByCamera = useMemo(() => {
+    const found: Record<number, CameraZone[] | undefined> = {}
+    for (const [index, camera] of (cameras.data ?? []).entries()) {
+      found[camera.id] = zoneQueries[index]?.data
+    }
+    return found
+    // The query list is rebuilt each render; its data is what matters here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cameras.data, zoneQueries.map((query) => query.data).join("|")])
+  const zonesLoading = cameras.isPending || zoneQueries.some((query) => query.isPending)
   const me = useMe()
   const roles = useQuery({
     queryKey: ["roles"],
@@ -347,6 +385,12 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
     siteId ?? (chosenRoleNeedsSite && ownSite === null ? (siteList[0]?.id ?? null) : null)
   const zoneKnown = zoneRequirementKnown(catalogue, permissions.data)
   /** Whether the server says this account's role needs a zone. */
+  /** The zones of the site a row belongs to, read from that site's cameras. */
+  const zonesFor = (siteId: number | null) => siteZoneNames(cameraList, zonesByCamera, siteId)
+  const siteNameOf = (siteId: number | null) =>
+    siteList.find((site) => site.id === siteId)?.name ?? null
+  // Zones are drawn on cameras by a role that owns the geometry, not the accounts.
+  const canDrawZones = Boolean(me.data && canDo(me.data, "manage_zones"))
   const needsZone = (user: UserAccount) =>
     roleNeedsZone(user.role, catalogue, permissions.data) === true
   const catalogueIssue = catalogueFallbackReason(roles.error)
@@ -630,9 +674,13 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                 {needsZone(user) && (
                   <div>
                     {canEditAccount(me.data, user) ? (
-                      <ZoneField
+                      <ZonePicker
                         key={`zone-${user.id}-${user.zone ?? ""}`}
                         user={user}
+                        zones={zonesFor(user.site_id ?? null)}
+                        loading={zonesLoading}
+                        canDrawZones={canDrawZones}
+                        siteName={siteNameOf(user.site_id ?? null)}
                         disabled={actionPending}
                         onSave={(next) => {
                           if (next === (user.zone ?? "")) return
@@ -692,7 +740,6 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
               <th scope="col">النطاق</th>
               <th scope="col">المحفظة</th>
               <th scope="col">الحالة</th>
-              <th scope="col">تاريخ الإنشاء</th>
               <th scope="col">الإجراءات</th>
             </tr>
           </thead>
@@ -711,9 +758,11 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                           <span dir="ltr" className="latin break-all text-xs text-foreground">
                             {user.username}
                           </span>
-                          {isSelf && (
-                            <span className="text-[10px] text-muted-foreground">حسابك</span>
-                          )}
+                          {/* The creation date costs a column of its own and buys nothing:
+                              it belongs with the account, not beside it. */}
+                          <span className="text-[10px] text-muted-foreground">
+                            {isSelf ? "حسابك · " : ""}أُنشئ في {formatDate(user.created_at)}
+                          </span>
                         </span>
                       </div>
                     </td>
@@ -755,7 +804,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                             user.site_id === null || user.site_id === undefined ? "" : user.site_id
                           }
                           disabled={actionPending || sites.isPending || sites.isError}
-                          className="w-64"
+                          className="w-56"
                           onChange={(value) => {
                             const next = value === "" ? null : Number(value)
                             const current =
@@ -772,11 +821,23 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                       )}
                       {needsZone(user) &&
                         (canEditAccount(me.data, user) ? (
-                          <p className="mt-2 max-w-44 whitespace-normal text-[10px] leading-relaxed text-muted-foreground">
-                            المنطقة: {user.zone?.trim() || "لا منطقة"}
-                          </p>
+                          <ZonePicker
+                            key={`zone-${user.id}-${user.zone ?? ""}`}
+                            compact
+                            user={user}
+                            zones={zonesFor(user.site_id ?? null)}
+                            loading={zonesLoading}
+                            canDrawZones={canDrawZones}
+                            siteName={siteNameOf(user.site_id ?? null)}
+                            disabled={actionPending}
+                            onSave={(next) => {
+                              if (next === (user.zone ?? "")) return
+                              change.reset()
+                              setPending({ kind: "zone", user, next })
+                            }}
+                          />
                         ) : (
-                          <p className="mt-2 text-[10px] text-muted-foreground">
+                          <p className="mt-2 max-w-44 whitespace-normal text-[10px] leading-relaxed text-muted-foreground">
                             المنطقة: {user.zone?.trim() || "لا منطقة"}
                           </p>
                         ))}
@@ -814,29 +875,15 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                         </p>
                       )}
                     </td>
-                    <td className="text-muted-foreground">{formatDate(user.created_at)}</td>
-                    <td className="whitespace-normal">{rowActions(user)}</td>
+                    <td className="min-w-[132px] whitespace-normal">{rowActions(user)}</td>
                   </tr>
                   {missingZone(user, catalogue, permissions.data) && (
                     <tr>
-                      <td colSpan={7} className="whitespace-normal">
+                      <td colSpan={6} className="whitespace-normal">
                         <ZoneConfigurationError
                           username={user.username}
                           roleLabelAr={roleLabel(catalogue, user.role)}
                         />
-                        {canEditAccount(me.data, user) && (
-                          <ZoneField
-                            key={`zone-${user.id}-${user.zone ?? ""}`}
-                            compact
-                            user={user}
-                            disabled={actionPending}
-                            onSave={(next) => {
-                              if (next === (user.zone ?? "")) return
-                              change.reset()
-                              setPending({ kind: "zone", user, next })
-                            }}
-                          />
-                        )}
                       </td>
                     </tr>
                   )}
@@ -1037,25 +1084,40 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
               <label className="field-label" htmlFor="new-zone">
                 المنطقة
               </label>
-              <input
-                id="new-zone"
-                className="field"
-                required
-                maxLength={80}
-                value={zone}
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(event) => setZone(event.target.value)}
-                placeholder="المنطقة داخل الموقع"
-                aria-describedby="new-zone-hint"
-              />
-              <p
-                id="new-zone-hint"
-                className="mt-2 text-[10px] leading-relaxed text-muted-foreground"
-              >
-                الدور يحتاج منطقة داخل موقعه: بلا منطقة لا يرى الحساب أي مخالفة ولا أي كاميرا،
-                وطابوره يظهر فارغًا.
-              </p>
+              {zonesLoading ? (
+                <p className="text-[10px] text-muted-foreground">جارٍ قراءة مناطق الموقع…</p>
+              ) : zonesFor(effectiveSiteId).drawn ? (
+                <>
+                  <select
+                    id="new-zone"
+                    className="field"
+                    required
+                    value={zone}
+                    onChange={(event) => setZone(event.target.value)}
+                    aria-describedby="new-zone-hint"
+                  >
+                    <option value="">اختر منطقة</option>
+                    {zonesFor(effectiveSiteId).names.map((name) => (
+                      <option key={name} value={name}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                  <p
+                    id="new-zone-hint"
+                    className="mt-2 text-[10px] leading-relaxed text-muted-foreground"
+                  >
+                    الدور يحتاج منطقة داخل موقعه: بلا منطقة لا يرى الحساب أي مخالفة ولا أي كاميرا،
+                    وطابوره يظهر فارغًا.
+                  </p>
+                </>
+              ) : (
+                <div role="status" className="notice">
+                  <p className="text-[11px] leading-relaxed">
+                    {noZonesSentence(siteNameOf(effectiveSiteId), canDrawZones)}
+                  </p>
+                </div>
+              )}
             </div>
           )}
           <div>

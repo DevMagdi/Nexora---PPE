@@ -20,26 +20,76 @@ export interface SharedReadState {
 }
 
 /**
- * The shared reads a tab is actually built from. A read on this list failing means that tab has
- * nothing to show, so it gets the failed panel with a retry.
+ * What each shared read is worth to each tab: whether the tab is built on it, and the sentence
+ * that says what the reader is missing when it fails.
+ *
+ * "Something is missing" is not enough. A supervisor has to know that the camera column will
+ * read «كاميرا ٣» instead of a name, and that the rest of the screen is still real - that second
+ * half is the sentence that stops them closing the tab.
  */
-export const TAB_READS: Record<TabKey, SharedReadName[]> = {
-  overview: [],
-  live: ["cameras"],
-  cameras: ["cameras"],
-  // The analysis screen works on a file the operator picks; a site is optional on it.
-  uploads: [],
-  violations: [],
-  // The queue is its own read; camera names only decorate it.
-  supervisor: [],
-  reports: ["sites"],
-  sites: ["sites"],
-  users: [],
-  alerts: ["sites"],
+export interface TabReads {
+  /** A read the tab is built from: if it fails, the tab has nothing to show. */
+  required: SharedReadName[]
+  /** A read the tab borrows, with what its failure costs on this screen. */
+  borrowed: Partial<Record<SharedReadName, string>>
+}
+
+export const TAB_READS: Record<TabKey, TabReads> = {
+  overview: {
+    required: [],
+    borrowed: {
+      cameras: "أسماء الكاميرات في جدول الأحداث تظهر برقمها بدلًا من اسمها.",
+    },
+  },
+  live: {
+    required: ["cameras"],
+    borrowed: {
+      sites: "اسم موقع الكاميرا يظهر «موقع غير معيّن».",
+    },
+  },
+  cameras: {
+    required: ["cameras"],
+    borrowed: {
+      sites:
+        "أسماء المواقع تظهر «موقع غير معيّن»، ولا يمكن إضافة كاميرا إلى موقع أو نقلها بين المواقع.",
+    },
+  },
+  uploads: {
+    required: [],
+    borrowed: {
+      sites: "قائمة المواقع في نموذج الرفع فارغة، فيُرفع الملف بلا موقع.",
+    },
+  },
+  violations: {
+    required: [],
+    borrowed: {
+      cameras: "أسماء الكاميرات في القائمة تظهر برقمها بدلًا من اسمها.",
+    },
+  },
+  supervisor: {
+    required: [],
+    borrowed: {
+      cameras: "أسماء الكاميرات في هذه القائمة تظهر برقمها بدلًا من اسمها.",
+    },
+  },
+  reports: { required: ["sites"], borrowed: {} },
+  sites: {
+    required: ["sites"],
+    borrowed: {
+      cameras: "عدد كاميرات كل موقع يظهر صفرًا حتى تُحمّل القائمة.",
+    },
+  },
+  users: { required: [], borrowed: {} },
+  alerts: {
+    required: ["sites"],
+    borrowed: {
+      cameras: "أسماء الكاميرات في نطاق التخصيص تظهر برقمها بدلًا من اسمها.",
+    },
+  },
 }
 
 export function requiredReads(tab: TabKey): SharedReadName[] {
-  return TAB_READS[tab] ?? []
+  return TAB_READS[tab]?.required ?? []
 }
 
 /** The read that leaves this tab with nothing to render, if there is one. */
@@ -56,17 +106,18 @@ export function blockingRead(
 }
 
 /**
- * Shared reads this tab uses but does not depend on. They failed, so part of the screen is
- * missing while the rest is real; the shell says which part, and offers the retry.
+ * The borrowed reads this tab lost, each with the sentence that says what it costs here.
+ * A read the tab does not use is not reported, however dead it is: a notice about data this
+ * screen never shows is its own kind of noise.
  */
 export function degradedReads(
   tab: TabKey,
   reads: Record<SharedReadName, SharedReadState>,
-): SharedReadName[] {
-  const required = requiredReads(tab)
-  return (Object.keys(reads) as SharedReadName[]).filter(
-    (name) => reads[name].asked && reads[name].failed && !required.includes(name),
-  )
+): { name: SharedReadName; sentence: string }[] {
+  const borrowed = TAB_READS[tab]?.borrowed ?? {}
+  return (Object.keys(borrowed) as SharedReadName[])
+    .filter((name) => reads[name]?.asked && reads[name].failed)
+    .map((name) => ({ name, sentence: borrowed[name] ?? "" }))
 }
 
 /** The Arabic name of a read, for a sentence an operator reads. */

@@ -1,3 +1,4 @@
+import { formatDate, formatTime } from "@/lib/formatters"
 import type { Violation } from "@/types"
 
 /**
@@ -82,4 +83,17 @@ export function zoneIsOutside(violation: Violation): boolean {
 /** Who the row is waiting on: a named owner first, then the role whose queue holds it. */
 export function ownerLabel(violation: Violation): string {
   return violation.owner_name || violation.responsible_role_label || "غير مُسند"
+}
+
+/**
+ * The escalation, in the row's own words.
+ *
+ * A row that escalated says nothing about it today, which is the whole reason escalation
+ * exists: ownership moved to another role, and the person reading the queue needs to see that
+ * it moved, when, and where to. The server sends the moment and the role with its Arabic label.
+ */
+export function escalationText(violation: Violation): string {
+  if (!violation.escalated_at) return ""
+  const role = violation.escalated_to_role_label?.trim() || "دور أعلى"
+  return `صُعِّدت إلى «${role}» · ${formatDate(violation.escalated_at)} ${formatTime(violation.escalated_at)}`
 }

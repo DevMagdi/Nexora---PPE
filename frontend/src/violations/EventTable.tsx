@@ -8,6 +8,7 @@ import {
   overdueText,
   statusLabel,
   statusOf,
+  escalationText,
   statusTone,
   zoneText,
 } from "@/violations/lifecycle"
@@ -97,6 +98,11 @@ export default function EventTable({
               </td>
               <td className="text-[11px]">
                 {ownerLabel(item)}
+                {escalationText(item) && (
+                  <span className="mt-1 block text-[10px] text-destructive">
+                    {escalationText(item)}
+                  </span>
+                )}
                 {item.due_at && statusOf(item) !== "closed" && (
                   <span className="mt-1 block text-[10px] text-muted-foreground">
                     الموعد {formatTime(item.due_at)}

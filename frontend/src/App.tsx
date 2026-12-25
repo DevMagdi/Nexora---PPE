@@ -96,7 +96,6 @@ export default function App({ user }: { user: MeResponse }) {
   // Whether this deployment can detect at all. Fetched by the shell for every account, because
   // the two screens that offer detection work are read by roles without `view_model_identity`.
   const detector = useDetection()
-
   const health = useHealth()
   const stats = useDashboard(range, site ? Number(site) : undefined, canViewRecord)
   const refresh = useRefresh()
@@ -396,26 +395,26 @@ export default function App({ user }: { user: MeResponse }) {
           </div>
           <div className="page-enter" key={tab}>
             {degraded.length > 0 && (
-              // The tab's own data loaded, so it renders. What it borrows from the shell did not,
-              // so the missing part is named above it, with the retry, instead of a blank page.
-              <p
-                role="status"
-                className="notice notice-error mb-5 flex flex-wrap items-center gap-3"
-              >
-                <span className="flex-1">
-                  تعذّر تحميل {degraded.map((name) => READ_LABEL[name]).join(" و")}، فما يعتمد عليها
-                  في هذه الشاشة ناقص أو معروض بالاسم الافتراضي. بقية الشاشة تعمل ببياناتها الفعلية.
-                </span>
+              // The tab's own data loaded, so it renders. What it borrows from the shell did
+              // not, so the cost is named in this screen's terms, with the retry.
+              <div role="status" className="notice notice-error mb-5">
+                {degraded.map((read) => (
+                  <p key={read.name} className="text-[11px] leading-relaxed">
+                    <strong className="text-foreground">{READ_LABEL[read.name]}:</strong>{" "}
+                    {read.sentence} بقية الشاشة تعمل ببياناتها الفعلية.
+                  </p>
+                ))}
                 <Button
                   variant="outline"
                   size="sm"
+                  className="mt-3"
                   onClick={() => {
-                    for (const name of degraded) reads[name].retry()
+                    for (const read of degraded) reads[read.name].retry()
                   }}
                 >
                   إعادة المحاولة
                 </Button>
-              </p>
+              </div>
             )}
             <ScreenBoundary key={tab} name={tab}>
               {content}

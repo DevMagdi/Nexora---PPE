@@ -25,7 +25,9 @@ describe("what the shell's shared reads are worth to a tab", () => {
     // The defect: the queue answered, the camera list did not, and the whole tab went blank.
     const state = reads({ cameras: read({ failed: true, error: new Error("500") }) })
     expect(blockingRead("supervisor", state)).toBeNull()
-    expect(degradedReads("supervisor", state)).toEqual(["cameras"])
+    expect(degradedReads("supervisor", state)).toHaveLength(1)
+    // The cost is named in this screen's terms, not as "something is missing".
+    expect(degradedReads("supervisor", state)[0].sentence).toContain("تظهر برقمها")
   })
 
   it("does not take the overview or the record down either", () => {
@@ -47,7 +49,8 @@ describe("what the shell's shared reads are worth to a tab", () => {
     expect(blockingRead("sites", sitesDown)?.name).toBe("sites")
     expect(blockingRead("reports", sitesDown)?.name).toBe("sites")
     expect(blockingRead("live", sitesDown)).toBeNull()
-    expect(degradedReads("live", sitesDown)).toEqual(["sites"])
+    expect(degradedReads("live", sitesDown)[0].name).toBe("sites")
+    expect(degradedReads("live", sitesDown)[0].sentence).toContain("موقع غير معيّن")
   })
 
   it("still waits rather than rendering an empty screen while a required read loads", () => {
@@ -61,6 +64,14 @@ describe("what the shell's shared reads are worth to a tab", () => {
     const notAsked = reads({ cameras: read({ asked: false, pending: true, failed: true }) })
     expect(blockingRead("live", notAsked)).toBeNull()
     expect(degradedReads("live", notAsked)).toEqual([])
+  })
+
+  it("says nothing about a read the screen never shows", () => {
+    // The reports screen is built on sites and does not read cameras: a dead camera list is
+    // not its news, and a notice about it would be noise on a screen that never used it.
+    const camerasDown = reads({ cameras: read({ failed: true }) })
+    expect(degradedReads("reports", camerasDown)).toEqual([])
+    expect(degradedReads("users", camerasDown)).toEqual([])
   })
 
   it("names every tab's dependencies once, for the shell to read", () => {
