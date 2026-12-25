@@ -21,6 +21,7 @@ from app.api.deps import (
 from app.core.alert_sounds import EXTRA_ALERT_TYPES
 from app.core.auth import require_capability
 from app.core.config import settings
+from app.core.escalation_conditions import blocked_condition
 from app.core.logging import get_logger
 from app.core.ppe import PPE_CLASSES
 from app.core.rate_limit import enforce_heavy_limit, get_client_ip
@@ -408,6 +409,11 @@ async def _queue_payload(
         _count_of(mine_in_scope),
         _count_of(stranded_in_scope),
     ).select_from(scoped)
+    blocked_in_scope = (
+        await db.execute(
+            select(func.count()).select_from(base.where(blocked_condition()).subquery())
+        )
+    ).scalar_one()
     row = (await db.execute(aggregate)).one()
     counts = {
         "open": int(row[0] or 0),
@@ -416,6 +422,7 @@ async def _queue_payload(
         "escalated": int(row[3] or 0),
         "waiting_on_me": int(row[4] or 0),
         "stranded": int(row[5] or 0),
+        "blocked": int(blocked_in_scope or 0),
     }
     await stage.done("counts")
 
@@ -434,6 +441,11 @@ async def _queue_payload(
     await stage.done("mine")
     open_rows = list((await db.execute(page())).scalars().all())
     await stage.done("open")
+    # Past due with nobody above them to take the row: the sweep cannot move these, so they are
+    # the site administrator's configuration problem rather than anybody's queue.
+    blocked_rows = list((await db.execute(page(blocked_condition()))).scalars().all())
+    await stage.done("blocked")
+
     stranded_rows = list(
         (
             await db.execute(
@@ -452,7 +464,9 @@ async def _queue_payload(
         .all()
     )
     await stage.done("stranded")
-    names = await _names_for(db, [*overdue_rows, *mine_rows, *open_rows, *stranded_rows])
+    names = await _names_for(
+        db, [*overdue_rows, *mine_rows, *open_rows, *stranded_rows, *blocked_rows]
+    )
     await stage.done("names")
     return ViolationQueueResponse(
         now=now,
@@ -461,6 +475,7 @@ async def _queue_payload(
         waiting_on_me=[_to_response(v, names, now=now, viewer_role=user.role) for v in mine_rows],
         open=[_to_response(v, names, now=now, viewer_role=user.role) for v in open_rows],
         stranded=[_to_response(v, names, now=now, viewer_role=user.role) for v in stranded_rows],
+        blocked=[_to_response(v, names, now=now, viewer_role=user.role) for v in blocked_rows],
     )
 
 

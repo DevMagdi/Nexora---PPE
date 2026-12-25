@@ -16,6 +16,7 @@ from app.api.deps import (
     zone_scope_condition,
 )
 from app.core.auth import require_capability
+from app.core.escalation_conditions import blocked_condition
 from app.core.model_status import detection_state
 from app.core.roles import requires_zone
 from app.db.models import Camera, Site, User, Violation, utc_now
@@ -88,6 +89,14 @@ async def dashboard(
             select(func.count(Violation.id)).where(*scope_filters, stranded_condition(now))
         )
     ).scalar_one()
+    blocked_count = (
+        await db.execute(
+            select(func.count(Violation.id))
+            .select_from(Violation)
+            .join(Camera, Camera.id == Violation.camera_id)
+            .where(*scope_filters, blocked_condition())
+        )
+    ).scalar_one()
     breakdown = (
         await db.execute(
             select(Violation.violation_type, func.count(Violation.id))
@@ -139,6 +148,9 @@ async def dashboard(
         # Not windowed, like the overdue count beside it: an item does not stop being stranded
         # because the screen is showing seven days instead of one.
         "stranded_events": stranded_count,
+        # Owed an escalation with nobody above to take it: a site that needs an account in an
+        # empty role, not a queue anybody can work.
+        "blocked_events": blocked_count,
         "total_cameras": len(camera_ids),
         "running_cameras": len(live),
         "sites": (

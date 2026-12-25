@@ -24,9 +24,10 @@ import asyncio
 import time
 from datetime import datetime
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.core.config import settings
+from app.core.escalation_conditions import blocked_condition, holder_exists
 from app.core.logging import get_logger
 from app.core.roles import ROLE_LABELS, normalise_role
 from app.core.violation_lifecycle import (
@@ -38,7 +39,7 @@ from app.core.violation_lifecycle import (
     status_of,
 )
 from app.db.audit import add_audit_event
-from app.db.models import Violation, utc_now
+from app.db.models import Camera, Violation, utc_now
 
 logger = get_logger(__name__)
 
@@ -83,36 +84,21 @@ async def _fill_missing_due_times(session) -> int:
 async def _has_eligible_holder(session, role: str, violation: Violation) -> bool:
     """Is there at least one active account that could see and close this violation?
 
-    A role is only a place to hand a violation if somebody is standing in it. The sweep used to
-    move a row exactly one step up and assume someone was there; on a site whose officer accounts
-    carry no zone the row landed with a role that can see nothing, because the queries deny a
-    zone-requiring account with no zone everything. The row then looked handled - it had an
-    owner role and an escalation timestamp - while nobody could open it. That is worse than not
-    escalating at all.
-
-    The checks mirror the scopes the routes apply, so "eligible" means the same thing here as it
-    does when the person opens their queue: the role matches, the account is active, a
-    zone-requiring role has a zone, and a site-confined account is at the camera's site.
+    The predicates live in ``app.core.escalation_conditions`` because the sweep is not the only
+    caller any more: the queue counts the same rows to show the site administrator what is stuck,
+    and a second hand-written copy of "eligible" is how the two would come to disagree. This
+    function is the single-row form of the same question.
     """
-    from sqlalchemy import func, or_
-
-    from app.core.roles import requires_zone
-    from app.db.models import Camera, User
-
-    site_id = (
-        await session.execute(select(Camera.site_id).where(Camera.id == violation.camera_id))
-    ).scalar_one_or_none()
-    query = select(User.id).where(User.role == normalise_role(role), User.is_active.is_(True))
-    if requires_zone(role):
-        # Deny closed, the same rule the queue applies: a zone-requiring account with no zone
-        # sees nothing, so it does not count as a holder.
-        query = query.where(func.length(func.trim(func.coalesce(User.zone, ""))) > 0)
-        zone = (violation.zone or "").strip()
-        if zone:
-            query = query.where(User.zone == zone)
-    if site_id is not None:
-        query = query.where(or_(User.site_id.is_(None), User.site_id == site_id))
-    return (await session.execute(query.limit(1))).first() is not None
+    statement = (
+        select(holder_exists(normalise_role(role)))
+        .select_from(Violation)
+        .join(Camera, Camera.id == Violation.camera_id)
+        .where(Violation.id == violation.id)
+    )
+    # The scalar, not the row: ``first()`` returns (False,) for a row that exists and is not a
+    # holder, and a tuple is not None - which read every empty role as a role with somebody in
+    # it. That is the defect this whole module is about, in one line.
+    return bool((await session.execute(statement)).scalar())
 
 
 async def _next_role_with_a_holder(
@@ -232,18 +218,41 @@ async def escalate_once(session=None, *, now: datetime | None = None) -> list[di
 
 async def _sweep(session, *, moment: datetime) -> list[dict]:
     await _fill_missing_due_times(session)
+    owed = (
+        Violation.resolved_at.is_(None),
+        # The fill above runs first and flushes, so every row in scope now has a due time; a row
+        # that still has none is not a row this sweep can judge.
+        Violation.escalated_at.is_(None),
+        Violation.due_at.is_not(None),
+        Violation.due_at < moment,
+    )
+    # Rows with nowhere to go are excluded from the batch rather than skipped inside it. The
+    # batch is ordered by due time and capped: a row that cannot move would sit at its head for
+    # ever, and two hundred of them would stop every other row at that site from escalating.
+    # "Nobody above this role exists" is a configuration error, so it is counted, logged and
+    # shown to the site administrator - not silently retried every pass.
+    blocked = blocked_condition()
+    blocked_count = (
+        await session.execute(
+            select(func.count(Violation.id))
+            .select_from(Violation)
+            .join(Camera, Camera.id == Violation.camera_id)
+            .where(*owed, blocked)
+        )
+    ).scalar_one()
+    if blocked_count:
+        logger.warning(
+            "Escalation pass: %d violation(s) are past due with no eligible role above them; "
+            "they are left where they are and excluded from this batch. Somebody has to fill "
+            "the empty role at that site.",
+            blocked_count,
+        )
     rows = (
         (
             await session.execute(
                 select(Violation)
-                .where(
-                    Violation.resolved_at.is_(None),
-                    # The fill above runs first and flushes, so every row in scope now has a
-                    # due time; a row that still has none is not a row this sweep can judge.
-                    Violation.escalated_at.is_(None),
-                    Violation.due_at.is_not(None),
-                    Violation.due_at < moment,
-                )
+                .join(Camera, Camera.id == Violation.camera_id)
+                .where(*owed, ~blocked)
                 .order_by(Violation.due_at.asc())
                 .limit(BATCH_SIZE)
             )

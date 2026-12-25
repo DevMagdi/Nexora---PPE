@@ -108,3 +108,6 @@ class ViolationQueueResponse(BaseModel):
     # Late, open, and already at the top of the site chain: the site administrator's own queue,
     # because the escalation has nobody above to hand them to.
     stranded: list[ViolationResponse] = []
+    # Past due with nobody above them: the escalation has nowhere to go, which is a
+    # configuration error at the site rather than anybody's queue.
+    blocked: list[ViolationResponse] = []
