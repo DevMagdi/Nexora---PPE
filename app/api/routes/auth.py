@@ -42,6 +42,7 @@ from app.core.roles import (
     may_assign,
     normalise_role,
     requires_2fa,
+    requires_portfolio,
     requires_site,
 )
 from app.db.audit import add_audit_event, hash_identifier, record_read_event
@@ -663,6 +664,7 @@ def role_catalogue(actor: User | None = None) -> RolesResponse:
                 assignable=normalise_role(role) != PLATFORM_ADMIN
                 and (actor is None or may_assign(actor.role, role)),
                 level=ROLE_LEVELS[role],
+                requires_portfolio=requires_portfolio(role),
             )
             for role in ROLES
         ]

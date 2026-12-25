@@ -12,9 +12,12 @@ function SiteForm({ site, onSuccess }: { site?: Site; onSuccess: () => void }) {
   const [name, setName] = useState(site?.name ?? "")
   const [kind, setKind] = useState<SiteKind>(site?.kind ?? "factory")
   const [location, setLocation] = useState(site?.location ?? "")
+  const [portfolio, setPortfolio] = useState(site?.portfolio ?? "")
   const mutation = useMutation({
     mutationFn: () =>
-      site ? updateSite(site.id, { name, kind, location }) : createSite({ name, kind, location }),
+      site
+        ? updateSite(site.id, { name, kind, location, portfolio: portfolio.trim() || null })
+        : createSite({ name, kind, location, portfolio: portfolio.trim() || null }),
     onSuccess,
   })
   return (
@@ -68,6 +71,24 @@ function SiteForm({ site, onSuccess }: { site?: Site; onSuccess: () => void }) {
           onChange={(e) => setLocation(e.target.value)}
           placeholder="المدينة · المنطقة · المبنى"
         />
+      </div>
+      <div>
+        <label className="field-label" htmlFor="site-portfolio">
+          المحفظة (اختياري)
+        </label>
+        <input
+          id="site-portfolio"
+          className="field"
+          dir="ltr"
+          maxLength={80}
+          value={portfolio}
+          onChange={(e) => setPortfolio(e.target.value)}
+          placeholder="delta"
+        />
+        <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
+          مفتاح نصّي يجمع المواقع في محفظة واحدة. مالك المحفظة يرى المواقع التي تحمل المفتاح
+          نفسه؛ الموقع بلا مفتاح لا يراه أي مالك محفظة.
+        </p>
       </div>
       <InlineError error={mutation.error} />
       <Button className="w-full" type="submit" disabled={mutation.isPending}>
@@ -129,6 +150,7 @@ export default function SitesPage({
               <p className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-muted-foreground">
                 <MapPin className="mt-0.5 size-3.5 shrink-0" />
                 {site.location || "العنوان غير محدد"}
+                {site.portfolio ? ` · محفظة ${site.portfolio}` : ""}
               </p>
               <div className="mt-6 flex items-center justify-between border-t border-border pt-4">
                 <span className="text-xs text-muted-foreground">

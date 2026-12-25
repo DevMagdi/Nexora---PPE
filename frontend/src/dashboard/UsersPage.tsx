@@ -139,11 +139,15 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   // form starts there and does not offer the choice at all.
   const ownSite = me.data?.site_id ?? null
   const [siteId, setSiteId] = useState<number | null>(ownSite)
+  const [portfolio, setPortfolio] = useState("")
   const [issued, setIssued] = useState<IssuedAccount | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
   const [notice, setNotice] = useState("")
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState("")
+  const chosenRoleNeedsPortfolio = Boolean(
+    catalogue.find((option) => option.key === chosenRole)?.requires_portfolio,
+  )
   const catalogueReady = createOptions.length > 0
   // No catalogue, no role to hand out: the form says why rather than guessing a default.
   const chosenRole = role || createOptions[0]?.key || ""
@@ -152,12 +156,14 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   const catalogueBroken = catalogueIsBroken(roles.data)
 
   const create = useMutation({
-    mutationFn: () => createUser(username.trim(), chosenRole, siteId),
+    mutationFn: () =>
+      createUser(username.trim(), chosenRole, siteId, portfolio.trim() || null),
     onSuccess: async (data) => {
       setOpen(false)
       setUsername("")
       setRole("")
       setSiteId(ownSite)
+      setPortfolio("")
       setIssued(data)
       setNotice(`أُنشئ حساب «${data.username}» بدور «${roleLabel(catalogue, data.role)}».`)
       await refresh()
@@ -659,6 +665,31 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
               </p>
             )}
           </div>
+          {/* The server says which roles are meaningless without a portfolio, so the form asks
+              for one exactly then: a portfolio owner with no portfolio reads no site at all. */}
+          {chosenRoleNeedsPortfolio && (
+            <div>
+              <label className="field-label" htmlFor="new-portfolio">
+                المحفظة
+              </label>
+              <input
+                id="new-portfolio"
+                dir="ltr"
+                className="field latin"
+                value={portfolio}
+                required
+                maxLength={80}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setPortfolio(event.target.value)}
+                placeholder="delta"
+                aria-describedby="new-portfolio-hint"
+              />
+              <p id="new-portfolio-hint" className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
+                مفتاح المحفظة الذي يحمل الموقع نفسه؛ الحساب يرى مواقع المحفظة فقط.
+              </p>
+            </div>
+          )}
           <div>
             <label className="field-label" htmlFor="new-scope">
               نطاق الحساب

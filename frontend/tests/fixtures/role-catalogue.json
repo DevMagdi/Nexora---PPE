@@ -4,67 +4,78 @@
       "key": "platform_admin",
       "label_ar": "مدير المنصة",
       "assignable": false,
-      "level": 100
+      "level": 100,
+      "requires_portfolio": false
     },
     {
       "key": "site_admin",
       "label_ar": "مدير الموقع",
       "assignable": true,
-      "level": 70
+      "level": 70,
+      "requires_portfolio": false
     },
     {
       "key": "hse_manager",
       "label_ar": "مدير السلامة (HSE)",
       "assignable": true,
-      "level": 60
+      "level": 60,
+      "requires_portfolio": false
     },
     {
       "key": "hse_officer",
       "label_ar": "مسؤول السلامة (HSE)",
       "assignable": true,
-      "level": 50
+      "level": 50,
+      "requires_portfolio": false
     },
     {
       "key": "site_supervisor",
       "label_ar": "مشرف الموقع",
       "assignable": true,
-      "level": 40
+      "level": 40,
+      "requires_portfolio": false
     },
     {
       "key": "viewer",
       "label_ar": "مشاهد (بث مباشر فقط)",
       "assignable": true,
-      "level": 20
+      "level": 20,
+      "requires_portfolio": false
     },
     {
       "key": "auditor",
       "label_ar": "مراجع / مفتش",
       "assignable": true,
-      "level": 55
+      "level": 55,
+      "requires_portfolio": false
     },
     {
       "key": "portfolio_owner",
       "label_ar": "مالك محفظة المواقع",
       "assignable": true,
-      "level": 80
+      "level": 80,
+      "requires_portfolio": true
     },
     {
       "key": "contractor_admin",
       "label_ar": "مدير المقاول",
       "assignable": true,
-      "level": 30
+      "level": 30,
+      "requires_portfolio": false
     },
     {
       "key": "contractor_user",
       "label_ar": "مستخدم المقاول",
       "assignable": true,
-      "level": 10
+      "level": 10,
+      "requires_portfolio": false
     },
     {
       "key": "service_account",
       "label_ar": "حساب خدمة",
       "assignable": true,
-      "level": 5
+      "level": 5,
+      "requires_portfolio": false
     }
   ],
   "capabilities": {

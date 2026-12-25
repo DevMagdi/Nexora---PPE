@@ -53,6 +53,9 @@ class RoleOption(BaseModel):
     assignable: bool
     # Seniority, from the one table: a screen compares levels instead of naming roles.
     level: int
+    # The server's own rule about the role: an account with it is meaningless without a
+    # portfolio, so the create form asks for one exactly when the role needs it.
+    requires_portfolio: bool = False
 
 
 class RolesResponse(BaseModel):

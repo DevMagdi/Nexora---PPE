@@ -25,6 +25,8 @@ export interface RoleOption {
   assignable?: boolean
   /** Seniority from the permission table; the screen orders and compares by this. */
   level?: number
+  /** The server's own answer to "is this role meaningless without a portfolio". */
+  requires_portfolio?: boolean
 }
 export type RangeKey = "24h" | "7d"
 export type TabKey =
@@ -78,12 +80,16 @@ export interface Site {
   name: string
   kind: SiteKind
   location: string
+  /** The portfolio this site belongs to; NULL means no portfolio owner reads it. */
+  portfolio?: string | null
   created_at: string
 }
 export interface SitePayload {
   name: string
   kind: SiteKind
   location: string
+  /** The portfolio this site belongs to; a portfolio owner reads the sites that carry its key. */
+  portfolio?: string | null
 }
 export type CameraHealthState = "ok" | "degraded" | "blind" | "off" | "completed"
 export interface CameraHealth {

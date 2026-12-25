@@ -37,6 +37,9 @@ export function normaliseRoles(raw: unknown): RoleOption[] {
       label_en: (entry.label_en ?? "").trim(),
       description_ar: (entry.description_ar ?? "").trim(),
       assignable: typeof entry.assignable === "boolean" ? entry.assignable : undefined,
+      level: typeof entry.level === "number" ? entry.level : undefined,
+      requires_portfolio:
+        typeof entry.requires_portfolio === "boolean" ? entry.requires_portfolio : undefined,
     })
   }
   return list

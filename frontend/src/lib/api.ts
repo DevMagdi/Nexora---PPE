@@ -250,12 +250,18 @@ export async function createUser(
   username: string,
   role: string,
   siteId: number | null = null,
+  portfolio: string | null = null,
 ): Promise<IssuedAccount> {
-  return (await api.post("/auth/users", { username, role, site_id: siteId })).data
+  return (await api.post("/auth/users", { username, role, site_id: siteId, portfolio })).data
 }
 export async function updateUser(
   id: number,
-  payload: { role?: string; is_active?: boolean; site_id?: number | null },
+  payload: {
+    role?: string
+    is_active?: boolean
+    site_id?: number | null
+    portfolio?: string | null
+  },
 ): Promise<UserAccount> {
   return (await api.patch(`/auth/users/${id}`, payload)).data
 }
