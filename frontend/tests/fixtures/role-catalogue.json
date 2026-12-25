@@ -132,6 +132,7 @@
     ],
     "hse_officer": [
       "resolve_violations",
+      "view_alert_failures",
       "view_live",
       "view_recording",
       "view_reports",

@@ -1342,9 +1342,7 @@ class CameraManager:
                 # Bounded inside the pass too: one wedged channel must not hold the process
                 # open past the window the operator allowed. The row stays claimed, and the
                 # next start takes it back once its lease runs out.
-                report = await asyncio.wait_for(
-                    self._alert_outbox.drain_once(), timeout=remaining
-                )
+                report = await asyncio.wait_for(self._alert_outbox.drain_once(), timeout=remaining)
             except TimeoutError:
                 break
             except Exception as exc:
@@ -1352,9 +1350,7 @@ class CameraManager:
                 return
             if not report["claimed"]:
                 return
-        logger.info(
-            "Shutdown: owed alerts still being sent when the %.1fs drain ran out", timeout
-        )
+        logger.info("Shutdown: owed alerts still being sent when the %.1fs drain ran out", timeout)
 
     async def _alert_worker(self) -> None:
         """Send owed alerts off the frame loop, until the manager stops."""

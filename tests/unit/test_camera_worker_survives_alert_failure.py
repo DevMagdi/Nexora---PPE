@@ -91,34 +91,5 @@ async def test_a_failing_evidence_write_does_not_stop_the_camera(manager_with_ca
     await manager.stop()
 
 
-async def test_the_alert_queue_survives_a_handler_exception(manager_with_camera):
-    manager, _source = manager_with_camera
-
-    class ExplodingDispatcher:
-        def __init__(self):
-            self.calls = 0
-
-        async def dispatch(self, violation):
-            self.calls += 1
-            raise RuntimeError("handler blew up")
-
-    dispatcher = ExplodingDispatcher()
-    manager._dispatcher = dispatcher
-    manager._save_violation_frame = _frame_writer
-
-    await manager._enqueue_alert(
-        ViolationEvent(camera_id=1, violation_type="NO-Hardhat", confidence=0.9, violation_id=3)
-    )
-    await manager._enqueue_alert(
-        ViolationEvent(camera_id=1, violation_type="NO-Hardhat", confidence=0.9, violation_id=4)
-    )
-    await asyncio.wait_for(manager._alert_queue.join(), timeout=2.0)
-
-    assert dispatcher.calls == 2
-    assert manager._alert_task is not None and not manager._alert_task.done()
-
-    await manager.stop()
-
-
 async def _frame_writer(camera_id):
     return f"camera_{camera_id}/violation.jpg"

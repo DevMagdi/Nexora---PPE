@@ -30,19 +30,24 @@ async def test_a_violation_survives_an_unwritable_evidence_directory(tmp_path, m
     dispatched: list = []
     logged: list = []
 
-    async def fake_save(violation):
+    async def fake_save(violation, *, alert_channels=()):
         saved.append(violation)
         return 7
 
     async def fake_log(**kwargs):
         logged.append(kwargs)
 
-    async def fake_enqueue(self, violation):
-        dispatched.append(violation)
+    class _Outbox:
+        """The alert is owed the moment the row is written: the worker is woken, not handed it."""
+
+        def channels(self):
+            return []
+
+        def wake(self):
+            dispatched.append(None)
 
     monkeypatch.setattr(manager_module, "save_violation", fake_save)
     monkeypatch.setattr(manager_module, "record_alert_log", fake_log)
-    monkeypatch.setattr(manager_module.CameraManager, "_enqueue_alert", fake_enqueue)
 
     class _Entry:
         camera_id = 5
@@ -50,16 +55,23 @@ async def test_a_violation_survives_an_unwritable_evidence_directory(tmp_path, m
 
     violation = ViolationEvent(camera_id=5, violation_type="NO-Hardhat", confidence=0.8)
     try:
+        manager = object.__new__(manager_module.CameraManager)
+        manager._alert_outbox = _Outbox()
+        # No worker task to start: this test drives one pass of the frame handler.
+        manager._ensure_alert_worker = lambda: None
         await manager_module.CameraManager._handle_violations(
-            object.__new__(manager_module.CameraManager), _Entry(), [violation], frame=None
+            manager, _Entry(), [violation], frame=None
         )
     finally:
         os.chmod(frames, 0o700)
 
     # The row exists, the alert went out, and the picture is honestly absent.
     assert saved and saved[0].violation_id == 7
-    assert dispatched and dispatched[0].frame_path is None
-    assert dispatched[0].reason == EVIDENCE_NOT_SAVED
+    # The alert was owed the moment the row was written, and the event says it arrives without
+    # its picture.
+    assert dispatched
+    assert saved[0].frame_path is None
+    assert saved[0].reason == EVIDENCE_NOT_SAVED
     # And the failure summary has a row that says why the alert has no picture.
     assert any(
         row.get("handler_type") == "evidence"

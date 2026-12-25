@@ -63,7 +63,12 @@ async def _owed(db_session, count: int) -> list[int]:
     db_session.add(site)
     await db_session.commit()
     await db_session.refresh(site)
-    camera = Camera(name=f"كاميرا-{uuid.uuid4().hex[:6]}", site_id=site.id, source_type="rtsp", source_uri="rtsp://x/1")
+    camera = Camera(
+        name=f"كاميرا-{uuid.uuid4().hex[:6]}",
+        site_id=site.id,
+        source_type="rtsp",
+        source_uri="rtsp://x/1",
+    )
     db_session.add(camera)
     await db_session.commit()
     await db_session.refresh(camera)
@@ -122,7 +127,9 @@ async def test_shutdown_is_bounded_and_keeps_what_it_could_not_send(db_session, 
     assert row.attempts >= 1
 
 
-async def test_a_row_claimed_by_a_dead_worker_is_owed_again_after_its_lease(db_session, monkeypatch):
+async def test_a_row_claimed_by_a_dead_worker_is_owed_again_after_its_lease(
+    db_session, monkeypatch
+):
     monkeypatch.setattr(settings, "ALERT_OUTBOX_CLAIM_LEASE_SECONDS", 1.0)
     await _owed(db_session, 1)
     row = (await db_session.execute(select(AlertOutbox))).scalars().one()

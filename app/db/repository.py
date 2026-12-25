@@ -5,8 +5,8 @@ from collections.abc import Sequence
 from sqlalchemy import select
 
 from app.core.auth import hash_password
-from app.core.roles import PLATFORM_ADMIN
 from app.core.logging import get_logger
+from app.core.roles import PLATFORM_ADMIN
 from app.core.violation_checker import ViolationEvent
 
 logger = get_logger(__name__)

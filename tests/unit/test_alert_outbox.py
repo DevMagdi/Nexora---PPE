@@ -79,7 +79,12 @@ async def _violation(db_session, *, camera_id: int = 1) -> Violation:
     db_session.add(site)
     await db_session.commit()
     await db_session.refresh(site)
-    camera = Camera(name=f"كاميرا-{uuid.uuid4().hex[:6]}", site_id=site.id, source_type="rtsp", source_uri="rtsp://x/1")
+    camera = Camera(
+        name=f"كاميرا-{uuid.uuid4().hex[:6]}",
+        site_id=site.id,
+        source_type="rtsp",
+        source_uri="rtsp://x/1",
+    )
     db_session.add(camera)
     await db_session.commit()
     await db_session.refresh(camera)
@@ -127,9 +132,7 @@ async def test_a_sent_alert_is_never_sent_again(db_session):
     await db_session.commit()
 
     channel = Recorder()
-    worker = AlertOutboxWorker(
-        AlertDispatcher([channel]), session_factory=_factory(db_session)
-    )
+    worker = AlertOutboxWorker(AlertDispatcher([channel]), session_factory=_factory(db_session))
     first = await worker.drain_once()
     second = await worker.drain_once()
 
@@ -163,9 +166,7 @@ async def test_a_failure_is_owed_again_after_the_wait(db_session, monkeypatch, c
     await db_session.commit()
 
     channel = Recorder(fail_times=1)
-    worker = AlertOutboxWorker(
-        AlertDispatcher([channel]), session_factory=_factory(db_session)
-    )
+    worker = AlertOutboxWorker(AlertDispatcher([channel]), session_factory=_factory(db_session))
     moment = utc_now()
     first = await worker.drain_once(now=moment)
 
@@ -197,9 +198,7 @@ async def test_after_the_last_attempt_it_is_failed_for_good(db_session):
     await db_session.commit()
 
     channel = Recorder(fail_times=99)
-    worker = AlertOutboxWorker(
-        AlertDispatcher([channel]), session_factory=_factory(db_session)
-    )
+    worker = AlertOutboxWorker(AlertDispatcher([channel]), session_factory=_factory(db_session))
     moment = utc_now()
     await worker.drain_once(now=moment)
     second = await worker.drain_once(now=moment + timedelta(seconds=3600))
@@ -293,3 +292,29 @@ async def test_a_stalled_channel_costs_time_not_the_alert(monkeypatch):
 
 async def _frame(camera_id: int) -> str:
     return f"camera_{camera_id}/violation.jpg"
+
+
+async def test_the_worker_survives_a_failing_pass(monkeypatch):
+    """One bad pass must not kill the worker that owes the next alert.
+
+    This is the guarantee the old queue test carried - a handler that throws does not stop the
+    next alert - restated against the worker that drains the outbox rows.
+    """
+    monkeypatch.setattr(settings, "ALERT_OUTBOX_POLL_SECONDS", 0.01)
+    worker = AlertOutboxWorker(AlertDispatcher([]))
+    calls = {"n": 0}
+
+    async def boom(**kwargs):
+        calls["n"] += 1
+        raise RuntimeError("the pass blew up")
+
+    monkeypatch.setattr(worker, "drain_once", boom)
+    task = asyncio.create_task(worker.run())
+    await asyncio.sleep(0.1)
+
+    assert not task.done()
+    assert calls["n"] >= 2
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task

@@ -102,9 +102,7 @@ class AlertDispatcher:
             own = getattr(handler, "last_error", None)
             if own:
                 detail = f"{detail} ({own})"
-            logger.error(
-                "Handler %s raised (%s)", handler.handler_type, type(exc).__name__
-            )
+            logger.error("Handler %s raised (%s)", handler.handler_type, type(exc).__name__)
         else:
             if not delivered:
                 detail = getattr(handler, "last_error_detail", None) or getattr(
