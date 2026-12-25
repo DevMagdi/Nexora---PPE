@@ -66,30 +66,53 @@ test("the real server has no role catalogue, and the screen keeps working on its
   await expect(page.getByLabel("دور line.supervisor")).toHaveValue(stored?.role ?? "")
 })
 
-test("the scope cell reads the real site_id, and a change survives a reload", async ({ page }) => {
+test("the scope cell reads the account's real site_id, and a scope change survives a reload", async ({
+  page,
+}) => {
+  const headers = await csrfHeaders(page.request)
   const sites = (await (await page.request.get("/api/v1/sites")).json()) as {
     id: number
     name: string
   }[]
-  const site = sites.find((row) => row.name === "مصنع اختبار حقيقي")
-  expect(site).toBeTruthy()
+  const seeded = sites.find((row) => row.name === "مصنع اختبار حقيقي")
+  expect(seeded).toBeTruthy()
+
+  // This spec brings its own account and its own second site. A spec that scopes a seeded
+  // account changes the fixture for every later spec, and the API cannot undo it: the role needs
+  // a site, so the server refuses to clear one. Leaving its own account behind costs nothing -
+  // the next run makes a fresh one.
+  const stamp = Date.now().toString().slice(-6)
+  const madeSite = await page.request.post("/api/v1/sites", {
+    data: { name: `موقع النطاق ${stamp}`, kind: "factory", location: "CI" },
+    headers,
+  })
+  expect(madeSite.status()).toBe(201)
+  const target = (await madeSite.json()) as { id: number }
+
+  const madeAccount = await page.request.post("/api/v1/auth/users", {
+    data: { username: `scope.cell.${stamp}`, role: "viewer", site_id: seeded?.id },
+    headers,
+  })
+  expect(madeAccount.status()).toBe(201)
+  const username = ((await madeAccount.json()) as { username: string }).username
 
   await openUsers(page)
-  const scope = page.getByLabel("نطاق line.supervisor")
-  await expect(scope).toHaveValue("")
-  await scope.selectOption(String(site?.id))
+  const scope = page.getByLabel(`نطاق ${username}`)
+  // The rule: the cell shows the account's actual site_id, not a value the spec remembers.
+  await expect(scope).toHaveValue(String(seeded?.id))
+  await scope.selectOption(String(target.id))
   const dialog = page.getByRole("dialog")
   await expect(dialog).toBeVisible()
   await dialog.getByRole("button", { name: "تأكيد تغيير النطاق" }).click()
   await expect(page.getByRole("status")).toContainText("تم تحديث نطاق")
 
   await page.reload()
-  await expect(page.getByLabel("نطاق line.supervisor")).toHaveValue(String(site?.id))
+  await expect(page.getByLabel(`نطاق ${username}`)).toHaveValue(String(target.id))
   const rows = (await (await page.request.get("/api/v1/auth/users")).json()) as {
     username: string
     site_id: number | null
   }[]
-  expect(rows.find((row) => row.username === "line.supervisor")?.site_id).toBe(site?.id)
+  expect(rows.find((row) => row.username === username)?.site_id).toBe(target.id)
 })
 
 test("the signed-in row is read-only, and the server refuses the same change", async ({ page }) => {

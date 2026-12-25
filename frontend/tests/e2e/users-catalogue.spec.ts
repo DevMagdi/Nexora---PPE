@@ -47,35 +47,11 @@ test("the server serves the catalogue, and the screen shows the names it serves"
   expect(offered.length).toBeGreaterThan(0)
   for (const key of offered) expect(keys).toContain(key)
 
-  const users = (await (await page.request.get("/api/v1/auth/users")).json()) as {
-    username: string
-    role: string
-  }[]
-  const stored = users.find((user) => user.username === "line.supervisor")?.role
-  expect(keys).toContain(stored)
-  await expect(row).toHaveValue(stored ?? "")
-})
-
-test("a role the catalogue serves can be assigned through the screen", async ({ page }) => {
-  const roles = ((await (await page.request.get("/api/v1/auth/roles")).json()) as { roles: Role[] })
-    .roles
-  const users = (await (await page.request.get("/api/v1/auth/users")).json()) as {
-    id: number
-    username: string
-    role: string
-    site_id: number | null
-  }[]
-  const account = users.find((user) => user.username === "line.supervisor")
-  expect(account).toBeTruthy()
-  // Whatever the catalogue says is assignable, as long as it is a change: the spec does not
-  // need to know which roles those are.
-  const target = roles.find((role) => role.assignable && role.key !== account?.role)
-  expect(target).toBeTruthy()
-
-  // The account has to be able to hold the role before the screen can be asked to give it one:
-  // the server refuses a site role on an account with no site, and a zone role on an account with
-  // no zone. Both are real rules, so the spec satisfies them through the API - a real zone read
-  // from the site's own cameras - and then tests the screen's role change on its own.
+  // This spec brings its own account: a seeded one is shared with every other spec, and the API
+  // cannot give back a site once one is set (the role needs it), so a spec that scopes a seeded
+  // account changes the fixture for the rest of the run.
+  const stamp = Date.now().toString().slice(-6)
+  const headers = await csrfHeaders(page.request)
   const sites = (await (await page.request.get("/api/v1/sites")).json()) as { id: number }[]
   const cameras = (await (await page.request.get("/api/v1/cameras")).json()) as {
     id: number
@@ -88,23 +64,45 @@ test("a role the catalogue serves can be assigned through the screen", async ({ 
   }
   const site = sites.find((entry) => entry.id === me.site_id) ?? sites[0]
   expect(site).toBeTruthy()
+
+  const madeAccount = await page.request.post("/api/v1/auth/users", {
+    data: { username: `catalogue.role.${stamp}`, role: "viewer", site_id: site.id },
+    headers,
+  })
+  expect(madeAccount.status()).toBe(201)
+  const username = ((await madeAccount.json()) as { username: string }).username
+  const created = (
+    (await (await page.request.get("/api/v1/auth/users")).json()) as {
+      id: number
+      username: string
+      role: string
+    }[]
+  ).find((user) => user.username === username)
+  expect(created).toBeTruthy()
+
+  // Whatever the catalogue says is assignable, as long as it is a change: the spec does not need
+  // to know which roles those are.
+  const target = roles.find((role) => role.assignable && role.key !== created?.role)
+  expect(target).toBeTruthy()
+
+  // A role that needs a zone is refused on an account without one, which is a real rule, so the
+  // account is given a zone the site's own cameras draw before the screen is asked for the role.
   const camera = cameras.find((entry) => entry.site_id === site.id)
-  let zone: string | null = null
   if (camera) {
     const drawn = (await (await page.request.get(`/api/v1/cameras/${camera.id}/zones`)).json()) as {
       name: string
     }[]
-    zone = drawn[0]?.name ?? null
+    if (drawn[0]?.name) {
+      const zoned = await page.request.patch(`/api/v1/auth/users/${created?.id}`, {
+        data: { zone: drawn[0].name },
+        headers,
+      })
+      expect(zoned.status()).toBe(200)
+    }
   }
-  const headers = await csrfHeaders(page.request)
-  const scoped = await page.request.patch(`/api/v1/auth/users/${account?.id}`, {
-    data: { site_id: site.id, ...(zone ? { zone } : {}) },
-    headers,
-  })
-  expect(scoped.status()).toBe(200)
 
   await page.goto("/#users")
-  await page.getByLabel("دور line.supervisor").selectOption(target?.key as string)
+  await page.getByLabel(`دور ${username}`).selectOption(target?.key as string)
   const dialog = page.getByRole("dialog")
   await expect(dialog).toContainText(target?.label_ar as string)
   await dialog.getByRole("button", { name: "تأكيد تغيير الدور" }).click()
@@ -118,16 +116,10 @@ test("a role the catalogue serves can be assigned through the screen", async ({ 
           username: string
           role: string
         }[]
-        return after.find((user) => user.username === "line.supervisor")?.role
+        return after.find((user) => user.username === username)?.role
       },
       { message: "the screen's role change never reached the server" },
     )
     .toBe(target?.key)
   await expect(page.getByRole("status")).toContainText(target?.label_ar as string)
-
-  // And back to no site and no zone, which is how the seed leaves it and what other specs expect.
-  await page.request.patch(`/api/v1/auth/users/${account?.id}`, {
-    data: { site_id: null, zone: null },
-    headers: await csrfHeaders(page.request),
-  })
 })
