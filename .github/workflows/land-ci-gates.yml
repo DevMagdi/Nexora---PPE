@@ -1,0 +1,53 @@
+name: land-ci-gates
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: land-ci-gates
+  cancel-in-progress: false
+
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Land the CI gates commit
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin main
+          git checkout -B main origin/main
+
+          if [ "$(git log -1 --format=%s)" = "Delete .github/workflows/land-ci-gates.yml" ]; then
+            echo "this is the workflow-deletion commit; nothing to do"
+            exit 0
+          fi
+
+          BASE=2b4c00144169a845325f6bb9dab1907e5c9f05ec
+          if ! git merge-base --is-ancestor "$BASE" HEAD; then
+            echo "::error::$BASE is not an ancestor of $(git rev-parse HEAD); stopping"
+            exit 1
+          fi
+
+          BUNDLE_B64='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'
+          printf '%s' "$BUNDLE_B64" | base64 -d > /tmp/gates.bundle
+          echo "7cb8c5438d25572620bba734290eacf8b78a5b45c88b1abc6139cecd92caa9fd  /tmp/gates.bundle" | sha256sum -c -
+
+          git fetch /tmp/gates.bundle refs/heads/fix2:refs/heads/gates
+          echo "bundle head: $(git rev-parse gates)"
+          git log --oneline -2 gates
+
+          git cherry-pick 3fb9d15683bd3371f3809c378154149692498a3d
+          echo "ci gates landed -> $(git rev-parse HEAD)"
+
+          git push origin HEAD:main
+          echo "final main -> $(git rev-parse HEAD)"
