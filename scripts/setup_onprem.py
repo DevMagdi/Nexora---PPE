@@ -268,6 +268,16 @@ def setup(
     if mode == "compose":
         values.update(
             {
+                # The compose app runs against the compose database. .env is interpolated into
+                # docker-compose.yml's `${DATABASE_URL:-...}` default and the `environment:`
+                # block wins over `env_file:`, so leaving the template's SQLite URL here put the
+                # container on a file inside its own writable layer: the database the migration
+                # wrote was deleted with the container that wrote it, and a `docker run --rm`
+                # schema check against the image found an empty one.
+                "DATABASE_URL": (
+                    f"postgresql+asyncpg://{values['POSTGRES_USER']}:{{POSTGRES_PASSWORD}}"
+                    f"@db:5432/{values['POSTGRES_DB']}"
+                ),
                 # Caddy has a pinned address; Uvicorn and app trust only this proxy.
                 "TRUSTED_PROXIES": f"{edge_network.network_address + 2}/32",
                 "EDGE_DOCKER_SUBNET": str(edge_network),
@@ -309,7 +319,9 @@ def setup(
         if channel_values[name]:
             values[name] = channel_values[name]
 
-    if mode == "venv":
+    # Both modes write the database URL as a literal, never a placeholder the reader has to
+    # resolve: the file is 0600 and the installer's other secrets are already in it.
+    if mode in {"compose", "venv"}:
         values["DATABASE_URL"] = values["DATABASE_URL"].format(
             POSTGRES_PASSWORD=values["POSTGRES_PASSWORD"]
         )

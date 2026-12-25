@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import yaml
+from dotenv import dotenv_values
+from sqlalchemy.engine import make_url
 
 import scripts.setup_onprem as installer
 from app.core.config import Settings
@@ -68,6 +70,70 @@ def test_real_environment_template_generates_a_valid_industrial_configuration(
     assert config.RTSP_READ_TIMEOUT_SECONDS == 5
     assert config.cors_origins == ["https://nexora.site.lan"]
     assert config.allowed_hosts == ["nexora.site.lan"]
+
+
+def test_the_compose_install_runs_on_the_compose_database(tmp_path, monkeypatch):
+    """The installer's .env must not send the container to a file of its own.
+
+    .env is interpolated into docker-compose.yml's `${DATABASE_URL:-...}` default, and the
+    `environment:` block wins over `env_file:`, so the template's SQLite URL put the app on
+    `./ppe_detection.db` inside its own writable layer: the database the migration wrote was
+    deleted with the container that wrote it, and the deployed stage's schema check - a second
+    `docker run --rm` - found an empty database and reported every table missing.
+    """
+    monkeypatch.setattr(installer, "ROOT", tmp_path)
+    monkeypatch.setattr(installer, "ENV_EXAMPLE", ROOT / ".env.example")
+    monkeypatch.setattr(installer, "ENV_FILE", tmp_path / ".env")
+    installer.setup(
+        "nexora.site.lan",
+        ["rtsp://192.168.10."],
+        "0.0.0.0",
+        telegram_bot_token="123456:AAH-test-token",
+        telegram_chat_id="-1001234567890",
+    )
+
+    env = dotenv_values(tmp_path / ".env")
+    written = make_url(Settings(_env_file=tmp_path / ".env").DATABASE_URL)
+    assert written.get_backend_name() == "postgresql"
+    # Exactly the URL compose resolves when .env does not override it: same role, same
+    # password, same host and database the compose service default names.
+    expected = (
+        f"postgresql+asyncpg://{env['POSTGRES_USER']}:{env['POSTGRES_PASSWORD']}"
+        f"@db:5432/{env['POSTGRES_DB']}"
+    )
+    assert written.render_as_string(hide_password=False) == expected
+
+    default = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["app"][
+        "environment"
+    ]["DATABASE_URL"]
+    assert default.startswith("${DATABASE_URL:-postgresql+asyncpg://")
+    assert "@db:5432/" in default
+    for name in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"):
+        assert f"${{{name}:" in default
+
+
+def test_the_deployed_schema_check_reads_the_database_the_migration_wrote():
+    """One container migrates and checks, and the check reads the migration role's URL.
+
+    The stage used two `docker run --rm` calls and the check read settings.DATABASE_URL. Those
+    two facts together let a passing migration be reported as a missing schema, and a split
+    serving/migration role would have done the same on a shared database.
+    """
+    pipeline = (ROOT / "scripts" / "ci.sh").read_text()
+    stage = pipeline.split("stage_deployed()", 1)[1].split("stage_serving()", 1)[0]
+
+    assert "from app.db.session import migration_database_url" in stage
+    assert "migration_url = migration_database_url()" in stage
+    assert "wrote = await _tables(migration_url)" in stage
+    # The migration and the check are the same process, so a database that lives in the
+    # container's filesystem cannot be written by one and read by the other.
+    assert stage.count("docker run --rm") == 1, "migration and check must share one container"
+    assert stage.index("await upgrade_database()") < stage.index(
+        "wrote = await _tables(migration_url)"
+    )
+    # The count comes with the database it belongs to, so a wrong database is visible.
+    assert "schema: the migration wrote" in stage
+    assert "tables present:" not in stage
 
 
 def test_ci_has_backend_and_real_browser_gates_without_deployment_weights():

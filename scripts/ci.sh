@@ -134,11 +134,16 @@ PY
   # The migrations, not create_all: batch_alter_table copies a table on SQLite and issues a
   # plain ALTER on PostgreSQL, so this is the only place a migration that locks a live table
   # can be seen before a client install.
+  # Both URLs, because alembic resolves the migration role first: an ambient
+  # MIGRATION_DATABASE_URL in a developer's shell would migrate that database and leave this
+  # one empty, which is the same defect the deployed stage had in a different shape.
   log "postgres: alembic upgrade head"
-  DATABASE_URL="$TEST_DATABASE_URL" "$PYTHON" -m alembic upgrade head || return 1
+  DATABASE_URL="$TEST_DATABASE_URL" MIGRATION_DATABASE_URL="$TEST_DATABASE_URL" \
+    "$PYTHON" -m alembic upgrade head || return 1
 
   log "postgres: schema is at head"
-  DATABASE_URL="$TEST_DATABASE_URL" "$PYTHON" - <<'PY' || return 1
+  DATABASE_URL="$TEST_DATABASE_URL" MIGRATION_DATABASE_URL="$TEST_DATABASE_URL" \
+    "$PYTHON" - <<'PY' || return 1
 import asyncio
 import sys
 
@@ -182,6 +187,7 @@ PY
   log "postgres: pytest"
   mkdir -p test-results || return 1
   TEST_DATABASE_URL="$TEST_DATABASE_URL" DATABASE_URL="$TEST_DATABASE_URL" \
+    MIGRATION_DATABASE_URL="$TEST_DATABASE_URL" \
     "$PYTHON" -m pytest -q --junitxml=test-results/backend-postgres.xml || return 1
 }
 
@@ -353,21 +359,14 @@ PY
     return 1
   fi
 
-  log "deployed: the image applies its own migrations to the compose database"
-  docker run --rm \
-    --network "$network" \
-    "${deployed_env[@]}" \
-    --entrypoint python \
-    "$IMAGE" -c '
-import asyncio
-
-from app.main import init_db, upgrade_database
-
-asyncio.run(upgrade_database())
-asyncio.run(init_db())
-' || return 1
-
-  log "deployed: the migrated schema is the one the product expects"
+  # Migration and check are one container on purpose. Two separate `docker run` calls share only a
+  # network, so a database that lives in the container's own filesystem (the template's
+  # `sqlite+aiosqlite:///./ppe_detection.db`) is written by the first and gone for the second:
+  # the check reported every table missing while the migration had in fact succeeded. The check
+  # also reads through `migration_database_url()` - the URL alembic itself resolves - and prints
+  # the database it read, so a serving role and a migration role that disagree are visible
+  # rather than reported as a missing schema.
+  log "deployed: the image migrates the compose database, then reads the schema it wrote"
   docker run --rm \
     --network "$network" \
     "${deployed_env[@]}" \
@@ -375,32 +374,68 @@ asyncio.run(init_db())
     "$IMAGE" -c '
 import asyncio
 import sys
+from pathlib import Path
 
 from sqlalchemy import inspect
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import settings
+from app.db.session import migration_database_url
+from app.main import init_db, upgrade_database
 
 REQUIRED = {"users", "sites", "cameras", "violations", "alert_log", "alembic_version"}
 
 
-async def _tables(conn) -> set[str]:
+def _target(url: str) -> str:
+    """The database behind a URL: dialect and name, never credentials.
+
+    A relative SQLite path is printed absolute, which is what makes a throwaway in-container
+    file obvious instead of looking like the database next to the app.
+    """
+    parsed = make_url(url)
+    backend = parsed.get_backend_name()
+    database = parsed.database or ""
+    if backend == "sqlite" and database and database != ":memory:":
+        database = str(Path(database).resolve())
+    return f"{backend} database {database}"
+
+
+async def _tables(url: str) -> set[str]:
     """The tables this database has, whatever dialect it speaks - see the postgres stage."""
-    return set(await conn.run_sync(lambda sync_conn: inspect(sync_conn).get_table_names()))
+    engine = create_async_engine(url)
+    try:
+        async with engine.connect() as conn:
+            return set(
+                await conn.run_sync(lambda sync_conn: inspect(sync_conn).get_table_names())
+            )
+    finally:
+        await engine.dispose()
 
 
 async def main() -> int:
-    engine = create_async_engine(settings.DATABASE_URL)
-    try:
-        async with engine.connect() as conn:
-            present = await _tables(conn)
-    finally:
-        await engine.dispose()
-    missing = REQUIRED - present
+    await upgrade_database()
+    await init_db()
+
+    migration_url = migration_database_url()
+    wrote = await _tables(migration_url)
+    print(f"schema: the migration wrote {_target(migration_url)}, {len(wrote)} tables")
+    missing = REQUIRED - wrote
     if missing:
         print(f"missing tables after migration: {sorted(missing)}", file=sys.stderr)
         return 1
-    print(f"tables present: {len(present)}")
+
+    serving_url = settings.DATABASE_URL
+    if serving_url != migration_url:
+        serves = await _tables(serving_url)
+        print(f"schema: the serving role reads {_target(serving_url)}, {len(serves)} tables")
+        missing = REQUIRED - serves
+        if missing:
+            print(
+                f"tables the serving role cannot see: {sorted(missing)}",
+                file=sys.stderr,
+            )
+            return 1
     return 0
 
 
