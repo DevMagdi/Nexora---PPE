@@ -62,6 +62,12 @@ async def test_alembic_upgrade_applies_the_full_schema_to_sqlite(tmp_path, monke
     root_logger.setLevel(logging.INFO)
     database_path = tmp_path / "migration-test.db"
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{database_path.as_posix()}")
+    # The migration role is this same file. A test that migrates must not inherit the
+    # ambient MIGRATION_DATABASE_URL: in the postgres job it is the Postgres test database,
+    # so alembic migrated that one and this file stayed empty.
+    monkeypatch.setattr(
+        settings, "MIGRATION_DATABASE_URL", f"sqlite+aiosqlite:///{database_path.as_posix()}"
+    )
 
     try:
         await upgrade_database()

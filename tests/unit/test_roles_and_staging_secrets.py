@@ -109,6 +109,10 @@ def test_the_role_constraint_is_added_when_every_role_is_known(tmp_path, monkeyp
 
     db_path = tmp_path / "roles_ok.db"
     monkeypatch.setattr(app_settings, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    # The migration role is this same file. A test that migrates must not inherit the
+    # ambient MIGRATION_DATABASE_URL: in the postgres job it is the Postgres test database,
+    # so alembic migrated that one and this file stayed empty.
+    monkeypatch.setattr(app_settings, "MIGRATION_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
     config = _upgrade_to(db_path, PREVIOUS_REVISION)
     with sqlite3.connect(db_path) as db:
         for role in ("admin", "supervisor", "viewer"):
@@ -132,6 +136,7 @@ def test_an_unknown_role_is_reported_and_left_alone(tmp_path, monkeypatch, caplo
 
     db_path = tmp_path / "roles_bad.db"
     monkeypatch.setattr(app_settings, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    monkeypatch.setattr(app_settings, "MIGRATION_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
     config = _upgrade_to(db_path, PREVIOUS_REVISION)
     with sqlite3.connect(db_path) as db:
         db.execute(
@@ -153,6 +158,7 @@ def test_an_existing_legacy_role_is_rewritten_to_its_catalogue_name(tmp_path, mo
 
     db_path = tmp_path / "roles_keep.db"
     monkeypatch.setattr(app_settings, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    monkeypatch.setattr(app_settings, "MIGRATION_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
     config = _upgrade_to(db_path, PREVIOUS_REVISION)
     with sqlite3.connect(db_path) as db:
         db.execute(

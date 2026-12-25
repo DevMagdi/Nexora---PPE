@@ -50,6 +50,10 @@ async def test_startup_still_fails_closed_when_the_database_never_arrives(monkey
 def test_migrations_can_run_twice_and_the_schema_stays_intact(tmp_path, monkeypatch):
     db_path = tmp_path / "twice.db"
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    # The migration role is this same file. A test that migrates must not inherit the
+    # ambient MIGRATION_DATABASE_URL: in the postgres job it is the Postgres test database,
+    # so alembic migrated that one and this file stayed empty.
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
     config = Config(str(__import__("pathlib").Path("alembic.ini").resolve()))
 
     command.upgrade(config, "head")

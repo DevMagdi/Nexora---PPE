@@ -168,3 +168,18 @@ def test_production_refuses_a_database_that_dies_with_its_container():
         session.assert_production_database()
     finally:
         session.settings = original
+
+
+def test_the_startup_runs_the_refusal_before_it_touches_the_database():
+    """The refusal is only worth anything if the application's own startup calls it.
+
+    That call is the line a later edit drops without any test noticing, so it is pinned here,
+    in the job that fails when it goes missing.
+    """
+    import inspect
+
+    from app.main import lifespan
+
+    source = inspect.getsource(lifespan)
+    assert "assert_production_database()" in source
+    assert source.index("assert_production_database()") < source.index("upgrade_database")

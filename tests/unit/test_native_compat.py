@@ -507,6 +507,9 @@ def test_alembic_cli_wrapper_migrates_with_blocked_compiled_modules(
         {
             "APP_ENV": "dev",
             "DATABASE_URL": f"sqlite+aiosqlite:///{database}",
+            # Both, because alembic resolves the migration role first: inheriting the ambient
+            # one migrates the Postgres test database and leaves this file empty.
+            "MIGRATION_DATABASE_URL": f"sqlite+aiosqlite:///{database}",
             "JWT_SECRET": "unit-test-secret-long-enough-for-hs256-0123456789",
         }
     )

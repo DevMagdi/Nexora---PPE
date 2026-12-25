@@ -16,6 +16,10 @@ def test_migration_upgrades_unversioned_installation_and_removes_obsolete_scope(
 ):
     path = tmp_path / "legacy.db"
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{path}")
+    # The migration role is this same file. A test that migrates must not inherit the
+    # ambient MIGRATION_DATABASE_URL: in the postgres job it is the Postgres test database,
+    # so alembic migrated that one and this file stayed empty.
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", f"sqlite+aiosqlite:///{path}")
     command.upgrade(Config("alembic.ini"), "bec6d3a1cd21")
     with sqlite3.connect(path) as db:
         db.execute(
@@ -70,6 +74,7 @@ def test_migration_upgrades_unversioned_installation_and_removes_obsolete_scope(
 def test_existing_operator_becomes_a_supervisor_without_losing_the_admin(tmp_path, monkeypatch):
     path = tmp_path / "security.db"
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{path}")
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", f"sqlite+aiosqlite:///{path}")
     command.upgrade(Config("alembic.ini"), "20261012sec")
     with sqlite3.connect(path) as db:
         for name, role in [("admin", "admin"), ("shift-lead", "operator")]:
@@ -88,6 +93,7 @@ def test_existing_operator_becomes_a_supervisor_without_losing_the_admin(tmp_pat
 def test_typed_source_migration_is_additive_and_preserves_existing_streams(tmp_path, monkeypatch):
     path = tmp_path / "typed.db"
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{path}")
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", f"sqlite+aiosqlite:///{path}")
     monkeypatch.setattr(settings, "CAMERA_CREDENTIAL_KEY", secrets.token_urlsafe(32))
     config = Config("alembic.ini")
     command.upgrade(config, "20261024ind")

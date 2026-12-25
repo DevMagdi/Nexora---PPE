@@ -84,6 +84,10 @@ def _database(tmp_path, monkeypatch, key: str, rows: list[tuple]) -> str:
     """
     url = f"sqlite+aiosqlite:///{tmp_path / 'rotation.db'}"
     monkeypatch.setattr(settings, "DATABASE_URL", url)
+    # The migration role is this same file. A test that migrates must not inherit the
+    # ambient MIGRATION_DATABASE_URL: in the postgres job it is the Postgres test database,
+    # so alembic migrated that one and this file stayed empty.
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", url)
     monkeypatch.setattr(settings, "CAMERA_CREDENTIAL_KEY", key)
     config = Config("alembic.ini")
     config.set_main_option("script_location", "migrations")

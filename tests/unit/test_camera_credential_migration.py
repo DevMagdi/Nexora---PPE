@@ -56,6 +56,10 @@ def _seed_legacy_row(db_path: Path) -> None:
 def test_upgrade_encrypts_an_existing_plaintext_password(tmp_path, monkeypatch, key):
     db_path = tmp_path / "legacy.db"
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    # The migration role is this same file. A test that migrates must not inherit the
+    # ambient MIGRATION_DATABASE_URL: in the postgres job it is the Postgres test database,
+    # so alembic migrated that one and this file stayed empty.
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
     config = _config()
     command.upgrade(config, PREVIOUS_REVISION)
     _seed_legacy_row(db_path)
@@ -78,6 +82,7 @@ def test_upgrade_encrypts_an_existing_plaintext_password(tmp_path, monkeypatch, 
 def test_upgrade_refuses_to_run_without_a_key(tmp_path, monkeypatch):
     db_path = tmp_path / "nokey.db"
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
     monkeypatch.setattr(settings, "CAMERA_CREDENTIAL_KEY", "")
     config = _config()
     command.upgrade(config, PREVIOUS_REVISION)
@@ -99,6 +104,7 @@ def test_an_upgraded_database_upgrades_again_without_touching_the_secret(
 ):
     db_path = tmp_path / "twice.db"
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
+    monkeypatch.setattr(settings, "MIGRATION_DATABASE_URL", f"sqlite+aiosqlite:///{db_path}")
     config = _config()
     command.upgrade(config, PREVIOUS_REVISION)
     _seed_legacy_row(db_path)
