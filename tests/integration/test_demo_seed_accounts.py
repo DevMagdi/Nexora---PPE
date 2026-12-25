@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 
 from app.core.auth import hash_password
 from app.db.models import Camera, CameraZone, Site, User
@@ -226,3 +226,29 @@ async def test_a_run_without_a_password_does_not_delete_the_logins(
     await seed_demo(anchor=ANCHOR, session_factory=_Shared(), frames_dir=frames, app_env="dev")
     after = await _demo_users(db_session)
     assert len(after) == len(before)
+
+
+async def test_the_seed_reads_the_zones_the_database_carries_not_the_plan(db_session, run_seed):
+    """A plan and a database that disagree about zone names stop the run.
+
+    The hosted demo is the case this is for: the accounts carried «خط التعبئة» while the site's
+    only camera carried «منطقة التحميل» and «منطقة محظورة». Every check passed, because both
+    names are plausible and nothing compared them, and the accounts saw an empty queue.
+    """
+    from app.demo.plan import build_plan
+    from app.demo.seed import DemoSeedRefused, assert_account_zones_exist
+
+    await run_seed()
+
+    # The same installation, re-drawn the way another path would: the zones the accounts carry
+    # are gone from the cameras.
+    await db_session.execute(delete(CameraZone))
+    await db_session.commit()
+
+    with pytest.raises(DemoSeedRefused) as refused:
+        await assert_account_zones_exist(db_session, build_plan(ANCHOR))
+    message = str(refused.value)
+    assert "which no camera" in message
+    assert "(no zones)" in message
+    # The refusal names the account and the zone, so the person can fix it without guessing.
+    assert "demo-" in message

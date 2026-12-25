@@ -6,6 +6,14 @@ hosted demo is, with different site names and a portfolio key of its own - runni
 that dataset with this one. Fix the live installation in the console; use this for the fresh
 install that has to be reproducible.
 
+**Its account zones are only meaningful on a database it created.** A zone-confined account's
+zone is read from the plan's own cameras (`account_zone`), so the name is correct exactly when
+the cameras in front of it are the ones this plan drew. On the hosted demo they were not: the
+accounts carried «خط التعبئة» while the site's only camera carried «منطقة التحميل» and
+«منطقة محظورة», and every check passed because both names were spelled plausibly. That is why
+`assert_account_zones_exist` reads the database before the accounts are written: a plan and a
+database that disagree are a refusal, not a silent empty queue.
+
 Three rules shape this module.
 
 **It refuses rather than guesses.** The seed writes sites, cameras, zones, violations, health
@@ -234,6 +242,48 @@ DEMO_PASSWORD_ENV = "DEMO_ACCOUNT_PASSWORD"
 DEMO_TOTP_ENV = "DEMO_ACCOUNT_TOTP_SECRET"
 
 
+async def assert_account_zones_exist(db, plan: DemoPlan) -> None:
+    """Refuse when a zone an account would be confined to is not a zone a camera carries.
+
+    The API refuses such an account and the queue it produces is empty, so a seed that wrote one
+    would leave a demonstration that looks like "nothing to do". The names are read from the
+    database here, not from the plan that wrote the accounts, which is the whole point: a plan
+    whose cameras were edited, or a database whose cameras were drawn by something else, has to
+    stop the run rather than produce an account nobody can explain.
+    """
+    rows = (
+        await db.execute(
+            select(Camera.site_id, CameraZone.name).join(
+                CameraZone, CameraZone.camera_id == Camera.id
+            )
+        )
+    ).all()
+    carried: dict[int | None, set[str]] = {}
+    for site_id, name in rows:
+        carried.setdefault(site_id, set()).add(name)
+
+    for definition in DEMO_ACCOUNTS:
+        zone = account_zone(definition)
+        if zone is None:
+            continue
+        site_id = None
+        if definition.site_index is not None:
+            site_id = (
+                await db.execute(
+                    select(Site.id).where(Site.name == plan.sites[definition.site_index].name)
+                )
+            ).scalar_one()
+        known = sorted(carried.get(site_id, set()))
+        if zone in known:
+            continue
+        raise DemoSeedRefused(
+            f"Refused: {definition.username} would be confined to zone {zone!r}, which no camera "
+            f"on its site carries. This site's cameras carry: "
+            f"{', '.join(known) if known else '(no zones)'}. The plan and the database disagree; "
+            "fix the plan's camera zones or the installation's accounts before seeding."
+        )
+
+
 async def _seed_accounts(db, plan: DemoPlan) -> int:
     """Write or correct the demo logins, one per username. Running twice changes nothing twice."""
     password = os.environ.get(DEMO_PASSWORD_ENV)
@@ -242,6 +292,8 @@ async def _seed_accounts(db, plan: DemoPlan) -> int:
         # Coherent demo, no logins: the data is what the tests and the console need. The
         # accounts are opt-in because they need a password that is not in this file.
         return 0
+
+    await assert_account_zones_exist(db, plan)
 
     written = 0
     for definition in DEMO_ACCOUNTS:
