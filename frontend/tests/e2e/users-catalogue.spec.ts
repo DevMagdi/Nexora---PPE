@@ -92,7 +92,9 @@ test("a role the catalogue serves can be assigned through the screen", async ({ 
     username: string
     role: string
   }[]
-  const created = listed.find((user) => user.username === wanted)
+  // The server lowercases usernames, so the lookup compares without case: the account is real,
+  // and a case-sensitive comparison is a spec looking for a name that was never stored.
+  const created = listed.find((user) => user.username.toLowerCase() === wanted.toLowerCase())
   // The message carries the list, so a creation that did not take is named here instead of
   // showing up as a control that never appears.
   expect(
@@ -101,8 +103,15 @@ test("a role the catalogue serves can be assigned through the screen", async ({ 
   ).toBeTruthy()
   const username = created?.username ?? wanted
   // Whatever the catalogue says is assignable, as long as it is a change: the spec does not need
-  // to know which roles those are.
-  const target = roles.find((role) => role.assignable && role.key !== created?.role)
+  // to know which roles those are. The scope is read from the permission table the server also
+  // serves, and a role scoped to a site is preferred: the account already has one, whereas a
+  // zone role needs a zone the seed may not have drawn and a portfolio role needs a portfolio.
+  const table = (await (await page.request.get("/api/v1/meta/permissions")).json()) as {
+    roles?: { role: string; scope?: string }[]
+  }
+  const scopeOf = (key: string) => table.roles?.find((entry) => entry.role === key)?.scope
+  const candidates = roles.filter((role) => role.assignable && role.key !== created?.role)
+  const target = candidates.find((role) => scopeOf(role.key) === "site") ?? candidates[0]
   expect(target).toBeTruthy()
 
   // A role that needs a zone is refused on an account without one, which is a real rule, so the

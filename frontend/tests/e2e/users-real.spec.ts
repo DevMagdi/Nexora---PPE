@@ -191,6 +191,35 @@ test("a real 401 mid-action reads in Arabic and never looks like success", async
   await expect(page.getByRole("status")).toHaveCount(0)
 })
 
+test("an administrator cannot touch an account at or above its own level", async ({ page }) => {
+  // The rule is real - `level(user.role) >= level(admin.role)` refuses before anything else -
+  // but it needs an actor that holds `manage_users` and a target at or above that actor, and
+  // provisioning an administrator is the CLI's job. When the seed has such a pair the rule is
+  // asserted; when it does not, the skip says what the fixture is missing rather than leaving
+  // the rule untested and unmentioned.
+  const me = (await (await page.request.get("/api/v1/auth/me")).json()) as {
+    id: number
+    level?: number
+  }
+  const rows = (await (await page.request.get("/api/v1/auth/users")).json()) as {
+    id: number
+    username: string
+    level?: number
+  }[]
+  const mine = rows.find((row) => row.id === me.id)
+  const above = rows.find((row) => row.id !== mine?.id && (row.level ?? 0) >= (mine?.level ?? 0))
+  test.skip(
+    !above,
+    "the seed has no account at or above the acting administrator's level; one is provisioned by the CLI, not the API",
+  )
+  const refused = await page.request.patch(`/api/v1/auth/users/${above?.id}`, {
+    data: { role: "viewer" },
+    headers: await csrfHeaders(page.request),
+  })
+  expect(refused.status()).toBe(403)
+  expect((await refused.json()).detail).toMatch(/at or above your level/i)
+})
+
 test("a real 403 for a supervisor, and the console does not offer the screen", async ({
   page,
   browser,
@@ -209,8 +238,11 @@ test("a real 403 for a supervisor, and the console does not offer the screen", a
     headers: await csrfHeaders(supervisor.request),
   })
   expect(refused.status()).toBe(403)
-  // The refusal is about the actor's level, not about the token it also needed.
-  expect((await refused.json()).detail).toMatch(/at or above your level/i)
+  // A supervisor has no `manage_users`, so the refusal comes from the capability dependency,
+  // before the route body and before any level comparison: the detail is the capability, not
+  // the level. The level rule needs an actor that already holds `manage_users`, and this is
+  // not that actor.
+  expect((await refused.json()).detail).toMatch(/insufficient permissions/i)
   const list = await supervisor.request.get("/api/v1/auth/users")
   expect(list.status()).toBe(403)
 
