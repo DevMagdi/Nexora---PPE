@@ -27,10 +27,14 @@ test.beforeAll(async ({ playwright }) => {
     baseURL: BASE,
     storageState: process.env.REAL_STATE ?? "/tmp/nexora-real/state.json",
   })
-  await context.patch("/api/v1/auth/users/2", {
-    data: { role: "supervisor", site_id: null },
+  // `site_supervisor`, not the legacy `supervisor`: the API's role list is a Literal of the
+  // eleven names it serves, so a dead name is refused by body validation before the route runs.
+  // The status is asserted because a reset that quietly does nothing is worse than no reset.
+  const reset = await context.patch("/api/v1/auth/users/2", {
+    data: { role: "site_supervisor" },
     headers: await csrfHeaders(context),
   })
+  expect(reset.status(), `the reset did not reset: ${await reset.text()}`).toBe(200)
   await context.dispose()
 })
 
@@ -277,22 +281,27 @@ test("two changes to one account fired at once leave one consistent role", async
   const headers = await csrfHeaders(page.request)
   const [first, second] = await Promise.all([
     page.request.patch("/api/v1/auth/users/2", { data: { role: "viewer" }, headers }),
-    page.request.patch("/api/v1/auth/users/2", { data: { role: "supervisor" }, headers }),
+    page.request.patch("/api/v1/auth/users/2", { data: { role: "site_supervisor" }, headers }),
   ])
-  expect([200, 409]).toContain(first.status())
-  expect([200, 409]).toContain(second.status())
+  // The route takes the row with SELECT ... FOR UPDATE, so the two writes serialize: both
+  // succeed and the account ends on whichever committed last. A 409 here would be the
+  // "at least one active administrator" rule, which cannot fire for this account.
+  expect(first.status()).toBe(200)
+  expect(second.status()).toBe(200)
   const rows = (await (await page.request.get("/api/v1/auth/users")).json()) as {
     id: number
     role: string
   }[]
   const stored = rows.find((row) => row.id === 2)
-  expect(["viewer", "supervisor"]).toContain(stored?.role)
+  expect(["viewer", "site_supervisor"]).toContain(stored?.role)
   await openUsers(page)
   await expect(page.getByLabel("دور line.supervisor")).toHaveValue(stored?.role ?? "")
 
-  // Leave the account as the other tests expect to find it, so a rerun starts equal.
-  await page.request.patch("/api/v1/auth/users/2", {
-    data: { role: "supervisor" },
+  // Leave the account as the other tests expect to find it, so a rerun starts equal - and
+  // prove it did, rather than assuming the request was accepted.
+  const restored = await page.request.patch("/api/v1/auth/users/2", {
+    data: { role: "site_supervisor" },
     headers: await csrfHeaders(page.request),
   })
+  expect(restored.status(), `the cleanup did not clean up: ${await restored.text()}`).toBe(200)
 })

@@ -16,12 +16,17 @@ test.describe("second factor enrolment", () => {
     const password = "EnrolPath!2026-Strong"
 
     // Issued by the signed-in admin, the way a site administrator creates an account.
+    // `site_supervisor` is a site role, so it needs a real site: the server refuses a site role
+    // on an account with no site, and `supervisor` is not a name the API serves any more.
+    const sites = (await (await page.request.get("/api/v1/sites")).json()) as { id: number }[]
+    expect(sites.length).toBeGreaterThan(0)
     const issued = await page.request.post("/api/v1/auth/users", {
-      data: { username, role: "supervisor", site_id: null },
+      data: { username, role: "site_supervisor", site_id: sites[0].id },
       headers: await csrfHeaders(page.request),
     })
-    expect(issued.ok()).toBeTruthy()
-    const account = (await issued.json()) as { id: number; initial_password?: string }
+    const issuedBody = await issued.text()
+    expect(issued.status(), issuedBody).toBe(201)
+    const account = JSON.parse(issuedBody) as { id: number; initial_password?: string }
     expect(account.initial_password ?? "").toBeTruthy()
 
     // A password alone is not enough, and no session is issued.
