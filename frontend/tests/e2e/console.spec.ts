@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test"
 import AxeBuilder from "@axe-core/playwright"
-import { CATALOGUE_ROLES, IMAGE, mockApi, navigate } from "./fixtures"
+import { buildEvents, CATALOGUE_ROLES, IMAGE, mockApi, navigate } from "./fixtures"
 import { chooseCreateRole, openCreate } from "./create-account.mjs"
 
 test("login uses the fixed identity and validates credentials", async ({ page }, info) => {
@@ -118,7 +118,10 @@ test("alerts can be reviewed, resolved and exported with server filters", async 
   await page.goto("/")
   await navigate(page, "التنبيهات وسجل الأحداث")
   await page.getByLabel("الحالة", { exact: true }).selectOption("open")
-  await expect(page.locator("tbody tr")).toHaveCount(4)
+  // Counted from the events the fixture builds, not typed here: the next person to add an event
+  // should not have to know that this spec exists.
+  const openEvents = buildEvents().filter((event) => !event.is_resolved).length
+  await expect(page.locator("tbody tr")).toHaveCount(openEvents)
   await page.getByRole("button", { name: "عرض دليل الحدث 1" }).click()
   await expect(page.getByRole("dialog").getByRole("img")).toBeVisible()
   // Scoped to the dialog: a row now offers its own "إغلاق" (the admin may close events), so

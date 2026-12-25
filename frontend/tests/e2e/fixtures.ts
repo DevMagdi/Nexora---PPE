@@ -61,6 +61,51 @@ export const CATALOGUE_ROLES = [
   { key: "service_account", label_ar: "حساب خدمة", assignable: false, level: 5 },
 ]
 
+/**
+ * The events the mock serves. Exported so a spec can count what the fixture holds instead of
+ * typing the number: adding an event here should not fail a screen that renders it correctly.
+ */
+export function buildEvents(options: { empty?: boolean } = {}) {
+  // The lifecycle rides on every fixture event, because a screen that only works when the
+  // server omits it is a screen nobody has seen working.
+  const events = options.empty
+    ? []
+    : Array.from({ length: 6 }, (_, index) => ({
+        id: index + 1,
+        camera_id: 1,
+        violation_type: index % 2 ? "NO-Safety Vest" : "NO-Hardhat",
+        confidence: 0.87 + index / 100,
+        timestamp: stamp,
+        resolved_at: index > 3 ? stamp : null,
+        is_resolved: index > 3,
+        frame_path: "camera_1/evidence.jpg",
+        frame_url: "/frames/camera_1/evidence.jpg",
+        status: index > 3 ? "closed" : index === 1 ? "acknowledged" : "open",
+        severity: index % 2 ? "high" : "critical",
+        due_at: stamp,
+        is_overdue: index === 2,
+        minutes_overdue: index === 2 ? 35 : 0,
+        acknowledged_at: index === 1 ? stamp : null,
+        acknowledged_by: index === 1 ? 1 : null,
+        acknowledged_by_name: index === 1 ? "supervisor" : null,
+        owner_user_id: index === 1 ? 1 : null,
+        owner_name: index === 1 ? "supervisor" : null,
+        responsible_role: index === 2 ? "hse_officer" : "site_supervisor",
+        responsible_role_label: index === 2 ? "مسؤول السلامة (HSE)" : "مشرف الموقع",
+        escalated_at: index === 2 ? stamp : null,
+        escalated_to_role: index === 2 ? "hse_officer" : null,
+        escalated_to_role_label: index === 2 ? "مسؤول السلامة (HSE)" : null,
+        closed_by: index > 3 ? 1 : null,
+        closed_by_name: index > 3 ? "supervisor" : null,
+        action_taken: index > 3 ? "أُوقف العامل وأُحضرت خوذة" : null,
+        closure_evidence: index > 3 ? "إعادة فحص الكاميرا" : null,
+        // The server's per-viewer answer: the fixture's account is an administrator, so every
+        // open row is closable by it.
+        closeable: index <= 3,
+      }))
+  return events
+}
+
 export async function mockApi(
   page: Page,
   options: {
@@ -120,43 +165,7 @@ export async function mockApi(
   const blockedRules = options.checkpointRules ?? ["gloves", "boots", "goggles"]
   const blockedFor = (enabled: string[]) => enabled.filter((key) => blockedRules.includes(key))
 
-  // The lifecycle rides on every fixture event, because a screen that only works when the
-  // server omits it is a screen nobody has seen working.
-  let events = options.empty
-    ? []
-    : Array.from({ length: 6 }, (_, index) => ({
-        id: index + 1,
-        camera_id: 1,
-        violation_type: index % 2 ? "NO-Safety Vest" : "NO-Hardhat",
-        confidence: 0.87 + index / 100,
-        timestamp: stamp,
-        resolved_at: index > 3 ? stamp : null,
-        is_resolved: index > 3,
-        frame_path: "camera_1/evidence.jpg",
-        frame_url: "/frames/camera_1/evidence.jpg",
-        status: index > 3 ? "closed" : index === 1 ? "acknowledged" : "open",
-        severity: index % 2 ? "high" : "critical",
-        due_at: stamp,
-        is_overdue: index === 2,
-        minutes_overdue: index === 2 ? 35 : 0,
-        acknowledged_at: index === 1 ? stamp : null,
-        acknowledged_by: index === 1 ? 1 : null,
-        acknowledged_by_name: index === 1 ? "supervisor" : null,
-        owner_user_id: index === 1 ? 1 : null,
-        owner_name: index === 1 ? "supervisor" : null,
-        responsible_role: index === 2 ? "hse_officer" : "site_supervisor",
-        responsible_role_label: index === 2 ? "مسؤول السلامة (HSE)" : "مشرف الموقع",
-        escalated_at: index === 2 ? stamp : null,
-        escalated_to_role: index === 2 ? "hse_officer" : null,
-        escalated_to_role_label: index === 2 ? "مسؤول السلامة (HSE)" : null,
-        closed_by: index > 3 ? 1 : null,
-        closed_by_name: index > 3 ? "supervisor" : null,
-        action_taken: index > 3 ? "أُوقف العامل وأُحضرت خوذة" : null,
-        closure_evidence: index > 3 ? "إعادة فحص الكاميرا" : null,
-        // The server's per-viewer answer: the fixture's account is an administrator, so every
-        // open row is closable by it.
-        closeable: index <= 3,
-      }))
+  let events = buildEvents(options)
   const rules = [
     { key: "helmet", label_ar: "خوذة أمان", label_en: "Hardhat" },
     { key: "vest", label_ar: "سترة عاكسة", label_en: "Safety Vest" },
