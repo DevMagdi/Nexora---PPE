@@ -435,4 +435,15 @@ class DeferredDetector:
         return self._detector.model_identity if self._detector is not None else None
 
     def __getattr__(self, name):
+        # Startup wires the shared inference queue to ``detector.detect`` before a single
+        # frame exists: CameraManager builds that queue in its constructor, and the whole
+        # process used to die there on a deployment that installs the web profile. Answering
+        # this one attribute with a callable keeps the process up - the console, the queue,
+        # the reports and every read serve - and the refusal arrives on the call that
+        # actually needed the model, carrying the same sentence the routes return.
+        if name == "detect":
+            return self._detect_when_loaded
         return getattr(self._load(), name)
+
+    def _detect_when_loaded(self, *args, **kwargs):
+        return self._load().detect(*args, **kwargs)
