@@ -170,6 +170,8 @@ async def test_after_an_escalation_only_the_role_it_moved_to_can_close(test_clie
     violation = await _violation(db_session, camera, minutes_ago=45)
     violation_id = violation.id
     supervisor = await _account(db_session, "sup-moved", "site_supervisor", site.id)
+    # The officer is the first role up the chain, and it needs a zone to count as a holder.
+    await _account(db_session, "officer-moved", "hse_officer", site.id, zone="A")
     manager = await _account(db_session, "hse-moved", "hse_manager", site.id)
     supervisor_headers = await auth_headers(db_session, supervisor)
     manager_headers = await auth_headers(db_session, manager)
@@ -202,6 +204,9 @@ async def test_after_an_escalation_only_the_role_it_moved_to_can_close(test_clie
 async def test_a_violation_past_its_due_time_escalates_exactly_once(db_session):
     site = await _site(db_session, "مصنع الحديد")
     camera = await _camera(db_session, site)
+    # Somebody has to be in the role it moves to: the sweep will not hand a violation to a role
+    # with no eligible holder, and an officer account is zone-requiring, so it carries one.
+    await _account(db_session, "officer-once", "hse_officer", site.id, zone="A")
     # A bare head falls due in 30 minutes; this one happened 45 minutes ago.
     violation = await _violation(db_session, camera, minutes_ago=45)
     assert violation.severity == "critical"
@@ -497,4 +502,51 @@ async def test_a_closure_after_the_due_time_does_not_escalate_it_retroactively(d
 
     assert await escalate_once(db_session) == []
     await db_session.refresh(violation)
+    assert violation.escalated_at is None
+
+
+async def test_escalation_never_hands_a_row_to_a_role_with_nobody_in_it(test_client, db_session):
+    """The invariant: an escalated violation is always visible to at least one account.
+
+    A role is only a place to hand a violation if somebody can act on it. The sweep used to move
+    a row exactly one step and assume there was somebody there; on a site whose officer accounts
+    carry no zone the row moved to `hse_officer`, which can see nothing, so it looked handled and
+    was invisible to everyone. This test holds both halves of the fix: climb past an empty role,
+    and stay put when every role above is empty.
+    """
+    site = await _site(db_session, "مصنع الصفائح")
+    camera = await _camera(db_session, site)
+    supervisor = await _account(db_session, "sup-chain", "site_supervisor", site.id)
+    manager = await _account(db_session, "mgr-chain", "hse_manager", site.id)
+    assert supervisor and manager
+
+    # An officer account exists but carries no zone, which is the state the demo was in: the
+    # queue denies a zone-requiring account with no zone everything, so it is not a holder.
+    await _account(db_session, "officer-nozone", "hse_officer", site.id)
+
+    violation = await _violation(db_session, camera, minutes_ago=45)
+    moved = await escalate_once(db_session)
+
+    assert moved, "the row should have climbed to the manager"
+    row = next(item for item in moved if item["violation_id"] == violation.id)
+    assert row["to_role"] == "hse_manager"
+    assert row["skipped_roles"] == ["hse_officer"], row
+
+    await db_session.refresh(violation)
+    assert violation.responsible_role == "hse_manager"
+
+
+async def test_a_row_with_nobody_above_it_stays_where_it_is(test_client, db_session):
+    """No eligible holder anywhere above: the row keeps the owner it has, it does not vanish."""
+    site = await _site(db_session, "ورشة بلا مشرفين")
+    camera = await _camera(db_session, site)
+    await _account(db_session, "sup-alone", "site_supervisor", site.id)
+    violation = await _violation(db_session, camera, minutes_ago=45)
+    before_role = violation.responsible_role
+
+    moved = await escalate_once(db_session)
+
+    assert all(item["violation_id"] != violation.id for item in moved)
+    await db_session.refresh(violation)
+    assert violation.responsible_role == before_role
     assert violation.escalated_at is None

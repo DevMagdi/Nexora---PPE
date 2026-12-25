@@ -80,10 +80,68 @@ async def _fill_missing_due_times(session) -> int:
     return len(rows)
 
 
+async def _has_eligible_holder(session, role: str, violation: Violation) -> bool:
+    """Is there at least one active account that could see and close this violation?
+
+    A role is only a place to hand a violation if somebody is standing in it. The sweep used to
+    move a row exactly one step up and assume someone was there; on a site whose officer accounts
+    carry no zone the row landed with a role that can see nothing, because the queries deny a
+    zone-requiring account with no zone everything. The row then looked handled - it had an
+    owner role and an escalation timestamp - while nobody could open it. That is worse than not
+    escalating at all.
+
+    The checks mirror the scopes the routes apply, so "eligible" means the same thing here as it
+    does when the person opens their queue: the role matches, the account is active, a
+    zone-requiring role has a zone, and a site-confined account is at the camera's site.
+    """
+    from sqlalchemy import func, or_
+
+    from app.core.roles import requires_zone
+    from app.db.models import Camera, User
+
+    site_id = (
+        await session.execute(select(Camera.site_id).where(Camera.id == violation.camera_id))
+    ).scalar_one_or_none()
+    query = select(User.id).where(User.role == normalise_role(role), User.is_active.is_(True))
+    if requires_zone(role):
+        # Deny closed, the same rule the queue applies: a zone-requiring account with no zone
+        # sees nothing, so it does not count as a holder.
+        query = query.where(func.length(func.trim(func.coalesce(User.zone, ""))) > 0)
+        zone = (violation.zone or "").strip()
+        if zone:
+            query = query.where(User.zone == zone)
+    if site_id is not None:
+        query = query.where(or_(User.site_id.is_(None), User.site_id == site_id))
+    return (await session.execute(query.limit(1))).first() is not None
+
+
+async def _next_role_with_a_holder(
+    session, from_role: str, violation: Violation
+) -> tuple[str | None, list[str]]:
+    """The next role up the chain that has an eligible holder, and the empty roles passed over.
+
+    Walks the site chain rather than taking one step, so an empty role cannot swallow a
+    violation. Returns (None, skipped) when no role above this one has anybody in it: the row
+    stays where it is, still visible to whoever can see it today, rather than moving to nobody.
+    """
+    skipped: list[str] = []
+    candidate = next_role_up(from_role)
+    while candidate is not None:
+        if await _has_eligible_holder(session, candidate, violation):
+            return candidate, skipped
+        skipped.append(candidate)
+        candidate = next_role_up(candidate)
+    return None, skipped
+
+
 async def _escalate_row(session, violation: Violation, moment: datetime) -> dict | None:
     """Move one violation up the chain, or return None when another writer got there first."""
     from_role = normalise_role(violation.responsible_role) or STARTING_ROLE
-    to_role = next_role_up(from_role) or from_role
+    to_role, skipped_roles = await _next_role_with_a_holder(session, from_role, violation)
+    if to_role is None:
+        # Nobody above this role can act on it. Leaving it where it is keeps it visible; moving
+        # it to an empty role would hide it behind a role name. The caller reports the condition.
+        return None
     due_at = violation.due_at or due_at_for(
         violation.severity or severity_for(violation.violation_type), violation.timestamp
     )
@@ -142,6 +200,10 @@ async def _escalate_row(session, violation: Violation, moment: datetime) -> dict
             "due_at": due_at.isoformat() if due_at else None,
             "minutes_overdue": minutes_overdue(due_at, moment),
             "to_role_label": ROLE_LABELS.get(to_role, to_role),
+            # Recorded, not silently skipped: a row that had to climb past an empty role is a
+            # staffing fact about the site, and the audit trail is where it stays legible.
+            "skipped_roles": skipped_roles,
+            "skipped_roles_labels": [ROLE_LABELS.get(role, role) for role in skipped_roles],
             "before": before,
             "after": after,
         },
@@ -150,6 +212,7 @@ async def _escalate_row(session, violation: Violation, moment: datetime) -> dict
         "violation_id": violation.id,
         "from_role": from_role,
         "to_role": to_role,
+        "skipped_roles": skipped_roles,
         "minutes_overdue": minutes_overdue(due_at, moment),
     }
 
