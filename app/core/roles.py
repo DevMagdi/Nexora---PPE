@@ -121,6 +121,9 @@ VIEW_AUDIT = "view_audit"
 APPROVE_DUAL_CONTROL = "approve_dual_control"
 GRANT_PROVIDER_ACCESS = "grant_provider_access"
 MANAGE_SERVICE_TOKENS = "manage_service_tokens"
+# Reading which checkpoint the installation runs and what it can raise. Operational
+# information for the people who run the plant, not a secret and not a viewer's business.
+VIEW_MODEL_IDENTITY = "view_model_identity"
 
 CAPABILITIES: dict[str, frozenset[str]] = {
     # The platform operator runs the installation: accounts, sources, retention, provider
@@ -145,6 +148,7 @@ CAPABILITIES: dict[str, frozenset[str]] = {
             APPROVE_DUAL_CONTROL,
             GRANT_PROVIDER_ACCESS,
             MANAGE_SERVICE_TOKENS,
+            VIEW_MODEL_IDENTITY,
         }
     ),
     # A site's own administrator: its people, its cameras, its zones, its approved rules. Not
@@ -165,6 +169,7 @@ CAPABILITIES: dict[str, frozenset[str]] = {
             APPROVE_DETECTION_RULE,
             MANAGE_SITE_SETTINGS,
             APPROVE_DUAL_CONTROL,
+            VIEW_MODEL_IDENTITY,
         }
     ),
     # The safety manager owns the rules and the record, and proposes rather than applies:
@@ -181,6 +186,7 @@ CAPABILITIES: dict[str, frozenset[str]] = {
             PROPOSE_DETECTION_RULE,
             MANAGE_ZONES,
             VIEW_AUDIT,
+            VIEW_MODEL_IDENTITY,
         }
     ),
     # The safety officer works the alerts in their own zone.
@@ -198,6 +204,7 @@ CAPABILITIES: dict[str, frozenset[str]] = {
             MANAGE_CAMERAS,
             MANAGE_ZONES,
             MANAGE_ALERT_SOUNDS,
+            VIEW_MODEL_IDENTITY,
         }
     ),
     # Live only. No playback, no export - and the console's live screen is opened per site by

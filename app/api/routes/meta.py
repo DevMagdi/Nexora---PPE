@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Request
 
 from app.camera.dvr import VENDORS
 from app.camera.types import SOURCE_TYPES
-from app.core.auth import get_current_user, require_roles
+from app.core.auth import get_current_user, require_capability
 from app.core.config import settings
 from app.core.model_status import capability_report, identity
 from app.core.postprocess import NEAR_TIE_MARGIN, NEGATIVE_CLEAR_MARGIN
@@ -20,12 +20,16 @@ def ppe_classes(request: Request, user: User = Depends(get_current_user)):
 
 
 @router.get("/system")
-def system_meta(request: Request, user: User = Depends(require_roles("admin", "supervisor"))):
+def system_meta(
+    request: Request, user: User = Depends(require_capability("view_model_identity"))
+):
     """The installation's own shape - checkpoint, confidence, capability matrix.
 
-    Administrator and supervisor only: it names the model the site runs and what it can and
-    cannot raise, which is operational information about the installation rather than
-    something every viewer needs."""
+    Gated on one capability rather than a list of role names: it names the model the site
+    runs and what it can and cannot raise, which is operational information for the people
+    who run the plant - the site administrator, the safety manager, the supervisor - and not
+    something every viewer needs. A role that runs an installation holds the capability; no
+    route and no screen keeps a second list of who may look."""
     detector = getattr(request.app.state, "detector", None)
     classes = capability_report(detector)
     model = identity(detector)
