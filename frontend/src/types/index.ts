@@ -331,6 +331,8 @@ export interface UserAccount extends MeResponse {
   created_at: string
   /** NULL means every site; a value confines the account to that site. */
   site_id?: number | null
+  /** The portfolio a portfolio owner answers for; NULL reads no site through that rule. */
+  portfolio?: string | null
 }
 export interface IssuedAccount extends UserAccount {
   initial_password: string

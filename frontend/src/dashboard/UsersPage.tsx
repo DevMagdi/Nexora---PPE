@@ -41,11 +41,13 @@ type Pending =
   | { kind: "role"; user: UserAccount; next: string }
   | { kind: "scope"; user: UserAccount; next: number | null }
   | { kind: "status"; user: UserAccount; next: boolean }
+  | { kind: "portfolio"; user: UserAccount; next: string }
   | { kind: "reset"; user: UserAccount }
 
 function pendingTitle(pending: Pending): string {
   if (pending.kind === "role") return "تغيير دور المستخدم"
   if (pending.kind === "scope") return "تغيير نطاق الحساب"
+  if (pending.kind === "portfolio") return "تغيير محفظة الحساب"
   if (pending.kind === "reset") return "إعادة تعيين كلمة المرور"
   return pending.next ? "تفعيل الحساب" : "تعطيل الحساب"
 }
@@ -54,6 +56,8 @@ function pendingSentence(pending: Pending, roles: RoleOption[], sites: Site[]): 
   if (pending.kind === "role")
     return roleChangeSentence(pending.user.username, pending.user.role, pending.next, roles)
   if (pending.kind === "scope") return scopeSentence(pending.user.username, pending.next, sites)
+  if (pending.kind === "portfolio")
+    return `سيقرأ «${pending.user.username}» مواقع المحفظة «${pending.next}» وحدها بعد الحفظ، ولا يرى غيرها.`
   if (pending.kind === "reset") return resetSentence(pending.user.username)
   return pending.next
     ? activationSentence(pending.user.username)
@@ -63,8 +67,64 @@ function pendingSentence(pending: Pending, roles: RoleOption[], sites: Site[]): 
 function pendingConfirmLabel(pending: Pending): string {
   if (pending.kind === "role") return "تأكيد تغيير الدور"
   if (pending.kind === "scope") return "تأكيد تغيير النطاق"
+  if (pending.kind === "portfolio") return "تأكيد تغيير المحفظة"
   if (pending.kind === "reset") return "تأكيد إعادة التعيين"
   return pending.next ? "تفعيل الحساب" : "تعطيل الحساب"
+}
+
+/**
+ * The portfolio an account answers for, edited where the account is.
+ *
+ * Shown only when the server says the role needs one, so the screen asks for exactly what the
+ * API requires. The save goes through the same confirm step as a role or scope change.
+ */
+function PortfolioField({
+  user,
+  disabled,
+  onSave,
+}: {
+  user: UserAccount
+  disabled: boolean
+  onSave: (next: string) => void
+}) {
+  const [draft, setDraft] = useState(user.portfolio ?? "")
+  useEffect(() => {
+    setDraft(user.portfolio ?? "")
+  }, [user.portfolio])
+  const saved = user.portfolio ?? ""
+  const changed = draft.trim() !== saved.trim() && draft.trim().length > 0
+  return (
+    <div>
+      <label className="field-label" htmlFor={`portfolio-${user.id}`}>
+        المحفظة
+      </label>
+      <div className="flex items-center gap-2">
+        <input
+          id={`portfolio-${user.id}`}
+          dir="ltr"
+          className="field latin"
+          maxLength={80}
+          value={draft}
+          disabled={disabled}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder="delta"
+        />
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!changed || disabled}
+          onClick={() => onSave(draft.trim())}
+        >
+          حفظ
+        </Button>
+      </div>
+      <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+        الحساب يرى مواقع المحفظة التي تحمل المفتاح نفسه فقط.
+      </p>
+    </div>
+  )
 }
 
 /** Below a tablet the table cannot show a role name without scrolling it out of view. */
@@ -176,6 +236,8 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
     mutationFn: (action: Exclude<Pending, { kind: "reset" }>) => {
       if (action.kind === "role") return updateUser(action.user.id, { role: action.next })
       if (action.kind === "scope") return updateUser(action.user.id, { site_id: action.next })
+      if (action.kind === "portfolio")
+        return updateUser(action.user.id, { portfolio: action.next })
       return updateUser(action.user.id, { is_active: action.next })
     },
     onSuccess: async (_data, action) => {
@@ -188,6 +250,8 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
         setNotice(
           `تم تحديث نطاق «${action.user.username}» إلى «${scopeLabel(action.next, siteList)}».`,
         )
+      else if (action.kind === "portfolio")
+        setNotice(`تم تحديث محفظة «${action.user.username}» إلى «${action.next}».`)
       else
         setNotice(
           action.next
@@ -413,6 +477,28 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                     </Choice>
                   )}
                 </div>
+                {Boolean(
+                  catalogue.find((option) => option.key === user.role)?.requires_portfolio,
+                ) && (
+                  <div>
+                    {canEditAccount(me.data, user) ? (
+                      <PortfolioField
+                        user={user}
+                        disabled={actionPending}
+                        onSave={(next) => {
+                          if (next === (user.portfolio ?? "")) return
+                          change.reset()
+                          setPending({ kind: "portfolio", user, next })
+                        }}
+                      />
+                    ) : (
+                      <>
+                        <span className="field-label">المحفظة</span>
+                        <p className="text-xs text-foreground">{user.portfolio || "غير محددة"}</p>
+                      </>
+                    )}
+                  </div>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
                   <span className="text-[10px] text-muted-foreground">
                     أُنشئ في {formatDate(user.created_at)}
