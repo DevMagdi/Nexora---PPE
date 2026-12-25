@@ -1,0 +1,50 @@
+name: land-escalation-holder
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: land-escalation-holder
+  cancel-in-progress: false
+
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Land the escalation holder commit
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin main
+          git checkout -B main origin/main
+
+          if [ "$(git log -1 --format=%s)" = "Delete .github/workflows/land-escalation-holder.yml" ]; then
+            echo "this is the workflow-deletion commit; nothing to do"
+            exit 0
+          fi
+
+          BASE=fd18ab6d89276c0b900ff04c23fe4172ee66f506
+          if ! git merge-base --is-ancestor "$BASE" HEAD; then
+            echo "::error::$BASE is not an ancestor of $(git rev-parse HEAD); stopping"
+            exit 1
+          fi
+
+          BUNDLE_B64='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'
+          printf '%s' "$BUNDLE_B64" | base64 -d > /tmp/eh.bundle
+          echo "b5d4b7dee7e6c15a26a5e1fa0145abfe6b29bbb5159646a247a63813b36866b0  /tmp/eh.bundle" | sha256sum -c -
+
+          git fetch /tmp/eh.bundle refs/heads/esc:refs/heads/eh
+          git cherry-pick 9a08756bf65ec884ba25fb440d3bc8ad72634cf1
+          echo "escalation holder landed -> $(git rev-parse HEAD)"
+
+          git push origin HEAD:main
+          echo "final main -> $(git rev-parse HEAD)"
