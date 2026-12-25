@@ -35,7 +35,9 @@ export default function SessionsPanel({ open, onClose }: { open: boolean; onClos
       <div className="space-y-3">
         {sessions.isPending && <Loading label="جارٍ تحميل الجلسات…" />}
         {sessions.isError && <InlineError error={sessions.error} />}
-        {sessions.data?.length === 0 && <Empty title="لا توجد جلسات أخرى." description="سجّل الدخول من جهاز آخر لتظهر هنا." />}
+        {sessions.data?.length === 0 && (
+          <Empty title="لا توجد جلسات أخرى." description="سجّل الدخول من جهاز آخر لتظهر هنا." />
+        )}
         {sessions.data?.map((session) => (
           <div
             key={session.id}
@@ -52,7 +54,8 @@ export default function SessionsPanel({ open, onClose }: { open: boolean; onClos
                   {session.current ? "هذا الجهاز" : (session.user_agent ?? "جهاز غير معروف")}
                 </span>
                 <span className="block text-[11px] text-muted-foreground">
-                  آخر استخدام {formatDate(session.last_seen_at)} · {formatTime(session.last_seen_at)}
+                  آخر استخدام {formatDate(session.last_seen_at)} ·{" "}
+                  {formatTime(session.last_seen_at)}
                 </span>
               </span>
             </span>
@@ -68,8 +71,8 @@ export default function SessionsPanel({ open, onClose }: { open: boolean; onClos
         ))}
         <InlineError error={revoke.error} />
         <p className="text-[11px] leading-[1.9] text-muted-foreground">
-          قطع الجلسة يوقف كل رموز ذلك الجهاز عند أول طلب بعده، بما فيها روابط الصور. الجلسات
-          الأخرى لا تتأثر.
+          قطع الجلسة يوقف كل رموز ذلك الجهاز عند أول طلب بعده، بما فيها روابط الصور. الجلسات الأخرى
+          لا تتأثر.
         </p>
       </div>
     </Modal>

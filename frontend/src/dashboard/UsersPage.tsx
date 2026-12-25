@@ -227,8 +227,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   const catalogueBroken = catalogueIsBroken(roles.data)
 
   const create = useMutation({
-    mutationFn: () =>
-      createUser(username.trim(), chosenRole, siteId, portfolio.trim() || null),
+    mutationFn: () => createUser(username.trim(), chosenRole, siteId, portfolio.trim() || null),
     onSuccess: async (data) => {
       setOpen(false)
       setUsername("")
@@ -244,8 +243,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
     mutationFn: (action: Exclude<Pending, { kind: "reset" }>) => {
       if (action.kind === "role") return updateUser(action.user.id, { role: action.next })
       if (action.kind === "scope") return updateUser(action.user.id, { site_id: action.next })
-      if (action.kind === "portfolio")
-        return updateUser(action.user.id, { portfolio: action.next })
+      if (action.kind === "portfolio") return updateUser(action.user.id, { portfolio: action.next })
       return updateUser(action.user.id, { is_active: action.next })
     },
     onSuccess: async (_data, action) => {
@@ -805,7 +803,10 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                 placeholder="delta"
                 aria-describedby="new-portfolio-hint"
               />
-              <p id="new-portfolio-hint" className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
+              <p
+                id="new-portfolio-hint"
+                className="mt-2 text-[10px] leading-relaxed text-muted-foreground"
+              >
                 مفتاح المحفظة الذي يحمل الموقع نفسه؛ الحساب يرى مواقع المحفظة فقط.
               </p>
             </div>

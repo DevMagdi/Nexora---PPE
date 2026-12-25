@@ -375,6 +375,12 @@ export interface HeadStates {
   samples: number
 }
 
+/** Whether this deployment can detect at all, and why not when it cannot. */
+export interface DetectionState {
+  enabled: boolean
+  /** The server's sentence for an operator; the screen says its own in Arabic. */
+  reason?: string | null
+}
 export interface DashboardData {
   range: RangeKey
   from: string
@@ -389,6 +395,8 @@ export interface DashboardData {
   sites: number
   live_people: number
   head_states?: HeadStates
+  /** Absent on an older API; a screen that has no answer stays quiet about it. */
+  detection?: DetectionState
   series: { timestamp: string; count: number }[]
   breakdown: { type: string; count: number }[]
 }

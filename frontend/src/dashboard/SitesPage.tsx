@@ -86,8 +86,8 @@ function SiteForm({ site, onSuccess }: { site?: Site; onSuccess: () => void }) {
           placeholder="delta"
         />
         <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
-          مفتاح نصّي يجمع المواقع في محفظة واحدة. مالك المحفظة يرى المواقع التي تحمل المفتاح
-          نفسه؛ الموقع بلا مفتاح لا يراه أي مالك محفظة.
+          مفتاح نصّي يجمع المواقع في محفظة واحدة. مالك المحفظة يرى المواقع التي تحمل المفتاح نفسه؛
+          الموقع بلا مفتاح لا يراه أي مالك محفظة.
         </p>
       </div>
       <InlineError error={mutation.error} />

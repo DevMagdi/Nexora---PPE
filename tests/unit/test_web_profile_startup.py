@@ -60,3 +60,43 @@ def test_camera_manager_is_constructible_without_a_model(monkeypatch):
     manager = CameraManager(detector_module.DeferredDetector())
 
     assert manager.detector.loaded is False
+
+
+def test_reporting_attributes_answer_without_loading(monkeypatch):
+    """The console asks what the model can do on every page, so the answer cannot need it."""
+    _refuse_to_load(monkeypatch)
+    deferred = detector_module.DeferredDetector()
+
+    for name in ("class_names", "checkpoint_class_names", "model_identity", "backend"):
+        assert getattr(deferred, name) is None, name
+
+    assert deferred.loaded is False
+
+
+def test_capability_report_says_detection_is_not_enabled(monkeypatch):
+    """No model is a state a screen can state, not a 500 a screen has to survive."""
+    from app.core.model_status import capability_report
+
+    _refuse_to_load(monkeypatch)
+
+    def no_checkpoint(*args, **kwargs):
+        raise FileNotFoundError("Required industrial weights are missing: /nonexistent.pt")
+
+    monkeypatch.setattr(detector_module, "require_model_file", no_checkpoint)
+    detector_module.detection_availability.cache_clear()
+    try:
+        report = capability_report(detector_module.DeferredDetector())
+    finally:
+        detector_module.detection_availability.cache_clear()
+
+    assert report["detection"]["enabled"] is False
+    assert "nonexistent.pt" in report["detection"]["reason"]
+
+
+def test_a_camera_rule_check_answers_without_a_model(monkeypatch):
+    """The camera list asks which rules these weights can raise; with no weights it asks nothing."""
+    from app.core.model_status import rules_the_checkpoint_cannot_alert
+
+    _refuse_to_load(monkeypatch)
+
+    assert rules_the_checkpoint_cannot_alert(detector_module.DeferredDetector(), ["helmet"]) == []

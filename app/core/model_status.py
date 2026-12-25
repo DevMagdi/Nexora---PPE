@@ -13,6 +13,7 @@ import copy
 from typing import Any
 
 from app.core.config import settings
+from app.core.detector import detection_availability
 from app.core.ppe import (
     PPE_CLASSES,
     ppe_meta,
@@ -70,6 +71,19 @@ def class_names(detector: Any) -> dict[int, str] | list[str] | None:
     return names if isinstance(names, dict | list) else None
 
 
+def detection_state(detector: Any) -> dict:
+    """Whether this deployment can detect at all, and the sentence when it cannot.
+
+    One shape for every endpoint and every screen that has to say it. A loaded detector
+    answers yes. A deferred one answers from ``detection_availability()``, which checks the
+    checkpoint and the runtime without loading either, so asking never costs a model.
+    """
+    if getattr(detector, "loaded", False):
+        return {"enabled": True, "reason": None}
+    available, reason = detection_availability()
+    return {"enabled": available, "reason": reason}
+
+
 def capability_report(detector: Any) -> dict:
     """The product vocabulary, plus what this checkpoint can actually do.
 
@@ -80,6 +94,10 @@ def capability_report(detector: Any) -> dict:
     weights cannot raise.
     """
     result = ppe_meta()
+    # A deployment can run the whole console with no model runtime installed. That is a state
+    # the console states in one calm sentence, not a 500 and not a blank screen, so every
+    # capability report carries it: enabled, and the reason when it is not.
+    result["detection"] = detection_state(detector)
     names = class_names(detector)
     known = names is not None
     supported = supported_negative_rules(names) if known else None

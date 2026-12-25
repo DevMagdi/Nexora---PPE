@@ -168,12 +168,40 @@ def test_an_existing_legacy_role_is_rewritten_to_its_catalogue_name(tmp_path, mo
         assert db.execute("SELECT role FROM users").fetchall() == [("platform_admin",)]
 
 
+def _requirements_with_includes(path, seen=None):
+    """A requirements file's lines plus everything its ``-r`` includes name.
+
+    prod.txt states the web process by including web.txt, which includes runtime.txt: the
+    packages are installed through the include, so a test that reads only prod.txt and greps
+    it for a name would fail on a correct tree. It did exactly that when prod.txt became the
+    web profile. Reading the include is what keeps this test protecting the thing it was
+    written to protect - that the sync driver Alembic needs is still installed.
+    """
+    from pathlib import Path
+
+    resolved = Path(path).resolve()
+    seen = seen if seen is not None else set()
+    if resolved in seen:
+        return []
+    seen.add(resolved)
+    lines = []
+    for raw in resolved.read_text().splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("-r "):
+            lines.extend(_requirements_with_includes(resolved.parent / line[3:].strip(), seen))
+        else:
+            lines.append(line)
+    return lines
+
+
 def test_psycopg2_is_still_needed_by_the_migrations():
     """The audit called psycopg2-binary unused; it is the sync driver Alembic uses."""
     env_py = (__import__("pathlib").Path("migrations/env.py")).read_text()
     assert "postgresql+psycopg2" in env_py
-    requirements = (__import__("pathlib").Path("requirements/prod.txt")).read_text()
-    assert "psycopg2-binary" in requirements
+    installed = _requirements_with_includes("requirements/prod.txt")
+    assert any(line.startswith("psycopg2-binary") for line in installed), installed
 
 
 def test_the_users_table_rejects_an_unknown_role_on_a_fresh_install(tmp_path):

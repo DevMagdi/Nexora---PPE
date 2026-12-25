@@ -143,6 +143,17 @@ export default function Overview({
   ]
   return (
     <div className="space-y-6">
+      {data.detection && !data.detection.enabled ? (
+        // A deployment with no model is a working console with one honest limitation, not a
+        // broken page: the counts, the queue and the reports are real, and only detection is
+        // off. Said once, calmly, at the top - a customer should read a limitation, not find a
+        // camera feed that never draws and guess why.
+        <p role="status" className="notice">
+          <strong className="text-foreground">الرصد غير مُفعَّل على هذا النشر.</strong> لوحة
+          المتابعة وقائمة المشرف والتقارير تعمل ببياناتها الفعلية. تحليل الصور والفيديو يحتاج محرك
+          النموذج على هذا الخادم، ويعود للعمل بمجرد تفعيله.
+        </p>
+      ) : null}
       <AlertFailuresPanel canView={canViewAlertFailures} />
       <section className="industrial-hero">
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-7">

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import functools
+import importlib.util
 import math
 import threading
 import time
@@ -404,6 +406,37 @@ class PPEDetector:
         return resolve_ppe_conflicts(detections, display_confidence=self.confidence)
 
 
+@functools.lru_cache(maxsize=1)
+def detection_availability() -> tuple[bool, str | None]:
+    """Whether this process could build a detector at all, answered without building one.
+
+    The console asks this on every page, so it must not import torch, read a checkpoint into
+    memory or raise. It checks the two things a build needs - a checkpoint that resolves, and
+    the runtime that checkpoint's backend imports - and returns the sentence to show when one
+    is missing. Detection being unavailable is a state this deployment reports, not an error
+    it throws: the console, the queue and the reports all work without it.
+
+    Cached because resolving the checkpoint hashes it, and the answer cannot change inside a
+    running process. Tests call ``detection_availability.cache_clear()``.
+    """
+    try:
+        checkpoint = require_model_file()
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        return False, str(exc)
+    try:
+        backend = resolve_backend(settings.PPE_MODEL_BACKEND, checkpoint.path)
+    except ValueError as exc:
+        return False, str(exc)
+    module = "onnxruntime" if backend == "onnx" else "ultralytics"
+    if importlib.util.find_spec(module) is None:
+        return False, (
+            f"Detection is not enabled on this deployment: it needs {module}, which is not "
+            "installed. Install requirements/onnx.txt or requirements/base.txt and set "
+            "PPE_MODEL_PATH."
+        )
+    return True, None
+
+
 class DeferredDetector:
     """The detector, loaded the first time something actually asks it to detect.
 
@@ -434,6 +467,24 @@ class DeferredDetector:
         # console on every page, and it would pull the model in on the first visit.
         return self._detector.model_identity if self._detector is not None else None
 
+    # Attributes a report reads to describe this deployment. They answer None instead of
+    # loading the checkpoint: /meta/system and /meta/ppe-classes are asked by the console on
+    # every page, and a report that cannot exist without the model would make the model
+    # mandatory in order to say it is absent. Anything not listed here still loads on access,
+    # so a real detection call keeps the same behaviour it always had.
+    REPORTING_ATTRIBUTES = frozenset(
+        {
+            "backend",
+            "checkpoint_class_names",
+            "checkpoint_path",
+            "class_names",
+            "last_detect_ms",
+            "model_identity",
+            "pin_sha256",
+            "weights_fingerprint",
+        }
+    )
+
     def __getattr__(self, name):
         # Startup wires the shared inference queue to ``detector.detect`` before a single
         # frame exists: CameraManager builds that queue in its constructor, and the whole
@@ -443,7 +494,14 @@ class DeferredDetector:
         # actually needed the model, carrying the same sentence the routes return.
         if name == "detect":
             return self._detect_when_loaded
+        if name in DeferredDetector.REPORTING_ATTRIBUTES:
+            return None
         return getattr(self._load(), name)
+
+    @property
+    def availability(self) -> tuple[bool, str | None]:
+        """Whether a detector could be built here, without building one."""
+        return detection_availability()
 
     def _detect_when_loaded(self, *args, **kwargs):
         return self._load().detect(*args, **kwargs)

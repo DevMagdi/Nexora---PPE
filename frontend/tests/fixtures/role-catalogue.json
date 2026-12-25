@@ -149,9 +149,7 @@
       "view_reports",
       "view_violations"
     ],
-    "viewer": [
-      "view_live"
-    ],
+    "viewer": ["view_live"],
     "auditor": [
       "view_alert_failures",
       "view_audit",
@@ -159,22 +157,9 @@
       "view_reports",
       "view_violations"
     ],
-    "portfolio_owner": [
-      "view_alert_failures",
-      "view_live",
-      "view_reports",
-      "view_violations"
-    ],
-    "contractor_admin": [
-      "manage_users",
-      "view_live",
-      "view_violations"
-    ],
-    "contractor_user": [
-      "view_violations"
-    ],
-    "service_account": [
-      "view_violations"
-    ]
+    "portfolio_owner": ["view_alert_failures", "view_live", "view_reports", "view_violations"],
+    "contractor_admin": ["manage_users", "view_live", "view_violations"],
+    "contractor_user": ["view_violations"],
+    "service_account": ["view_violations"]
   }
 }

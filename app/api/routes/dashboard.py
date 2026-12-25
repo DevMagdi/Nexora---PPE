@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import apply_portfolio_scope, apply_site_scope, get_camera_manager
 from app.core.auth import require_capability
+from app.core.model_status import detection_state
 from app.core.roles import requires_zone
 from app.db.models import Camera, Site, User, Violation, utc_now
 from app.db.session import get_db
@@ -110,6 +111,10 @@ async def dashboard(
         "range": range_key,
         "from": start.isoformat() + "Z",
         "to": now.isoformat() + "Z",
+        # Whether this deployment can detect at all. The Overview states it in one sentence
+        # when it cannot, instead of leaving a customer to wonder why a camera count is zero.
+        # A state, not an error: every other number on this screen is real either way.
+        "detection": detection_state(getattr(request.app.state, "detector", None)),
         "total_events": total,
         "open_events": open_count,
         "resolved_events": total - open_count,
