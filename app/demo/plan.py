@@ -430,7 +430,6 @@ def account_zone(account: DemoAccount) -> str | None:
     raise ValueError(f"{account.username}: camera {camera.name} has no work zone to scope to")
 
 
-
 # ----------------------------------------------------------------------
 # Time
 # ----------------------------------------------------------------------
