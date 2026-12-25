@@ -95,8 +95,18 @@ async def test_uploaded_video_runs_once_through_evidence_alert_database_and_api(
         assert counts["no_goggles"] == 0  # disabled rules never leak into live counts
         await asyncio.wait_for(entry.task, timeout=FRAME_WAIT_SECONDS)
         assert time.monotonic() - started_at >= 0.45  # recorded FPS, not a tight replay loop
-        assert detector.calls == 12
-        assert entry.frame_seq == 12
+        # Not "twelve inferences": the loop reads ahead and drops a frame when this camera is
+        # still busy with the previous one - deliberately, so a preview never drifts behind the
+        # site - and every drop is counted (`InferenceQueue.note_dropped`, published as
+        # mantik_inference_dropped on /health). So the contract is that all twelve frames were
+        # read and each was either inferred or counted as dropped. Asserting twelve calls was a
+        # timing assumption about the runner: it fails on a slow one, and a real regression would
+        # then be argued away as "that flaky test".
+        dropped = manager._inference.stats()["dropped"]
+        assert detector.calls + dropped == 12, (detector.calls, dropped)
+        # frame_seq counts the frames that reached the model, so it tracks the inferences, not
+        # the frames read: the total is what the invariant above covers.
+        assert entry.frame_seq == detector.calls
         assert entry.source.exhausted
         assert not entry.source.is_open
         assert not manager.is_running(camera_id)
