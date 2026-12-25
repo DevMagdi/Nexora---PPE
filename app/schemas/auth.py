@@ -7,10 +7,23 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.password_policy import validate_password
 
-# A response carries whatever the catalogue holds. The table in app/core/roles.py is the
-# source of truth, and a response model that pins the names would fail the moment the
-# catalogue grows - which is exactly what happened when the eleven roles landed.
-UserRole = str
+# The eleven roles, spelled out because this module is imported where roles.py is not, and
+# because a response that carries a name the catalogue does not know is a bug worth failing on.
+# The drift test compares this Literal with app/core/roles.py, so a new role fails here until
+# both are updated - which is the point.
+UserRole = Literal[
+    "platform_admin",
+    "site_admin",
+    "hse_manager",
+    "hse_officer",
+    "site_supervisor",
+    "viewer",
+    "auditor",
+    "portfolio_owner",
+    "contractor_admin",
+    "contractor_user",
+    "service_account",
+]
 
 
 class LoginResponse(BaseModel):
@@ -89,12 +102,6 @@ class UserCreateRequest(BaseModel):
         "contractor_admin",
         "contractor_user",
         "service_account",
-        # Transitional names the migration rewrites; accepted so an old client keeps working.
-        "admin",
-        "supervisor",
-        "hse",
-        "site_manager",
-        "contractor",
     ] = "viewer"
     # NULL means every site; a value confines the account to that site.
     site_id: int | None = Field(default=None, gt=0)
@@ -121,12 +128,6 @@ class UserUpdateRequest(BaseModel):
             "contractor_admin",
             "contractor_user",
             "service_account",
-            # Transitional names the migration rewrites; accepted so an old client keeps working.
-            "admin",
-            "supervisor",
-            "hse",
-            "site_manager",
-            "contractor",
         ]
         | None
     ) = None

@@ -124,7 +124,7 @@ async def test_scoped_supervisor_cannot_resolve_another_site_violation(
     test_client, db_session, two_sites
 ):
     supervisor = await _account(
-        db_session, "site-a-supervisor", "supervisor", two_sites["site_a"].id
+        db_session, "site-a-supervisor", "site_supervisor", two_sites["site_a"].id
     )
     headers = await _bearer(db_session, supervisor)
 
@@ -201,7 +201,7 @@ async def test_evidence_image_follows_the_same_site_scope(
 
 
 async def test_unscoped_admin_still_sees_every_site(test_client, db_session, two_sites):
-    admin = await _account(db_session, "global-admin", "admin", None)
+    admin = await _account(db_session, "global-admin", "platform_admin", None)
     headers = await _bearer(db_session, admin)
 
     listing = await test_client.get("/api/v1/violations", headers=headers)
@@ -269,7 +269,7 @@ async def test_scoped_supervisor_cannot_operate_another_site_camera(
     test_client, db_session, two_sites
 ):
     supervisor = await _account(
-        db_session, "camera-supervisor", "supervisor", two_sites["site_a"].id
+        db_session, "camera-supervisor", "site_supervisor", two_sites["site_a"].id
     )
     headers = await _bearer(db_session, supervisor)
     foreign_id = two_sites["camera_b"].id
@@ -294,7 +294,7 @@ async def test_dashboard_counts_only_the_account_site(test_client, db_session, t
     viewer = await _account(
         db_session, "dash-viewer", "contractor_user", two_sites["site_a"].id, "خط التعبئة"
     )
-    admin = await _account(db_session, "dash-admin", "admin", None)
+    admin = await _account(db_session, "dash-admin", "platform_admin", None)
 
     scoped = await test_client.get(
         "/api/v1/dashboard?range=24h", headers=await _bearer(db_session, viewer)
@@ -317,7 +317,7 @@ async def test_dashboard_counts_only_the_account_site(test_client, db_session, t
 async def test_stream_rejects_another_site_camera(test_client, db_session, two_sites):
     # A role that carries view_live: the site boundary is what this test is about, and a
     # contractor_user never reaches the camera lookup at all.
-    viewer = await _account(db_session, "stream-viewer", "supervisor", two_sites["site_a"].id)
+    viewer = await _account(db_session, "stream-viewer", "site_supervisor", two_sites["site_a"].id)
     headers = await _media_bearer(db_session, viewer)
     test_client.cookies.delete(media_cookie_name())
 

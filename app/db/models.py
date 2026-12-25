@@ -34,12 +34,12 @@ class User(Base):
             "role IN ("
             "'platform_admin', 'site_admin', 'hse_manager', 'hse_officer', 'site_supervisor',"
             " 'viewer', 'auditor', 'portfolio_owner', 'contractor_admin', 'contractor_user',"
-            " 'service_account',"
-            # The six names the product used before the model was widened. They stay allowed
-            # until the migration has rewritten every row, and they resolve through the alias
-            # table in app/core/roles.py in the meantime.
-            " 'admin', 'supervisor', 'hse', 'site_manager', 'contractor'"
+            " 'service_account'"
             ")",
+            # The five legacy names the product used before the model was widened are not here:
+            # 20261228 rewrote every row and 20261231 removed them from the constraint. roles.py
+            # still resolves them, which is a migration aid for a restored dump, not an input
+            # this database accepts.
             name="ck_users_role_allowed",
         ),
     )

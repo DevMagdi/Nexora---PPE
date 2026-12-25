@@ -148,7 +148,7 @@ def test_an_unknown_role_is_reported_and_left_alone(tmp_path, monkeypatch, caplo
         db.execute("UPDATE users SET role = 'operator' WHERE username = 'legacy'")
 
 
-def test_existing_roles_are_not_changed_by_the_upgrade(tmp_path, monkeypatch):
+def test_an_existing_legacy_role_is_rewritten_to_its_catalogue_name(tmp_path, monkeypatch):
     from app.core.config import settings as app_settings
 
     db_path = tmp_path / "roles_keep.db"
@@ -163,7 +163,9 @@ def test_existing_roles_are_not_changed_by_the_upgrade(tmp_path, monkeypatch):
     command.upgrade(config, "head")
 
     with sqlite3.connect(db_path) as db:
-        assert db.execute("SELECT role FROM users").fetchall() == [("admin",)]
+        # 20261228 rewrites the legacy names in the same transaction, so nobody is locked out
+        # and no row keeps a name the catalogue does not publish.
+        assert db.execute("SELECT role FROM users").fetchall() == [("platform_admin",)]
 
 
 def test_psycopg2_is_still_needed_by_the_migrations():

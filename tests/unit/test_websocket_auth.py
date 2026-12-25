@@ -266,9 +266,7 @@ async def test_websocket_refuses_a_role_without_view_live(monkeypatch):
     events = []
     manager = FakeManager(events, [True])
     monkeypatch.setattr(stream, "AsyncSessionLocal", lambda: FakeDB(user, camera, events))
-    token = create_access_token(
-        "1", token_type="media", token_version=0, session_id="sess-1"
-    )
+    token = create_access_token("1", token_type="media", token_version=0, session_id="sess-1")
     socket = FakeWebSocket(cookies={media_cookie_name(): token}, events=events, manager=manager)
 
     await stream.websocket_stream(socket, 5)

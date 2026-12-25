@@ -66,7 +66,7 @@ async def test_admin_issues_one_time_users_and_audits(test_client, db_session):
 
 
 async def test_disable_or_role_change_revokes_tokens(test_client, db_session):
-    target = await _user(db_session, "managed-supervisor", "supervisor")
+    target = await _user(db_session, "managed-supervisor", "site_supervisor")
     old_headers = await _token(db_session, target)
     response = await test_client.patch(f"/api/v1/auth/users/{target.id}", json={"is_active": False})
     assert response.status_code == 200
@@ -122,7 +122,7 @@ async def test_viewer_is_read_only(test_client, db_session):
 
 
 async def test_supervisor_operates_but_cannot_administer(test_client, db_session):
-    user = await _user(db_session, "safety-supervisor", "supervisor")
+    user = await _user(db_session, "safety-supervisor", "site_supervisor")
     headers = await _token(db_session, user)
     response = await test_client.post(
         "/api/v1/cameras",
@@ -149,7 +149,9 @@ async def test_admin_cannot_promote_through_api_or_disable_self(test_client, tes
     # Rule 2: an administrator may not mint an account at its own level, so a second
     # administrator is refused outright rather than by a validation error.
     response = await test_client.post(
-        "/api/v1/auth/users", json={"username": "new-admin", "role": "admin"}
+        # Provisioning an administrator is the CLI's job, so the request model does not accept
+        # the name at all: the API answers a validation error rather than a permission one.
+        "/api/v1/auth/users", json={"username": "new-admin", "role": "platform_admin"}
     )
     assert response.status_code == 403
     assert "cannot create or change" in response.json()["detail"]

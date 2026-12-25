@@ -48,6 +48,8 @@ async def _headers(db, user: User) -> dict[str, str]:
 
 
 async def _user(db: AsyncSession, username: str, role: str, site_id: int | None = None) -> User:
+    from app.core.roles import requires_zone
+
     user = User(
         username=username,
         password_hash="x",
@@ -55,6 +57,9 @@ async def _user(db: AsyncSession, username: str, role: str, site_id: int | None 
         is_active=True,
         must_change_password=False,
         site_id=site_id,
+        # A zone-scoped role cannot act without its zone; the API refuses it before the routes
+        # these tests exercise, so the fixture carries one.
+        zone="خط التعبئة" if requires_zone(role) else None,
     )
     db.add(user)
     await db.commit()
@@ -142,8 +147,8 @@ async def test_the_matrix_and_the_routes_agree_on_who_resolves(test_client, db_s
     await db_session.commit()
     await db_session.refresh(violation)
 
-    hse = await _user(db_session, "hse9", "hse", site.id)
-    contractor = await _user(db_session, "contractor9", "contractor", site.id)
+    hse = await _user(db_session, "hse9", "hse_officer", site.id)
+    contractor = await _user(db_session, "contractor9", "contractor_user", site.id)
 
     resolved = await test_client.post(
         f"/api/v1/violations/{violation.id}/resolve", headers=await _headers(db_session, hse)
@@ -160,7 +165,7 @@ async def test_a_permission_taken_away_mid_flow_stops_the_next_call(
     test_client, db_session
 ) -> None:
     site = await _site(db_session, "مصنع")
-    hse = await _user(db_session, "hse10", "hse", site.id)
+    hse = await _user(db_session, "hse10", "hse_officer", site.id)
     headers = await _headers(db_session, hse)
 
     first = await test_client.get(
@@ -181,7 +186,7 @@ async def test_a_permission_taken_away_mid_flow_stops_the_next_call(
 
 async def test_an_expired_session_is_refused(test_client, db_session) -> None:
     site = await _site(db_session, "مصنع")
-    hse = await _user(db_session, "hse11", "hse", site.id)
+    hse = await _user(db_session, "hse11", "hse_officer", site.id)
     expired = create_access_token(str(hse.id), expires_minutes=-5, token_version=hse.token_version)
     response = await test_client.get(
         f"/api/v1/reports/shift?site_id={site.id}&day=2026-12-17&shift=morning",
@@ -210,7 +215,7 @@ async def test_resolving_the_same_violation_twice_at_once_resolves_it_once(
     db_session.add(violation)
     await db_session.commit()
     await db_session.refresh(violation)
-    supervisor = await _user(db_session, "sup9", "supervisor", site.id)
+    supervisor = await _user(db_session, "sup9", "site_supervisor", site.id)
     headers = await _headers(db_session, supervisor)
 
     responses = await asyncio.gather(
@@ -245,7 +250,7 @@ async def test_many_reports_at_once_all_answer_the_same_shift(test_client, db_se
         )
     )
     await db_session.commit()
-    hse = await _user(db_session, "hse12", "hse", site.id)
+    hse = await _user(db_session, "hse12", "hse_officer", site.id)
     headers = await _headers(db_session, hse)
 
     url = f"/api/v1/reports/shift?site_id={site.id}&day=2026-12-17&shift=morning"
@@ -306,7 +311,7 @@ async def test_the_gate_fired_twice_at_once_lands_in_one_of_the_two_states(
     async with factory() as session:
         site = await _site(session, "مصنع")
         camera = await _camera(session, site)
-        supervisor = await _user(session, "sup10", "supervisor", site.id)
+        supervisor = await _user(session, "sup10", "site_supervisor", site.id)
         headers = await _headers(session, supervisor)
         camera_id = camera.id
     url = f"/api/v1/cameras/{camera_id}/zone-gate"

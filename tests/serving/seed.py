@@ -82,7 +82,9 @@ async def main() -> int:
 
         supervisor = await _user(session, SUPERVISOR_USERNAME)
         if supervisor is None:
-            supervisor = User(username=SUPERVISOR_USERNAME, password_hash="", role="supervisor")
+            supervisor = User(
+                username=SUPERVISOR_USERNAME, password_hash="", role="site_supervisor"
+            )
             session.add(supervisor)
         supervisor.password_hash = hash_password(SUPERVISOR_PASSWORD)
         supervisor.role = "supervisor"
