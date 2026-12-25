@@ -1,0 +1,15 @@
+# The web process: the console, the API, the queue, the reports and the database work.
+#
+# No model runtime. torch, torchvision and ultralytics are a separate installation
+# (requirements/onnx.txt for an ONNX checkpoint, requirements/base.txt for the torch
+# stack) because they are hundreds of megabytes resident the moment they are imported,
+# and a process that serves HTTP should not pay for a detector it may never be asked to
+# run. docs/DEPLOYMENT_PROFILES.md says how each profile is deployed.
+#
+# OpenCV comes from runtime.txt as opencv-python-headless, and only as that: a second
+# build of the same library (opencv-python, which ultralytics pulls in) was installed
+# alongside it, and one process cannot use both.
+-r runtime.txt
+gunicorn>=22.0.0
+asyncpg>=0.29.0
+psycopg2-binary>=2.9.9

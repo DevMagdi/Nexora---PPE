@@ -23,6 +23,7 @@ from app.core.frame_annotator import annotate_frame
 from app.core.postprocess import resolve_ppe_conflicts
 from app.core.ppe import display_classes, sanitize_enabled_classes
 from app.core.rate_limit import enforce_heavy_limit
+from app.core.detector import DetectionUnavailable
 from app.db.audit import add_audit_event
 from app.db.models import Camera, User
 from app.db.session import get_db
@@ -85,7 +86,12 @@ async def infer_image(
     data = await _image_bytes(file)
     frame = await asyncio.to_thread(_decode_image, data)
     async with request.app.state.inference_slots:
-        detections = await asyncio.to_thread(request.app.state.detector.detect, frame)
+        try:
+            detections = await asyncio.to_thread(request.app.state.detector.detect, frame)
+        except DetectionUnavailable as exc:
+            # A deployment without an inference stack is a configuration, not a fault: the
+            # screen says so in a sentence instead of showing an ImportError traceback.
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
     detections = resolve_ppe_conflicts(detections)
     allowed = display_classes(rules)
     detections = [d for d in detections if d.class_name in allowed]

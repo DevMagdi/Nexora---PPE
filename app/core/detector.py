@@ -37,6 +37,16 @@ from app.core.ppe import (
 logger = get_logger(__name__)
 
 
+class DetectionUnavailable(RuntimeError):
+    """No inference stack on this deployment: the model cannot be built at all.
+
+    A web process installs the application runtime without torch, ultralytics or
+    onnxruntime (requirements/web.txt). Asking it to detect is a deployment question, not
+    a server fault, so the routes answer it with a sentence instead of an ImportError
+    traceback that reads like a crash.
+    """
+
+
 @dataclass
 class Detection:
     class_id: int
@@ -192,8 +202,9 @@ class PPEDetector:
         try:
             from ultralytics import YOLO
         except ImportError as exc:
-            raise RuntimeError(
-                "Install inference dependencies with `pip install -r requirements.txt`"
+            raise DetectionUnavailable(
+                "Detection is not enabled on this deployment: install "
+                "requirements/onnx.txt or requirements/base.txt and set PPE_MODEL_PATH"
             ) from exc
         try:
             # The on-disk check above prevents ultralytics from downloading a different checkpoint.
