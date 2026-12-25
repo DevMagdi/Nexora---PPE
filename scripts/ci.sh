@@ -142,7 +142,7 @@ PY
 import asyncio
 import sys
 
-from sqlalchemy import text
+from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import settings
@@ -150,14 +150,22 @@ from app.core.config import settings
 REQUIRED = {"users", "sites", "cameras", "violations", "alert_log", "alembic_version"}
 
 
+async def _tables(conn) -> set[str]:
+    """The tables this database has, whatever dialect it speaks.
+
+    This asked information_schema, which is PostgreSQL only: the stage that runs the same app
+    on SQLite died with "no such table: information_schema.tables" before it could check
+    anything. The inspector answers the same question through the dialect, so a genuinely
+    missing table is still reported as missing rather than swallowed.
+    """
+    return set(await conn.run_sync(lambda sync_conn: inspect(sync_conn).get_table_names()))
+
+
 async def main() -> int:
     engine = create_async_engine(settings.DATABASE_URL)
     try:
         async with engine.connect() as conn:
-            rows = await conn.execute(
-                text("select table_name from information_schema.tables where table_schema = 'public'")
-            )
-            present = {row[0] for row in rows}
+            present = await _tables(conn)
     finally:
         await engine.dispose()
     missing = REQUIRED - present
@@ -368,7 +376,7 @@ asyncio.run(init_db())
 import asyncio
 import sys
 
-from sqlalchemy import text
+from sqlalchemy import inspect
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.core.config import settings
@@ -376,18 +384,16 @@ from app.core.config import settings
 REQUIRED = {"users", "sites", "cameras", "violations", "alert_log", "alembic_version"}
 
 
+async def _tables(conn) -> set[str]:
+    """The tables this database has, whatever dialect it speaks - see the postgres stage."""
+    return set(await conn.run_sync(lambda sync_conn: inspect(sync_conn).get_table_names()))
+
+
 async def main() -> int:
     engine = create_async_engine(settings.DATABASE_URL)
     try:
         async with engine.connect() as conn:
-            rows = await conn.execute(
-                text(
-                    "select table_name from information_schema.tables "
-                    "where table_schema = :schema"
-                ),
-                {"schema": "public"},
-            )
-            present = {row[0] for row in rows}
+            present = await _tables(conn)
     finally:
         await engine.dispose()
     missing = REQUIRED - present
