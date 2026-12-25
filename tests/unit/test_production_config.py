@@ -142,6 +142,10 @@ def test_production_refuses_a_database_that_dies_with_its_container():
 
     import app.db.session as session
 
+    # The suite names its own database in the environment, so a Settings built here inherits it:
+    # say which database this test is about, both URLs, instead of taking the suite's.
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.setenv("MIGRATION_DATABASE_URL", "")
     original = session.settings
     try:
         session.settings = Settings(
@@ -164,10 +168,12 @@ def test_production_refuses_a_database_that_dies_with_its_container():
             _env_file=None,
             **_production_values(),
             DATABASE_URL="postgresql+asyncpg://nexora:secret@db:5432/ppe_detection",
+            MIGRATION_DATABASE_URL="postgresql+asyncpg://nexora:secret@db:5432/ppe_detection",
         )
         session.assert_production_database()
     finally:
         session.settings = original
+        monkeypatch.undo()
 
 
 def test_the_startup_runs_the_refusal_before_it_touches_the_database():

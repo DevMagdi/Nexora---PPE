@@ -1,12 +1,33 @@
 from __future__ import annotations
 
 import os
+import tempfile
+from pathlib import Path
+
+# The suite's database is a FILE, not `:memory:`, and the application's own engine is pointed at
+# it before the app is imported. Two reasons, both learned the hard way:
+#
+# `:memory:` gives every connection its own private database, so any code path that opens its own
+# connection instead of the fixture's - a background camera task that outlives its test, a module
+# that imported the session factory before a monkeypatch landed - reads an empty database and
+# fails with "no such table: violations". That failure only appears in a job whose ambient
+# environment differs from a developer's, and it cost a red run to find.
+#
+# And a suite that inherits `DATABASE_URL` from the environment is a suite whose result depends
+# on where it runs. The tests name their database here, once; anything that escapes the fixtures
+# writes to the same one instead of to `./ppe_detection.db`.
+_default_database = Path(tempfile.mkdtemp(prefix="nexora-suite-")) / "suite.db"
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL", f"sqlite+aiosqlite:///{_default_database.as_posix()}"
+)
+os.environ.setdefault("DATABASE_URL", TEST_DATABASE_URL)
+os.environ.setdefault("MIGRATION_DATABASE_URL", TEST_DATABASE_URL)
 
 # Imported first on purpose: importing the app package installs SQLAlchemy's
 # pure-Python fallback when an Application Control policy blocks the compiled
 # modules (see app/native_compat.py), so the `sqlalchemy` imports below — here and
 # in every test module — keep working on those machines.
-from app.native_compat import ensure_sqlalchemy_importable  # isort: skip
+from app.native_compat import ensure_sqlalchemy_importable  # isort: skip  # noqa: E402
 
 ensure_sqlalchemy_importable()
 
@@ -30,9 +51,6 @@ from tests.support import open_session  # noqa: E402
 # one of the two.
 CSRF_TOKEN = "test-csrf-token-2026"
 CSRF_HEADERS = {"X-CSRF-Token": CSRF_TOKEN}
-
-TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "sqlite+aiosqlite:///:memory:")
-
 
 # There is deliberately no anyio_backend fixture here. Some async tests used to be marked
 # @pytest.mark.anyio, which ran the test on anyio's own event loop while the async fixtures
