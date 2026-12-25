@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 
 from sqlalchemy import event
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
@@ -49,6 +50,46 @@ def migration_database_url() -> str:
     means the process that answers requests cannot drop the table it is reading.
     """
     return settings.MIGRATION_DATABASE_URL or settings.DATABASE_URL
+
+
+class SqliteInProduction(RuntimeError):
+    """A production installation whose database is a file inside its own container."""
+
+
+def production_database_refusal(app_env: str, url: str, allow_sqlite: bool) -> str | None:
+    """Why a production start on this URL is refused, or None when it is allowed.
+
+    A compose install keeps its database in the `db` service. A SQLite URL in production puts it
+    in the app container's writable layer instead, which docker deletes when the container is
+    recreated - and the installer shipped one for a while, so a site could have run for weeks
+    and lost every violation on its next restart. The refusal names the file so the mistake is
+    visible before anybody relies on the record.
+    """
+    if app_env != "prod" or allow_sqlite:
+        return None
+    if not url.startswith("sqlite"):
+        return None
+    parsed = make_url(url)
+    target = parsed.database or ""
+    if target and target != ":memory:":
+        target = str(Path(target).resolve())
+    return (
+        f"APP_ENV=prod with a SQLite database ({target or 'in memory'}): that file lives inside "
+        "the container, so every violation the site recorded is lost the next time the container "
+        "is recreated. Point DATABASE_URL at the PostgreSQL service (docs/INSTALL_KIT_AR.md, the "
+        "compose section), or set ALLOW_SQLITE_IN_PRODUCTION=true if this installation really "
+        "keeps its database in a file you back up yourself."
+    )
+
+
+def assert_production_database() -> None:
+    """Refuse to serve production from a database that will not survive a restart."""
+    for url in (settings.DATABASE_URL, migration_database_url()):
+        refusal = production_database_refusal(
+            settings.APP_ENV, url, settings.ALLOW_SQLITE_IN_PRODUCTION
+        )
+        if refusal:
+            raise SqliteInProduction(refusal)
 
 
 def to_sync_url(url: str) -> str:

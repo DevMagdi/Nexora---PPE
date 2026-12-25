@@ -117,3 +117,54 @@ def test_a_genuine_production_key_containing_a_short_token_still_starts():
     refused["BACKUP_ENCRYPTION_KEY"] = "xxx-backup-key"
     with pytest.raises(ValidationError, match="BACKUP_ENCRYPTION_KEY"):
         Settings(_env_file=None, **refused)
+
+
+def test_production_refuses_a_database_that_dies_with_its_container():
+    """A compose install keeps its database in `db`; a SQLite URL keeps it in the app container.
+
+    The installer shipped the template's SQLite URL in .env for a while, so this is not a
+    hypothetical: a site would have run on a file that docker deletes on recreation.
+    """
+    from app.db.session import SqliteInProduction, production_database_refusal
+
+    message = production_database_refusal(
+        "prod", "sqlite+aiosqlite:///./ppe_detection.db", allow_sqlite=False
+    )
+    assert message is not None
+    assert "PostgreSQL" in message
+    assert "ALLOW_SQLITE_IN_PRODUCTION" in message
+    assert "ppe_detection.db" in message
+
+    # Postgres, development, and the deliberate override are all allowed.
+    assert production_database_refusal("prod", "postgresql+asyncpg://u@db:5432/x", False) is None
+    assert production_database_refusal("dev", "sqlite+aiosqlite:///./x.db", False) is None
+    assert production_database_refusal("prod", "sqlite+aiosqlite:///./x.db", True) is None
+
+    import app.db.session as session
+
+    original = session.settings
+    try:
+        session.settings = Settings(
+            _env_file=None,
+            **_production_values(),
+            DATABASE_URL="sqlite+aiosqlite:///./ppe_detection.db",
+        )
+        with pytest.raises(SqliteInProduction, match="SQLite database"):
+            session.assert_production_database()
+
+        session.settings = Settings(
+            _env_file=None,
+            **_production_values(),
+            DATABASE_URL="sqlite+aiosqlite:///./ppe_detection.db",
+            ALLOW_SQLITE_IN_PRODUCTION=True,
+        )
+        session.assert_production_database()  # the deliberate override is honoured
+
+        session.settings = Settings(
+            _env_file=None,
+            **_production_values(),
+            DATABASE_URL="postgresql+asyncpg://nexora:secret@db:5432/ppe_detection",
+        )
+        session.assert_production_database()
+    finally:
+        session.settings = original

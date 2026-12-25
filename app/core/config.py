@@ -89,6 +89,9 @@ class Settings(BaseSettings):
 
     # Database
     DATABASE_URL: str = "sqlite+aiosqlite:///./ppe_detection.db"
+    # A production installation refuses to start on a SQLite file unless this is set: in a
+    # container the file lives in the writable layer and is deleted with the container.
+    ALLOW_SQLITE_IN_PRODUCTION: bool = False
     DB_SQL_ECHO: bool = False
     DB_MIGRATION_CONNECT_TIMEOUT_SECONDS: int = 15
     DB_MIGRATION_LOCK_TIMEOUT_MS: int = 15_000

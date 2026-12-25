@@ -28,7 +28,7 @@ from app.core.logging import configure_root_logger, get_logger
 from app.core.roles import requires_portfolio, requires_zone
 from app.db.driver_hints import database_backend_label, database_startup_hint
 from app.db.models import Camera, User, Violation
-from app.db.session import get_db, init_db
+from app.db.session import assert_production_database, get_db, init_db
 
 logger = get_logger(__name__)
 
@@ -93,6 +93,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     configure_root_logger(settings.LOG_LEVEL)
     logger.info("Starting Mantik PPE API (env=%s)", settings.APP_ENV)
     logger.info("Database backend: %s", database_backend_label(settings.DATABASE_URL))
+    # Before anything else touches the database: a production install on a file inside its own
+    # container would serve until the container is recreated and then lose the record.
+    assert_production_database()
     # Fail fast with a clear message instead of PyJWT's InsecureKeyLengthWarning
     # surfacing later at the first login/media request.
     ensure_jwt_secret_strength()

@@ -301,6 +301,34 @@ sudo docker compose exec app python -m scripts.commission_site --base-url https:
 تشغيل كامل له على موقع أو في هذه البيئة**. أول واحد بيشغّله لازم يعتبر نفسه أول من يشغّله،
 ويبدأ بموقع تجريبي مش موقع عميل.
 
+### لو التركيب على Compose موجود بالفعل
+
+التركيب اللي اتعمل قبل التعديل ده فيه في `/opt/nexora/.env` السطر
+`DATABASE_URL=sqlite+aiosqlite:///./ppe_detection.db`. السطر ده بيغلب القيمة المكتوبة في
+`docker-compose.yml` (`db:5432`)، فالتطبيق بيبقى بيكتب في ملف جوه الحاوية نفسها، والملف ده
+بيتمسح مع الحاوية لما تتعاد — يعني كل المخالفات اللي اتسجلت بتضيع.
+
+خلّي السطر في `.env` كده (القيم التلاتة موجودة في نفس الملف):
+
+```bash
+DATABASE_URL=postgresql+asyncpg://nexora:<POSTGRES_PASSWORD>@db:5432/ppe_detection
+```
+
+أو امسح السطر خالص عشان `docker-compose.yml` يستخدم القيمة الافتراضية بتاعته، وبعدها:
+
+```bash
+sudo docker compose up -d --force-recreate app
+```
+
+اتأكد إن القاعدة اللي التطبيق شايفها هي خدمة `db` مش ملف:
+
+```bash
+sudo docker compose exec app python -c "from app.core.config import settings; print(settings.DATABASE_URL.rsplit('@', 1)[-1])"
+```
+
+ومن النسخة دي، أي تشغيل بـ `APP_ENV=prod` على قاعدة SQLite بيرفض يقلع، إلا لو حطيت
+`ALLOW_SQLITE_IN_PRODUCTION=true` في `.env` وأنت متعمّد إن القاعدة تبقى ملف بتعمل له نسخ بنفسك.
+
 ---
 
 ## لو العميل مش عنده كاميرات
@@ -319,6 +347,7 @@ sudo docker compose exec app python -m scripts.commission_site --base-url https:
 - بصمة الوزن مختلفة، أو السجل مش بيقول `pin=enforced`.
 - الخدمة قلعت من غير قناة تنبيه (الإنتاج بيرفض يقلع أصلًا، وده صح).
 - التثبيت فيه أي صف «بيانات تجريبية».
+- القاعدة SQLite والتشغيل `APP_ENV=prod` (بيرفض يقلع أصلًا، وده صح).
 - الكاميرا «متصلة» ومفيش إطار مُعالج.
 - الحدث ظهر من غير منطقة.
 - فحص واحد من فحوص `commission_site` رجع فاشل.
