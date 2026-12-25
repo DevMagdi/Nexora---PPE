@@ -7,6 +7,7 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 
 import cv2
 
@@ -1679,28 +1680,80 @@ class CameraManager:
             await asyncio.sleep(settings.FRAME_CLEANUP_INTERVAL_HOURS * 3600)
 
     async def _cleanup_old_frames(self) -> None:
+        """Remove frame files that no violation row refers to any more.
+
+        Evidence is deleted by the retention sweep, which removes a violation and its picture
+        in the same batch. This pass only collects files nothing points at - a row deleted
+        while the picture was unreadable, a crash between the two - so a picture can never
+        disappear while the violation that needs it is still in the record.
+        """
         if settings.MAX_FRAME_AGE_DAYS <= 0:
             return
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, self._delete_old_frames_sync)
+        candidates = await asyncio.get_running_loop().run_in_executor(
+            None, self._old_frame_files, settings.MAX_FRAME_AGE_DAYS
+        )
+        if not candidates:
+            return
+        try:
+            referenced = await self._referenced_frame_paths(candidates)
+        except Exception as exc:
+            # Fail closed: without the answer, deleting could remove evidence.
+            logger.warning(
+                "Frame cleanup skipped: could not read the referenced frames (%s)",
+                type(exc).__name__,
+            )
+            return
+        removed = 0
+        for relative in candidates - referenced:
+            try:
+                (Path(settings.FRAMES_DIR) / relative).unlink()
+                removed += 1
+            except OSError:
+                continue
+        if removed:
+            logger.info("Frame cleanup: removed %d unreferenced frame file(s)", removed)
 
     @staticmethod
-    def _delete_old_frames_sync() -> None:
-        cutoff = time.time() - (settings.MAX_FRAME_AGE_DAYS * 86400)
-        removed = 0
-        for root, _dirs, files in os.walk(settings.FRAMES_DIR):
+    def _old_frame_files(max_age_days: int) -> set[str]:
+        cutoff = time.time() - (max_age_days * 86400)
+        found: set[str] = set()
+        root_dir = Path(settings.FRAMES_DIR)
+        for root, _dirs, files in os.walk(root_dir):
             for fname in files:
                 if not fname.lower().endswith((".jpg", ".jpeg", ".png")):
                     continue
                 fpath = os.path.join(root, fname)
                 try:
                     if os.path.getmtime(fpath) < cutoff:
-                        os.remove(fpath)
-                        removed += 1
+                        found.add(Path(fpath).relative_to(root_dir).as_posix())
                 except OSError:
                     continue
-        if removed:
-            logger.info("Frame cleanup: removed %d old violation frame(s)", removed)
+        return found
+
+    @staticmethod
+    async def _referenced_frame_paths(candidates: set[str]) -> set[str]:
+        """Which of these files a violation row still points at."""
+        from sqlalchemy import select
+
+        from app.db.models import Violation
+        from app.db.session import AsyncSessionLocal
+
+        ordered = sorted(candidates)
+        referenced: set[str] = set()
+        async with AsyncSessionLocal() as session:
+            for start in range(0, len(ordered), 500):
+                chunk = ordered[start : start + 500]
+                rows = (
+                    (
+                        await session.execute(
+                            select(Violation.frame_path).where(Violation.frame_path.in_(chunk))
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+                referenced.update(path for path in rows if path)
+        return referenced
 
     # ------------------------------------------------------------------
     # WebSocket & Stream helpers
