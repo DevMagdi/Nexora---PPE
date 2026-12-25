@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Request
 
 from app.camera.dvr import VENDORS
 from app.camera.types import SOURCE_TYPES
-from app.core.auth import get_current_user, require_capability
+from app.core.auth import get_current_user, require_capability, require_roles
 from app.core.config import settings
 from app.core.model_status import capability_report, identity
 from app.core.postprocess import NEAR_TIE_MARGIN, NEGATIVE_CLEAR_MARGIN
