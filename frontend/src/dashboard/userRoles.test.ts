@@ -75,20 +75,35 @@ describe("role catalogue", () => {
     expect(roleLabel(roles, "maintenance")).toBe("maintenance")
   })
 
-  it("offers the least privileged role first when creating an account", () => {
+  it("offers the least privileged role first, by the level the server publishes", () => {
+    // The rule, in one line: sort ascending by `level`, the number the server publishes for
+    // each role, and never offer one it marks unassignable. The console keeps no ranking of
+    // its own - it used to, and a role added on the server then sorted wherever the console
+    // happened to put it.
     const roles = normaliseRoles([
-      { key: "admin", label_ar: "مدير النظام", label_en: "Administrator" },
-      { key: "supervisor", label_ar: "مشرف الموقع", label_en: "Safety supervisor" },
-      { key: "viewer", label_ar: "مشاهد", label_en: "Viewer" },
-      { key: "auditor", label_ar: "مراجع", label_en: "Auditor" },
+      { key: "site_supervisor", label_ar: "مشرف الموقع", level: 40, assignable: true },
+      { key: "auditor", label_ar: "مراجع", level: 55, assignable: true },
+      { key: "viewer", label_ar: "مشاهد", level: 20, assignable: true },
+      { key: "platform_admin", label_ar: "مدير المنصة", level: 100, assignable: false },
     ])
     expect(createRoleOptions(roles).map((role) => role.key)).toEqual([
       "viewer",
-      "supervisor",
+      "site_supervisor",
       "auditor",
     ])
     // Nothing to offer before the catalogue answers: an empty list, not a guessed one.
     expect(createRoleOptions(normaliseRoles(undefined))).toEqual([])
+  })
+
+  it("keeps the catalogue's own order for a role with no published level", () => {
+    // Every role the server serves carries a level. A cached catalogue from before that field
+    // existed carries none, and the console must not invent a ranking for it: equal weight
+    // means the order the catalogue arrived in.
+    const roles = normaliseRoles([
+      { key: "site_supervisor", label_ar: "مشرف الموقع", assignable: true },
+      { key: "viewer", label_ar: "مشاهد", assignable: true },
+    ])
+    expect(createRoleOptions(roles).map((role) => role.key)).toEqual(["site_supervisor", "viewer"])
   })
 
   it("reads the wrapped payload the real route answers with", () => {

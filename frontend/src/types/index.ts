@@ -4,12 +4,17 @@
  * a test here instead of drifting.
  */
 export const USER_ROLES = [
-  "admin",
-  "supervisor",
-  "hse",
-  "site_manager",
-  "contractor",
+  "platform_admin",
+  "site_admin",
+  "hse_manager",
+  "hse_officer",
+  "site_supervisor",
   "viewer",
+  "auditor",
+  "portfolio_owner",
+  "contractor_admin",
+  "contractor_user",
+  "service_account",
 ] as const
 export type UserRole = (typeof USER_ROLES)[number]
 /**
