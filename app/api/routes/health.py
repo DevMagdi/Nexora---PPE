@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
@@ -22,34 +24,50 @@ async def health():
 async def ready(request: Request):
     """Readiness for a deployment probe: can this process actually serve requests?
 
-    Liveness (`/health`) stays a plain process check, because a container that fails
-    liveness gets restarted. Readiness answers the harder question: is the database
-    reachable and are the camera workers alive? A camera that is down at a client site
-    is reported as degraded rather than taking the whole service out of rotation,
-    since the API, history and evidence frames are still served.
+    Liveness (`/health`) stays a plain process check, because a container that fails liveness
+    gets restarted. Readiness answers the harder question, and it answers it with a real round
+    trip: a `SELECT 1` through the same engine every request uses, bounded by a timeout. A
+    cached flag or a URL that parses would both say yes to an instance that cannot serve a
+    single request, which is how a broken deploy reports healthy and a load balancer keeps
+    sending it traffic.
+
+    The answer names the dependency that is down. A probe that reads one word cannot tell a
+    dead database from a dead process, and the two call for different responses; "the database
+    is down" is not a secret a caller who can already see 503s does not have.
+    """
+    database_ok = await _database_answers()
+    manager: CameraManager | None = getattr(request.app.state, "camera_manager", None)
+    cameras = manager.health_snapshot() if manager is not None else None
+
+    if not database_ok:
+        return JSONResponse(status_code=503, content={"status": "unavailable", "database": "down"})
+    if cameras is None:
+        # The database is fine but this process never built its camera manager: it can serve
+        # history and evidence but nothing live, and it says so instead of claiming ready.
+        return JSONResponse(
+            status_code=503,
+            content={"status": "unavailable", "database": "ok", "cameras": "unavailable"},
+        )
+    return {"status": "ok", "database": "ok"}
+
+
+async def _database_answers(timeout_seconds: float = 2.0) -> bool:
+    """One real query through the pool, bounded so a probe fails fast.
+
+    The timeout is the point: a readiness probe that hangs is indistinguishable from one that
+    never answered, and the instance stays in rotation for as long as the wait lasts.
     """
     from sqlalchemy import text
 
     from app.db.session import AsyncSessionLocal
 
-    database_ok = True
     try:
-        async with AsyncSessionLocal() as session:
-            await session.execute(text("SELECT 1"))
+        async with asyncio.timeout(timeout_seconds):
+            async with AsyncSessionLocal() as session:
+                await session.execute(text("SELECT 1"))
     except Exception:
-        database_ok = False
-
-    manager: CameraManager | None = getattr(request.app.state, "camera_manager", None)
-    cameras = manager.health_snapshot() if manager is not None else None
-
-    # The public answer is one word: whether the process can serve. The detail - which
-    # dependency is down, how many workers are alive - is an installation's business, not
-    # something an unauthenticated caller should be able to read, so it lives behind the
-    # authenticated metrics endpoint.
-    healthy = database_ok and cameras is not None
-    if not healthy:
-        return JSONResponse(status_code=503, content={"status": "unavailable"})
-    return {"status": "ok"}
+        return False
+    return True
 
 
 @router.get("/metrics/prometheus")

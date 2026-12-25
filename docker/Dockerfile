@@ -19,7 +19,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Python dependencies first (layer cache)
-COPY requirements/prod.txt requirements/base.txt requirements/runtime.txt requirements/
+# Every file an include names, not just the top one: prod.txt is `-r web.txt` and web.txt is
+# `-r runtime.txt`, so an image that copies prod.txt alone cannot resolve its own
+# requirements and the build dies at pip install with "Could not open requirements file".
+COPY requirements/prod.txt requirements/web.txt requirements/base.txt requirements/runtime.txt requirements/
 RUN pip install --no-cache-dir -r requirements/prod.txt
 
 # Copy backend and migrations. The approved checkpoint is mounted read-only at deploy time.
