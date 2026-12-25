@@ -192,6 +192,7 @@ export default function App({ user }: { user: MeResponse }) {
         sites={siteList}
         meta={system.data}
         canOperate={canManageCameras}
+        canManageZones={canDo(user, "manage_zones")}
         onLive={live}
         refresh={refresh}
         notify={notify}
@@ -275,7 +276,9 @@ export default function App({ user }: { user: MeResponse }) {
               <h1>{tabLabel(tab, canManageCameras)}</h1>
               <p>
                 {tab === "cameras" && !canManageCameras
-                  ? "مصادر المراقبة في موقعك وحالتها. العرض فقط: الإضافة والتعديل والتشغيل لدى المشرف."
+                  ? canDo(user, "manage_zones")
+                    ? "مصادر المراقبة في موقعك وحالتها. إضافة الكاميرات وتشغيلها لدى المشرف، وأنت تدير مناطق السلامة على كل كاميرا."
+                    : "مصادر المراقبة في موقعك وحالتها. العرض فقط: الإضافة والتعديل والتشغيل لدى المشرف."
                   : DESCRIPTIONS[tab]}
               </p>
             </div>
