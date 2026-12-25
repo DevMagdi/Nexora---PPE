@@ -12,6 +12,7 @@ from app.core.auth import require_capability
 from app.core.roles import requires_zone
 from app.db.models import Camera, Site, User, Violation, utc_now
 from app.db.session import get_db
+from app.reports.head_states import head_state_window
 
 router = APIRouter(tags=["industrial dashboard"])
 
@@ -80,6 +81,11 @@ async def dashboard(
         for i in range(slots)
     ]
     counts = (await db.execute(select(*columns).where(*filters))).one()
+    # Head states are counted on their own: an uncertain head is not a helmet and is not a
+    # violation, and a dashboard that folded it into either would be the false-compliance
+    # signal this product refuses. The rate covers counted heads only and is null when nothing
+    # could be counted, so a screen has to show "no figure" instead of inventing one.
+    heads = await head_state_window(db, camera_ids, start, now)
     manager = get_camera_manager(request)
     snapshots = manager.counts_snapshot()
     live = [
@@ -104,6 +110,7 @@ async def dashboard(
             )
         ).scalar_one(),
         "live_people": sum(item.get("person", 0) for item in live),
+        "head_states": heads.as_dict(),
         "series": [
             {"timestamp": (start + i * step).isoformat() + "Z", "count": int(counts[i] or 0)}
             for i in range(slots)

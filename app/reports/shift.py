@@ -28,6 +28,7 @@ from app.alerts.arabic import (
     site_zone,
     violation_label,
 )
+from app.core.head_state import HELMET, NO_HELMET, STATE_LABELS_AR, UNCERTAIN, HeadSummary
 
 
 # Egypt runs three eight-hour shifts. The evening shift crosses midnight, which is exactly the
@@ -125,6 +126,10 @@ class ShiftReport:
     by_zone: tuple[tuple[str, int], ...]
     coverage: tuple[CoverageRow, ...]
     notes: tuple[str, ...] = field(default_factory=tuple)
+    # What the shift's cameras could say about the heads they saw. Kept as its own block: an
+    # inspector reads a violation list and a compliance figure differently, and an uncertain
+    # head belongs to neither list without being hidden.
+    head_states: HeadSummary = field(default_factory=HeadSummary)
 
     @property
     def total(self) -> int:
@@ -145,6 +150,7 @@ def build_shift_report(
     camera_names: list[str],
     health_events: list[HealthRow],
     generated_at: datetime,
+    head_states: HeadSummary | None = None,
 ) -> ShiftReport:
     start, end = shift_window(shift_key, day)
     shift = SHIFTS[shift_key]
@@ -197,6 +203,16 @@ def build_shift_report(
         )
     if not ordered:
         notes.append("لا مخالفات مسجّلة في هذه الوردية.")
+    heads = head_states or HeadSummary()
+    if heads.uncertain:
+        # The sentence a supervisor needs, and the one an inspector would otherwise read as a
+        # gap: these heads were seen and could not be read, so they are neither a violation
+        # nor a clean record, and no rate in this report includes them.
+        notes.append(
+            f"{counted(heads.uncertain, 'head')} غير محسومة: رؤوس ظهرت بغطاء لا يميّزه الوزن "
+            "عن خوذة (طاقية أو قبعة قماش أو حجاب). لا تُحسب ضمن نسبة الالتزام ولا تُعدّ "
+            "مخالفة، وتحتاج مراجعة بشرية على الكاميرا نفسها."
+        )
     silent = [row.camera for row in coverage if row.notes]
     if silent:
         notes.append(
@@ -217,6 +233,7 @@ def build_shift_report(
         by_zone=tuple(sorted(zone_counts.items(), key=lambda item: (-item[1], item[0]))),
         coverage=coverage,
         notes=tuple(notes),
+        head_states=heads,
     )
 
 
@@ -242,6 +259,20 @@ def render_shift_report_text(report: ShiftReport) -> str:
         lines.append(f"- {row.camera}: {row.violations} مخالفة")
         for note in row.notes:
             lines.append(f"    {note}")
+    lines += ["", "حالة الخوذة على الرؤوس المرصودة:"]
+    heads = report.head_states
+    if heads.total:
+        for state in (HELMET, NO_HELMET, UNCERTAIN):
+            lines.append(f"- {STATE_LABELS_AR[state]}: {heads.counts[state]}")
+        if heads.rate is None:
+            lines.append("- نسبة الالتزام: لا تُحسب (لم يمكن الحكم على أي رأس).")
+        else:
+            lines.append(
+                f"- نسبة الالتزام: {round(heads.rate * 100)}% من "
+                f"{heads.counted} رأسًا أمكن الحكم عليها؛ غير المحسوم خارج الحساب."
+            )
+    else:
+        lines.append("- لا رؤوس مسجّلة في هذه الوردية.")
     lines += ["", "ملاحظات:"] + [f"- {note}" for note in report.notes]
     lines += ["", f"أُنشئ التقرير: {report.generated_at}"]
     return "\n".join(lines)

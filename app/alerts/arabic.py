@@ -193,6 +193,8 @@ _UNITS: dict[str, tuple[str, str, str, str]] = {
     # without its own number form is how "1 من المخالفات" reaches a document an inspector reads.
     "violation": ("مخالفة واحدة", "مخالفتان", "مخالفات", "مخالفة"),
     "camera": ("كاميرا واحدة", "كاميرتان", "كاميرات", "كاميرا"),
+    # A head counted by the head-state rule: helmeted, bare, or unreadable. Masculine noun.
+    "head": ("رأس واحد", "رأسان", "رؤوس", "رأسًا"),
 }
 
 

@@ -253,6 +253,14 @@ export interface LiveCounts {
   person: number
   hardhat: number
   no_hardhat: number
+  /**
+   * What the checkpoint could judge about each worker's head, beside the box counts above.
+   * `head_helmet` is not `hardhat`: a head covered by a cap often draws a hardhat box, so the
+   * box count is not a compliance figure and these three are.
+   */
+  head_helmet?: number
+  head_no_helmet?: number
+  head_uncertain?: number
   vest: number
   no_vest: number
   gloves: number
@@ -312,6 +320,20 @@ export interface SystemMeta {
     negative_supported?: boolean | null
   }[]
 }
+/** Helmets, explicit violations, and heads nobody could read, kept apart. */
+export interface HeadStates {
+  helmet: number
+  no_helmet: number
+  uncertain: number
+  total: number
+  /** The compliance denominator: helmets and violations only. Never includes `uncertain`. */
+  counted: number
+  /** Helmets over counted heads; null when nothing could be judged, so no figure is invented. */
+  rate: number | null
+  states: string[]
+  samples: number
+}
+
 export interface DashboardData {
   range: RangeKey
   from: string
@@ -323,6 +345,7 @@ export interface DashboardData {
   running_cameras: number
   sites: number
   live_people: number
+  head_states?: HeadStates
   series: { timestamp: string; count: number }[]
   breakdown: { type: string; count: number }[]
 }

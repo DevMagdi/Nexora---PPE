@@ -1,6 +1,6 @@
 import { useState } from "react"
 import { useMutation } from "@tanstack/react-query"
-import { Cctv, Loader2, Play, RefreshCw, ShieldAlert, Square } from "lucide-react"
+import { Cctv, HardHat, Loader2, Play, RefreshCw, ShieldAlert, Square } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Empty, InlineError } from "@/components/Feedback"
 import { CONNECTION_LABEL, sourceIsBusy } from "@/cameras/sources"
@@ -200,6 +200,38 @@ export default function LivePage({
               </span>
             ))}
           </div>
+        </section>
+        <section className="panel p-6">
+          <div className="mb-2 flex items-center gap-2">
+            <HardHat className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.5} />
+            <h2 className="text-sm font-medium">حالة الخوذة على الرؤوس</h2>
+          </div>
+          <div>
+            <div className="stat-row">
+              <span className="text-muted-foreground">خوذة مؤكدة</span>
+              <span className="latin">{num(live.counts?.head_helmet)}</span>
+            </div>
+            <div className="stat-row">
+              <span className="text-muted-foreground">بدون خوذة</span>
+              <span
+                className={`latin ${live.counts?.head_no_helmet ? "text-destructive" : "text-foreground"}`}
+              >
+                {num(live.counts?.head_no_helmet)}
+              </span>
+            </div>
+            <div className="stat-row">
+              <span className="text-muted-foreground">غير محسوم</span>
+              {live.counts?.head_uncertain ? (
+                <span className="badge badge-warning latin">{num(live.counts.head_uncertain)}</span>
+              ) : (
+                <span className="latin">{num(live.counts?.head_uncertain)}</span>
+              )}
+            </div>
+          </div>
+          <p className="mt-5 border-t border-border pt-4 text-[10px] leading-[1.9] text-muted-foreground">
+            «غير محسوم» رأس ظهر بغطاء لا يميّزه الوزن عن الخوذة (طاقية أو قبعة قماش أو حجاب)، أو
+            بدليل خوذة أضعف من الحد. ليست مخالفة وليست التزامًا، وتحتاج مراجعة بشرية على البث.
+          </p>
         </section>
         <section className="panel p-6">
           <div className="mb-2 flex items-center gap-2">
