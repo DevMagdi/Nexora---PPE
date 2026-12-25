@@ -124,7 +124,7 @@ async def test_scoped_supervisor_cannot_resolve_another_site_violation(
     test_client, db_session, two_sites
 ):
     supervisor = await _account(
-        db_session, "site-a-supervisor", "supervisor", two_sites["site_a"].id
+        db_session, "site-a-supervisor", "site_supervisor", two_sites["site_a"].id
     )
     headers = await _bearer(db_session, supervisor)
 
@@ -269,7 +269,7 @@ async def test_scoped_supervisor_cannot_operate_another_site_camera(
     test_client, db_session, two_sites
 ):
     supervisor = await _account(
-        db_session, "camera-supervisor", "supervisor", two_sites["site_a"].id
+        db_session, "camera-supervisor", "site_supervisor", two_sites["site_a"].id
     )
     headers = await _bearer(db_session, supervisor)
     foreign_id = two_sites["camera_b"].id

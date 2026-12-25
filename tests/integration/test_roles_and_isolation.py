@@ -149,7 +149,9 @@ async def test_admin_cannot_promote_through_api_or_disable_self(test_client, tes
     # Rule 2: an administrator may not mint an account at its own level, so a second
     # administrator is refused outright rather than by a validation error.
     response = await test_client.post(
-        "/api/v1/auth/users", json={"username": "new-admin", "role": "admin"}
+        # Provisioning an administrator is the CLI's job, so the request model does not accept
+        # the name at all: the API answers a validation error rather than a permission one.
+        "/api/v1/auth/users", json={"username": "new-admin", "role": "platform_admin"}
     )
     assert response.status_code == 403
     assert "cannot create or change" in response.json()["detail"]

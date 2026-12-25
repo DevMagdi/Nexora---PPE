@@ -16,7 +16,13 @@ from app.core.alert_sounds import (
 from app.core.auth import get_current_user, require_capability
 from app.core.ppe import PPE_CLASSES, supported_negative_rules
 from app.core.rate_limit import get_client_ip
-from app.core.roles import ADMIN, MANAGE_ALERT_SOUNDS, ROLES, can
+from app.core.roles import (
+    MANAGE_ALERT_SOUNDS,
+    PLATFORM_ADMIN,
+    ROLES,
+    can,
+    normalise_role,
+)
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import AlertSoundSetting, Camera, Site, User
 from app.db.session import get_db
@@ -191,7 +197,7 @@ async def _checked_target(
             )
         # The tenant default is the sound every site starts from: an installation decision,
         # not a shift decision, so it belongs to the administrator alone.
-        if user.role != ADMIN:
+        if normalise_role(user.role) != PLATFORM_ADMIN:
             raise HTTPException(
                 status_code=403, detail="Only an administrator can change the tenant default"
             )
@@ -219,7 +225,9 @@ async def upsert_alert_sound(
     # Silencing an alert type is not tuning it: a supervisor may pick a different sound for a
     # site or a camera, but only an administrator can switch an alert off, because an alert
     # that nobody hears is the failure this product exists to prevent.
-    if not body.enabled and user.role != ADMIN:
+    # Compared through the catalogue, not against a literal: the column stores catalogue names,
+    # so a platform administrator could never silence anything while the old name was checked.
+    if not body.enabled and normalise_role(user.role) != PLATFORM_ADMIN:
         raise HTTPException(
             status_code=403, detail="Only an administrator can silence an alert type"
         )
