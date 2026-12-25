@@ -772,16 +772,9 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                       )}
                       {needsZone(user) &&
                         (canEditAccount(me.data, user) ? (
-                          <ZoneField
-                            compact
-                            user={user}
-                            disabled={actionPending}
-                            onSave={(next) => {
-                              if (next === (user.zone ?? "")) return
-                              change.reset()
-                              setPending({ kind: "zone", user, next })
-                            }}
-                          />
+                          <p className="mt-2 max-w-44 whitespace-normal text-[10px] leading-relaxed text-muted-foreground">
+                            المنطقة: {user.zone?.trim() || "لا منطقة"}
+                          </p>
                         ) : (
                           <p className="mt-2 text-[10px] text-muted-foreground">
                             المنطقة: {user.zone?.trim() || "لا منطقة"}
@@ -831,6 +824,19 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                           username={user.username}
                           roleLabelAr={roleLabel(catalogue, user.role)}
                         />
+                        {canEditAccount(me.data, user) && (
+                          <ZoneField
+                            key={`zone-${user.id}-${user.zone ?? ""}`}
+                            compact
+                            user={user}
+                            disabled={actionPending}
+                            onSave={(next) => {
+                              if (next === (user.zone ?? "")) return
+                              change.reset()
+                              setPending({ kind: "zone", user, next })
+                            }}
+                          />
+                        )}
                       </td>
                     </tr>
                   )}
@@ -924,7 +930,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
         </p>
       )}
       {!zoneKnown && (
-        <p role="status" className="notice">
+        <p className="notice">
           تعذّر التحقق من متطلبات المنطقة من الخادم، فلا يُعرض خطأ إعداد لأي حساب الآن. أعد تحميل
           الصفحة بعد لحظات.
         </p>

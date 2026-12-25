@@ -1,4 +1,21 @@
 import type { Page } from "@playwright/test"
+import { ROLE_CAPABILITIES } from "../../src/lib/capabilities"
+
+/**
+ * The accounts in this fixture carry the legacy role names the server still resolves
+ * (`app/core/roles.py`, LEGACY_ROLE_ALIASES), and the real `/auth/me` answers with the
+ * capabilities of the role they resolve to. Without them the console falls back to
+ * "read only" and a screen that should offer an action does not: the supervisor close button
+ * disappeared and a test kept passing for the wrong reason.
+ */
+const CAPABILITIES_BY_ROLE: Record<string, string[]> = {
+  admin: ROLE_CAPABILITIES.platform_admin,
+  supervisor: ROLE_CAPABILITIES.site_supervisor,
+  hse: ROLE_CAPABILITIES.hse_officer,
+  site_manager: ROLE_CAPABILITIES.portfolio_owner,
+  contractor: ROLE_CAPABILITIES.contractor_user,
+  viewer: ROLE_CAPABILITIES.viewer,
+}
 
 export const IMAGE = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQSsAAAAASUVORK5CYII=",
@@ -146,7 +163,13 @@ export async function mockApi(
     if (path === "/health") return json({ status: "ok" })
     if (path === "/auth/me")
       return signedIn
-        ? json({ id: 1, username: "site.admin", role, must_change_password: rotate })
+        ? json({
+            id: 1,
+            username: "site.admin",
+            role,
+            must_change_password: rotate,
+            capabilities: CAPABILITIES_BY_ROLE[role] ?? ROLE_CAPABILITIES.viewer,
+          })
         : json({ detail: "Not authenticated" }, 401)
     if (path === "/auth/login") {
       const body = new URLSearchParams(request.postData() ?? "")

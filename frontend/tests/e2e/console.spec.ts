@@ -120,9 +120,14 @@ test("alerts can be reviewed, resolved and exported with server filters", async 
   await expect(page.locator("tbody tr")).toHaveCount(4)
   await page.getByRole("button", { name: "عرض دليل الحدث 1" }).click()
   await expect(page.getByRole("dialog").getByRole("img")).toBeVisible()
-  await page.getByRole("button", { name: "إغلاق", exact: true }).click()
-  await page.getByRole("button", { name: "معالجة", exact: true }).first().click()
-  await expect(page.locator("tbody tr")).toHaveCount(3)
+  // Scoped to the dialog: a row now offers its own "إغلاق" (the admin may close events), so
+  // the bare name is ambiguous - and the ambiguity was hidden until the fixture told the
+  // console what this account may do.
+  await page.getByRole("dialog").getByRole("button", { name: "إغلاق", exact: true }).click()
+  // Acknowledging is "استلام" in this console, and its effect is on the row: the list filter
+  // is resolved/open, so acknowledging does not remove the row - the status on it changes.
+  await page.getByRole("button", { name: "استلام الحدث 1" }).click()
+  await expect(page.locator("tbody tr").filter({ hasText: "EVT-00001" })).toContainText("مستلمة")
   const download = page.waitForEvent("download")
   await page.getByRole("button", { name: "تصدير CSV" }).click()
   expect((await download).suggestedFilename()).toBe("mantiq-industrial-events.csv")
@@ -153,9 +158,10 @@ test("site settings and role provisioning expose only industrial options", async
     .getByLabel("الدور", { exact: true })
     .locator("option")
     .allTextContents()
-  // Least privilege first, admin never, and the four middle roles in the order the catalogue
-  // sends them.
-  expect(offered).toEqual(["مشاهد", "مشرف الموقع", "مسؤول السلامة (HSE)", "مدير المصنع", "مقاول"])
+  // Least privilege first, admin never, ordered by the level the catalogue publishes - which
+  // is the server's own number, not an order the console keeps. The contractor role is the
+  // lowest, so it comes first now that the fixture serves the catalogue the server serves.
+  expect(offered).toEqual(["مقاول", "مشاهد", "مشرف الموقع", "مسؤول السلامة (HSE)", "مدير المصنع"])
   expect(offered).not.toContain("مدير النظام")
   await page.getByRole("button", { name: "إصدار الحساب" }).click()
   await expect(page.getByRole("heading", { name: "بيانات الدخول المؤقتة" })).toBeVisible()
