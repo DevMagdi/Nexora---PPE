@@ -93,7 +93,10 @@ def test_the_compose_install_runs_on_the_compose_database(tmp_path, monkeypatch)
     )
 
     env = dotenv_values(tmp_path / ".env")
-    written = make_url(Settings(_env_file=tmp_path / ".env").DATABASE_URL)
+    # The generated file, read as a file. Reading it through Settings also reads the process
+    # environment, and the postgres job exports DATABASE_URL, so the assertion would have been
+    # about the test's own database instead of about what the installer writes.
+    written = make_url(env["DATABASE_URL"])
     assert written.get_backend_name() == "postgresql"
     # Exactly the URL compose resolves when .env does not override it: same role, same
     # password, same host and database the compose service default names.
@@ -102,6 +105,14 @@ def test_the_compose_install_runs_on_the_compose_database(tmp_path, monkeypatch)
         f"@db:5432/{env['POSTGRES_DB']}"
     )
     assert written.render_as_string(hide_password=False) == expected
+
+    # And Settings agrees when nothing in the environment overrides the file, which is what a
+    # site gets.
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("MIGRATION_DATABASE_URL", raising=False)
+    assert make_url(Settings(_env_file=tmp_path / ".env").DATABASE_URL).database == (
+        written.database
+    )
 
     default = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]["app"][
         "environment"
