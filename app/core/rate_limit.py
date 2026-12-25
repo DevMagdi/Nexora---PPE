@@ -89,6 +89,17 @@ def get_client_ip(request: Request) -> str:
 _HEAVY_LIMITS: dict[str, SlidingWindowRateLimiter] = {}
 
 
+def reset_heavy_limits() -> None:
+    """Forget every heavy-limit window.
+
+    The windows are process state, which is right for a deployment running one API worker and
+    wrong for a test process: one module's exports counted against the next module's, and the
+    permission matrix got a 429 for a call the role is allowed to make. Production never calls
+    this; the suite does, between tests.
+    """
+    _HEAVY_LIMITS.clear()
+
+
 def heavy_limiter(name: str, limit: int, window_seconds: int = 60) -> SlidingWindowRateLimiter:
     limiter = _HEAVY_LIMITS.get(name)
     if limiter is None:

@@ -51,6 +51,16 @@ async def _reset_webhook_client():
 
 
 @pytest.fixture(autouse=True)
+def _reset_heavy_limits():
+    """The heavy-read windows are process-wide by design; do not leak them between tests."""
+    from app.core.rate_limit import reset_heavy_limits
+
+    reset_heavy_limits()
+    yield
+    reset_heavy_limits()
+
+
+@pytest.fixture(autouse=True)
 def camera_credential_key(monkeypatch):
     """A real deployment always has this key; tests that check a missing key clear it."""
     import base64
