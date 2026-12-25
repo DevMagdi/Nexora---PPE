@@ -145,12 +145,15 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   const [notice, setNotice] = useState("")
   const [copied, setCopied] = useState(false)
   const [copyError, setCopyError] = useState("")
-  const chosenRoleNeedsPortfolio = Boolean(
-    catalogue.find((option) => option.key === chosenRole)?.requires_portfolio,
-  )
   const catalogueReady = createOptions.length > 0
   // No catalogue, no role to hand out: the form says why rather than guessing a default.
   const chosenRole = role || createOptions[0]?.key || ""
+  // Asked of the catalogue after the role is known: reading it above the declaration is a
+  // temporal-dead-zone ReferenceError, which unmounts the whole console - it did, on the
+  // first deploy of this change.
+  const chosenRoleNeedsPortfolio = Boolean(
+    catalogue.find((option) => option.key === chosenRole)?.requires_portfolio,
+  )
   const catalogueIssue = catalogueFallbackReason(roles.error)
   // A 200 whose body is not a list of roles is a broken answer, not a missing route.
   const catalogueBroken = catalogueIsBroken(roles.data)
