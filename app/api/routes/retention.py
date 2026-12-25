@@ -142,6 +142,16 @@ async def write_retention(
             # One site's approval never shortens another site's record.
             raise HTTPException(status_code=404, detail="Approval request not found")
 
+    approved_by: int | None = None
+    approved_at = None
+    approval_id: int | None = None
+    if shortens and approval is not None:
+        # The sweep acts only on a setting that carries this, so it is written in the same
+        # transaction as the change itself.
+        approved_by = approval.decided_by
+        approved_at = approval.decided_at or utc_now()
+        approval_id = approval.id
+
     row = current if current is not None and current.site_id == user.site_id else None
     if row is None:
         row = RetentionSetting(
@@ -150,6 +160,9 @@ async def write_retention(
             violations_days=body.violations_days,
             evidence_locked_days=body.evidence_locked_days,
             updated_by=user.id,
+            approval_id=approval_id,
+            approved_by=approved_by,
+            approved_at=approved_at,
         )
         db.add(row)
     else:
@@ -158,6 +171,10 @@ async def write_retention(
         row.evidence_locked_days = body.evidence_locked_days
         row.updated_by = user.id
         row.updated_at = utc_now()
+        if shortens:
+            row.approval_id = approval_id
+            row.approved_by = approved_by
+            row.approved_at = approved_at
     await add_audit_event(
         db,
         "retention.changed",

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import re
 from collections.abc import AsyncGenerator
@@ -190,7 +191,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     await app.state.camera_manager.start()
     logger.info("Camera manager started — API is ready")
 
+    # The retention sweep only deletes against an approved setting, so it is safe to start
+    # with every installation and inert on a fresh one.
+    from app.retention_job import sweep_loop
+
+    app.state.retention_task = asyncio.create_task(sweep_loop(), name="retention-sweep")
+
     yield
+
+    logger.info("Shutting down retention sweep...")
+    retention_task = getattr(app.state, "retention_task", None)
+    if retention_task is not None:
+        retention_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await retention_task
 
     logger.info("Shutting down camera manager...")
     await app.state.camera_manager.stop()

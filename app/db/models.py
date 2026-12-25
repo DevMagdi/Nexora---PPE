@@ -272,7 +272,8 @@ class Violation(Base):
     zone: Mapped[str | None] = mapped_column(String(100), nullable=True)
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=utc_now, index=True)
-    frame_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # Indexed: the frame cleanup asks whether a file on disk still has a row, in chunks.
+    frame_path: Mapped[str | None] = mapped_column(String(500), nullable=True, index=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     camera: Mapped[Camera] = relationship("Camera", back_populates="violations")
@@ -539,3 +540,9 @@ class RetentionSetting(Base):
         DateTime, default=utc_now, onupdate=utc_now, nullable=False
     )
     updated_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The approval this setting was applied under. The sweep acts only on a row that carries
+    # one: a setting nobody approved is a wish, and a sweep must never delete a client's
+    # evidence because of a wish.
+    approval_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    approved_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    approved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

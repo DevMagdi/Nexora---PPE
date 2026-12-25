@@ -162,6 +162,12 @@ class Settings(BaseSettings):
     MAX_IMAGE_PIXELS: int = Field(default=24_000_000, ge=1)
     MAX_UPLOAD_VIDEO_SECONDS: int = Field(default=120, ge=1, le=3600)
 
+    # Retention: the sweep that deletes a site's record once its approved setting says so.
+    # Disabled or interval 0 means the sweep never runs; a stored setting with no approver is
+    # never acted on either way.
+    RETENTION_SWEEP_ENABLED: bool = True
+    RETENTION_SWEEP_INTERVAL_HOURS: float = Field(default=6.0, ge=0, le=168)
+
     # Violation frames storage
     FRAMES_DIR: str = "violation_frames"
     MAX_FRAME_AGE_DAYS: int = 30
