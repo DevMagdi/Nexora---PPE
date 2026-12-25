@@ -81,6 +81,31 @@ An eligibility rule written anywhere else - role, active, zone, site - is the ne
 sweep (`escalation_job.py`) and the "late with the administrator" list both derive from them.
 A role list typed anywhere else is a future disagreement.
 
+## 7. Names that were correct when they were written - a known gap
+
+Three of tonight's defects were the same shape: a name written by one part of the system,
+consumed by another, and wrong in a way no check caught. The legacy role vocabulary; the zone
+rule written in four places; and the hosted demo's seeded accounts carrying «خط التعبئة» while
+its only camera carried «منطقة التحميل» and «منطقة محظورة».
+
+Each place now validates where it consumes: `_require_zone_exists` in `auth.py` refuses an
+account whose zone no camera carries, `assert_account_zones_exist` in `app/demo/seed.py` refuses
+a seed whose plan and database disagree, and `production_database_refusal` in `app/db/session.py`
+refuses a production start on a database that will not survive a restart.
+
+That protects the product. It does not protect a running installation. A row that was written
+correctly, against a plan that has since changed - or against a plan that was never the one in
+front of it - is indistinguishable from a correct row, and no validation at the point of
+consumption can tell the difference. The hosted demo passed every check for that reason.
+
+**Open question, not built:** an installation cannot say what it was seeded with, so nothing can
+compare its data to the plan it came from. Recording the plan's fingerprint on the installation
+when a demo dataset is written - one row, the plan's version and a digest of the names it
+writes - would let a check ask "does this installation still match the plan it was seeded from"
+and answer it. That is the only shape that would have caught the hosted demo before a person
+noticed an empty queue. Left open deliberately: it needs a decision about where the record lives
+and what it should do on drift, and it is not a midnight change.
+
 ## Legitimately separate
 
 * `app/api/routes/auth.py:848` - the rule that an account may not act on an equal or higher
