@@ -279,6 +279,7 @@ scripts/ci.sh backend         # مرحلة واحدة
 - [إعداد النشر والأمان والنسخ الاحتياطي](docs/ON_PREM_SECURITY_AR.md)
 - [تشخيص التشغيل المحلي](docs/LOCAL_RUN_TROUBLESHOOTING_AR.md)
 - [قياسات الدقة وما لا تقوله](docs/ACCURACY.md)
+- [الرأس المغطّى ليس خوذة: الحالة الثالثة «غير محسوم» وقاعدة الحدود](docs/HEAD_STATE.md)
 - [تقرير هذا التحديث والتحقق وحدوده](docs/SOURCE_AND_THEME_UPDATE.md)
 - [ملفات هذا التحديث وأسبابها](docs/SOURCE_THEME_CHANGE_MANIFEST.md)
 - [تقرير الإصدار الصناعي السابق](docs/VALIDATION_REPORT.md)

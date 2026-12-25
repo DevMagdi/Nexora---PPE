@@ -326,6 +326,11 @@ The measurement, its labelled manifest and the script that regenerates it:
 | Script | `scripts/measure_head_covering.py` |
 | Page that reads it | [`CAMERA_PLACEMENT.md`](CAMERA_PLACEMENT.md) |
 
+That measurement is now enforced in the product rather than only documented: a head whose
+hardhat evidence is weak is reported as `uncertain` and is never counted as compliant. The rule,
+the band and what it costs are in [`HEAD_STATE.md`](HEAD_STATE.md); the counts above are the
+ones its thresholds were chosen from.
+
 ## Files
 
 | File | What it holds |

@@ -100,8 +100,13 @@ display floor, which on this set is 7 of 25. Restricting the rule to close worke
 the three caps it misses are the ones the checkpoint labels `Hardhat`. False compliance is a
 label problem, and geometry cannot repair a label.
 
-The rule is therefore **not in the serving path**. No threshold was changed to make any number
-on this page look better.
+The rule is therefore **not in the serving path** as an event. No threshold was changed to make
+any number on this page look better.
+
+The same geometry is now used for the opposite decision: it can only withhold a `helmet` verdict,
+never raise an event, so a head the checkpoint cannot read comes out `uncertain` instead of
+compliant. The rule, the band behind it and what it costs are in
+[`HEAD_STATE.md`](HEAD_STATE.md).
 
 ### What a real fix would require
 
