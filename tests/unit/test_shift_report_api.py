@@ -131,6 +131,10 @@ async def test_an_account_confined_to_one_site_cannot_read_another(test_client, 
         is_active=True,
         must_change_password=False,
         site_id=mine.id,
+        # "hse" resolves to hse_officer, whose scope is a site and a zone. An account without
+        # the zone its role requires is refused by the API before it reaches this route, so the
+        # fixture carries one and the test measures the site boundary it is named after.
+        zone="خط التعبئة",
     )
     db_session.add(confined)
     await db_session.commit()
