@@ -34,6 +34,8 @@ export function getErrorMessage(error: unknown, fallback = "حدث خطأ غير
         return "لا يمكنك إنشاء حساب بدور مساوٍ لدورك أو أعلى منه. اختر دورًا أقل من دورك."
       if (detail.includes("Port field conflicts"))
         return "المنفذ لا يطابق المنفذ المكتوب داخل الرابط؛ صحّح أحدهما."
+      if (detail.includes("confined to a site administers that site only"))
+        return "هذا الحساب مقيّد بموقع واحد، فلا ينشئ حسابات ولا يديرها إلا في موقعه."
       // A backend detail with no Arabic in it is a machine string, not a sentence for the
       // person reading the screen; the console answers in the reader's language or not at all.
       if (!/[\u0600-\u06FF]/.test(detail)) return fallback

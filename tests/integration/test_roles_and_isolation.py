@@ -237,3 +237,38 @@ async def test_a_contractor_administrator_cannot_create_the_clients_own_roles(
         headers=headers,
     )
     assert own_kind.status_code == 201
+
+
+async def test_the_catalogue_says_which_roles_this_actor_may_hand_out(test_client, db_session):
+    """The create form asks the catalogue, and the catalogue answers with the server's rule.
+
+    The console kept its own opinion about who may hand out what, which is how a contractor
+    administrator was offered roles the API refused on submit. The rule is ``may_assign``, and
+    the catalogue now publishes its answer per reader, so a screen that lists only the
+    assignable roles cannot promise more than the API will do.
+    """
+    contractor = await _user(db_session, "catalogue-contractor", "contractor_admin")
+    contractor_headers = await _token(db_session, contractor)
+    contractor_view = await test_client.get("/api/v1/auth/roles", headers=contractor_headers)
+    assert contractor_view.status_code == 200
+    contractor_roles = {
+        role["key"]: role["assignable"] for role in contractor_view.json()["roles"]
+    }
+    assert {key for key, ok in contractor_roles.items() if ok} == {
+        "contractor_user",
+        "service_account",
+    }
+    # The whole catalogue is still published, so a screen can still name a role it may not hand
+    # out - the list it offers is a filter on this answer, not a second list.
+    assert "site_admin" in contractor_roles
+    assert contractor_roles["site_admin"] is False
+
+    admin = await _user(db_session, "catalogue-admin", "platform_admin")
+    admin_headers = await _token(db_session, admin)
+    admin_view = await test_client.get("/api/v1/auth/roles", headers=admin_headers)
+    assert admin_view.status_code == 200
+    admin_roles = {role["key"]: role["assignable"] for role in admin_view.json()["roles"]}
+    # Provisioning an administrator belongs to the CLI, never to a screen.
+    assert admin_roles["platform_admin"] is False
+    assert admin_roles["viewer"] is True
+    assert admin_roles["site_admin"] is True

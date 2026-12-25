@@ -39,6 +39,7 @@ from app.core.roles import (
     ROLE_LEVELS,
     ROLES,
     capabilities,
+    may_assign,
     normalise_role,
     requires_2fa,
     requires_site,
@@ -638,20 +639,29 @@ async def change_password(
     return LoginResponse(must_change_password=False)
 
 
-def role_catalogue() -> RolesResponse:
+def role_catalogue(actor: User | None = None) -> RolesResponse:
     """The catalogue payload, built in one place.
 
     The route serves it, and the export the frontend suite is checked against is generated from
     it, so the console's copy of the roles is compared with the server's own answer rather than
     with a second list someone typed.
+
+    With an actor, ``assignable`` answers the question the create form is really asking: may
+    this account hand that role out? The rule is :func:`app.core.roles.may_assign` and nowhere
+    else, so a screen that lists only the assignable roles cannot offer a role the API would
+    refuse, and cannot drift from the API either. Seniority alone would not be enough: a
+    contractor administrator may hand out only the contractor roles, which no level ordering
+    says.
     """
     return RolesResponse(
         roles=[
             RoleOption(
                 key=role,
                 label_ar=ROLE_LABELS[role],
-                # A platform administrator is provisioned by the CLI, never by a screen.
-                assignable=normalise_role(role) != PLATFORM_ADMIN,
+                # A platform administrator is provisioned by the CLI, never by a screen; and
+                # an administrator hands out only what its own role may assign.
+                assignable=normalise_role(role) != PLATFORM_ADMIN
+                and (actor is None or may_assign(actor.role, role)),
                 level=ROLE_LEVELS[role],
             )
             for role in ROLES
@@ -666,8 +676,11 @@ async def list_roles(user: User = Depends(require_roles(*ROLES))):
     The users screen carried its own list of two roles and its own Arabic for them, so it
     disagreed with the server about what exists and what a supervisor is called. A catalogue is
     the single source: the screen stops keeping a second opinion.
+
+    The catalogue is the same for every reader; what differs is which roles it says this reader
+    may hand out, because that is the question the create form asks of it.
     """
-    return role_catalogue()
+    return role_catalogue(user)
 
 
 @router.get("/users", response_model=list[UserResponse])
