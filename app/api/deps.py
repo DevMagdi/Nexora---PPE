@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from fastapi import HTTPException, Request
+from sqlalchemy import false
 
 from app.camera.manager import CameraManager
+from app.core.roles import requires_zone
 from app.db.models import Camera, User
 
 
@@ -15,6 +17,31 @@ def apply_site_scope(query, user: User):
     if user.site_id is None:
         return query
     return query.where(Camera.site_id == user.site_id)
+
+
+def apply_zone_scope(query, user: User, zone_column):
+    """Confine an account whose role carries a zone to that zone's rows.
+
+    ``requires_zone`` used to be checked only for non-emptiness: the account had to have a zone
+    before it could act, and then acted on the whole site. The zone the permission table
+    publishes is the zone the queries have to filter on.
+    """
+    if not requires_zone(user.role):
+        return query
+    zone = (user.zone or "").strip()
+    if not zone:
+        # Deny closed: the dependency refuses such an account before it gets here, and a query
+        # that leaked the whole site because the zone was blank would be the same bug again.
+        return query.where(false())
+    return query.where(zone_column == zone)
+
+
+def zone_visible(user: User, zone: str | None) -> bool:
+    """Whether a single row's zone is inside the account's zone."""
+    if not requires_zone(user.role):
+        return True
+    own = (user.zone or "").strip()
+    return bool(own) and (zone or "").strip() == own
 
 
 def camera_visible(user: User, camera: Camera) -> bool:

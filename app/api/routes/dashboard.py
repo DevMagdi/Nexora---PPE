@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import apply_site_scope, get_camera_manager
 from app.core.auth import require_capability
+from app.core.roles import requires_zone
 from app.db.models import Camera, Site, User, Violation, utc_now
 from app.db.session import get_db
 
@@ -45,6 +46,9 @@ async def dashboard(
         Violation.timestamp >= start,
         Violation.timestamp <= now,
     ]
+    # A zone-confined account counts its own zone, not the plant around it.
+    if requires_zone(user.role) and (user.zone or "").strip():
+        filters.append(Violation.zone == user.zone.strip())
     total = (await db.execute(select(func.count(Violation.id)).where(*filters))).scalar_one()
     open_count = (
         await db.execute(

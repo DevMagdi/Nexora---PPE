@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -22,8 +23,9 @@ from app.core import csrf
 from app.core.auth import ensure_jwt_secret_strength, get_current_user_media
 from app.core.config import settings
 from app.core.logging import configure_root_logger, get_logger
+from app.core.roles import requires_zone
 from app.db.driver_hints import database_backend_label, database_startup_hint
-from app.db.models import Camera, User
+from app.db.models import Camera, User, Violation
 from app.db.session import get_db, init_db
 
 logger = get_logger(__name__)
@@ -377,6 +379,22 @@ def create_app() -> FastAPI:
         if user.site_id is not None and camera.site_id != user.site_id:
             # Evidence images follow the same site scope as the violation they belong to.
             raise HTTPException(status_code=404, detail="Frame not found")
+        if requires_zone(user.role) and (user.zone or "").strip():
+            # And the same zone scope: a confined account may open the evidence of its own
+            # zone, and a picture from the next area answers exactly like a missing file.
+            owned = (
+                await db.execute(
+                    select(Violation.id)
+                    .where(
+                        Violation.frame_path == normalized,
+                        Violation.zone == user.zone.strip(),
+                        Violation.camera_id == camera.id,
+                    )
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if owned is None:
+                raise HTTPException(status_code=404, detail="Frame not found")
 
         base_dir = Path(settings.FRAMES_DIR).resolve()
         try:

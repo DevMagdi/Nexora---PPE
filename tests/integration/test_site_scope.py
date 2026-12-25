@@ -59,13 +59,16 @@ async def _camera(db, name: str, site_id: int) -> Camera:
     return camera
 
 
-async def _violation(db, camera: Camera, frame_path: str | None = None) -> Violation:
+async def _violation(
+    db, camera: Camera, frame_path: str | None = None, zone: str | None = None
+) -> Violation:
     violation = Violation(
         camera_id=camera.id,
         violation_type="NO-Hardhat",
         confidence=0.91,
         timestamp=utc_now(),
         frame_path=frame_path,
+        zone=zone,
     )
     db.add(violation)
     await db.commit()
@@ -79,8 +82,14 @@ async def two_sites(db_session):
     site_b = await _site(db_session, "Site B")
     camera_a = await _camera(db_session, "Gate A", site_a.id)
     camera_b = await _camera(db_session, "Gate B", site_b.id)
-    violation_a = await _violation(db_session, camera_a, f"camera_{camera_a.id}/a.jpg")
-    violation_b = await _violation(db_session, camera_b, f"camera_{camera_b.id}/b.jpg")
+    # Both rows sit in the zone the confined accounts below are assigned to: zone scope is
+    # enforced on the row's own zone, so a fixture without one is outside every zone.
+    violation_a = await _violation(
+        db_session, camera_a, f"camera_{camera_a.id}/a.jpg", zone="خط التعبئة"
+    )
+    violation_b = await _violation(
+        db_session, camera_b, f"camera_{camera_b.id}/b.jpg", zone="خط التعبئة"
+    )
     return {
         "site_a": site_a,
         "site_b": site_b,
@@ -169,7 +178,8 @@ async def test_evidence_image_follows_the_same_site_scope(
     for key in ("camera_a", "camera_b"):
         frame_dir = tmp_path / f"camera_{two_sites[key].id}"
         frame_dir.mkdir(parents=True, exist_ok=True)
-        (frame_dir / "evidence.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        (frame_dir / "a.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        (frame_dir / "b.jpg").write_bytes(b"\xff\xd8\xff\xd9")
 
     viewer = await _account(
         db_session, "site-a-media", "contractor_user", two_sites["site_a"].id, "خط التعبئة"
@@ -179,14 +189,12 @@ async def test_evidence_image_follows_the_same_site_scope(
     # the bearer media token this test needs to authenticate as the scoped viewer.
     test_client.cookies.delete(media_cookie_name())
 
-    own = await test_client.get(
-        f"/frames/camera_{two_sites['camera_a'].id}/evidence.jpg", headers=headers
-    )
+    own = await test_client.get(f"/frames/camera_{two_sites['camera_a'].id}/a.jpg", headers=headers)
     assert own.status_code == 200
     assert own.headers["content-type"] == "image/jpeg"
 
     foreign = await test_client.get(
-        f"/frames/camera_{two_sites['camera_b'].id}/evidence.jpg", headers=headers
+        f"/frames/camera_{two_sites['camera_b'].id}/b.jpg", headers=headers
     )
     assert foreign.status_code == 404
     assert foreign.json()["detail"] == "Frame not found"
@@ -307,12 +315,43 @@ async def test_dashboard_counts_only_the_account_site(test_client, db_session, t
 
 
 async def test_stream_rejects_another_site_camera(test_client, db_session, two_sites):
-    viewer = await _account(
-        db_session, "stream-viewer", "contractor_user", two_sites["site_a"].id, "خط التعبئة"
-    )
+    # A role that carries view_live: the site boundary is what this test is about, and a
+    # contractor_user never reaches the camera lookup at all.
+    viewer = await _account(db_session, "stream-viewer", "supervisor", two_sites["site_a"].id)
     headers = await _media_bearer(db_session, viewer)
     test_client.cookies.delete(media_cookie_name())
 
     foreign = await test_client.get(f"/api/v1/stream/{two_sites['camera_b'].id}", headers=headers)
     assert foreign.status_code == 404
     assert foreign.json()["detail"] == "Camera not found"
+
+
+async def test_a_zone_confined_account_reads_only_its_own_zone(test_client, db_session, two_sites):
+    """The zone the permission table asks for is the zone the queries filter on.
+
+    Two violations on one camera: one in the officer's zone, one in the next area. Before this
+    the officer's zone was only checked for non-emptiness and the listing returned both.
+    """
+    other_zone = await _violation(db_session, two_sites["camera_a"], None, zone="خط التغليف")
+    officer = await _account(
+        db_session, "zone-officer", "hse_officer", two_sites["site_a"].id, "خط التعبئة"
+    )
+    headers = await _bearer(db_session, officer)
+
+    listing = await test_client.get("/api/v1/violations", headers=headers)
+    assert listing.status_code == 200
+    ids = [item["id"] for item in listing.json()["items"]]
+    assert ids == [two_sites["violation_a"].id]
+    assert other_zone.id not in ids
+
+    foreign = await test_client.get(f"/api/v1/violations/{other_zone.id}", headers=headers)
+    assert foreign.status_code == 404
+    assert foreign.json()["detail"] == "Violation not found"
+
+    # Resolving is the same read path with a write on the end of it.
+    resolve = await test_client.post(f"/api/v1/violations/{other_zone.id}/resolve", headers=headers)
+    assert resolve.status_code == 404
+
+    dashboard = await test_client.get("/api/v1/dashboard?range=24h", headers=headers)
+    assert dashboard.status_code == 200
+    assert dashboard.json()["total_events"] == 1
