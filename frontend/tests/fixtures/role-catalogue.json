@@ -95,6 +95,7 @@
       "view_alert_failures",
       "view_audit",
       "view_live",
+      "view_model_identity",
       "view_recording",
       "view_reports",
       "view_violations"
@@ -111,6 +112,7 @@
       "resolve_violations",
       "view_alert_failures",
       "view_live",
+      "view_model_identity",
       "view_recording",
       "view_reports",
       "view_violations"
@@ -123,6 +125,7 @@
       "view_alert_failures",
       "view_audit",
       "view_live",
+      "view_model_identity",
       "view_recording",
       "view_reports",
       "view_violations"
@@ -141,6 +144,7 @@
       "resolve_violations",
       "view_alert_failures",
       "view_live",
+      "view_model_identity",
       "view_reports",
       "view_violations"
     ],

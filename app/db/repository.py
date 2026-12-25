@@ -3,6 +3,7 @@ from __future__ import annotations
 from sqlalchemy import select
 
 from app.core.auth import hash_password
+from app.core.roles import PLATFORM_ADMIN
 from app.core.logging import get_logger
 from app.core.violation_checker import ViolationEvent
 
@@ -144,10 +145,14 @@ async def ensure_bootstrap_user(username: str, password: str) -> None:
         if any_user:
             return
 
+        # The catalogue's own name, not the legacy alias: "admin" is no longer a role the
+        # CHECK constraint accepts, so a fresh installation could not create its first
+        # administrator at all. Provisioning an administrator is the CLI's job, and this is
+        # the CLI path.
         u = User(
             username=username,
             password_hash=hash_password(password),
-            role="admin",
+            role=PLATFORM_ADMIN,
             is_active=True,
             must_change_password=True,
         )

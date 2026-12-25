@@ -811,7 +811,10 @@ async def update_user(
             status_code=400, detail="You cannot deactivate or demote your own admin account"
         )
 
-    was_admin = user.role == "admin"
+    # The stored role is the catalogue's name; "admin" is only a legacy alias that
+    # normalises to it. Comparing the raw column meant this guard never fired on a real
+    # account, so an administrator could demote itself and the last-admin check never ran.
+    was_admin = normalise_role(user.role) == PLATFORM_ADMIN
     changes: list[str] = []
     if body.role is not None and body.role != user.role:
         user.role = body.role
@@ -835,10 +838,10 @@ async def update_user(
     _require_site_for_role(user.role, user.site_id)
     _require_portfolio_for_role(user.role, user.portfolio)
 
-    if was_admin and (user.role != "admin" or not user.is_active):
+    if was_admin and (normalise_role(user.role) != PLATFORM_ADMIN or not user.is_active):
         admins = await db.execute(
             select(func.count(User.id)).where(
-                User.role == "admin",
+                func.lower(User.role).in_(("platform_admin", "admin")),
                 User.is_active.is_(True),
                 User.id != user.id,
             )

@@ -12,6 +12,7 @@ from app.core.auth import verify_password
 from app.core.config import settings
 from app.core.model_policy import MODEL_POLICY_STATEMENT
 from app.core.roles import ROLES, requires_site
+from app.core.roles import PLATFORM_ADMIN
 from app.db.models import AuditLog, Site, User
 from app.db.repository import ensure_bootstrap_user
 
@@ -170,7 +171,9 @@ async def test_bootstrap_only_runs_for_a_completely_empty_user_table(provisionin
     db = provisioning_db
     await ensure_bootstrap_user("site.admin", "SecureBootstrap!2026")
     admin = (await db.execute(select(User))).scalar_one()
-    assert admin.role == "admin" and admin.must_change_password and admin.is_active
+    # The catalogue's own name: "admin" is a legacy alias the CHECK constraint no longer
+    # accepts, and the account this creates must be one the rest of the product recognises.
+    assert admin.role == PLATFORM_ADMIN and admin.must_change_password and admin.is_active
     await ensure_bootstrap_user("renamed.admin", "SecureBootstrap!2026")
     assert (await db.execute(select(func.count(User.id)))).scalar_one() == 1
     # Never silently re-enable old credentials; recovery is an explicit local CLI operation.
