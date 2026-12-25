@@ -130,10 +130,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   })
   const catalogue = useMemo(() => normaliseRoles(roles.data), [roles.data])
   const assignable = useMemo(() => assignableRoles(catalogue), [catalogue])
-  const createOptions = useMemo(
-    () => createRoleOptions(catalogue, me.data?.level),
-    [catalogue, me.data?.level],
-  )
+  const createOptions = useMemo(() => createRoleOptions(catalogue), [catalogue])
   const siteList = sites.data ?? []
   const [open, setOpen] = useState(false)
   const [username, setUsername] = useState("")
