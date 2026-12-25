@@ -62,12 +62,27 @@ def test_every_role_has_a_label_a_person_recognises():
 
 
 async def test_a_contractor_account_without_a_site_is_refused(test_client, db_session) -> None:
-    from app.db.models import Site
+    from app.db.models import Camera, CameraZone, Site
 
     site = Site(name="مصنع", kind="factory")
     db_session.add(site)
     await db_session.commit()
     await db_session.refresh(site)
+
+    # The zone below has to be one a camera at this site actually carries: the account routes
+    # refuse a name nothing matches, because such an account signs in and sees nothing.
+    camera = Camera(
+        name="Gate",
+        source_type="rtsp",
+        source_uri="rtsp://192.168.10.91/live",
+        site_id=site.id,
+        enabled_classes=["helmet"],
+    )
+    db_session.add(camera)
+    await db_session.commit()
+    await db_session.refresh(camera)
+    db_session.add(CameraZone(camera_id=camera.id, name="A", kind="work", polygon=[[0, 0]]))
+    await db_session.commit()
 
     refused = await test_client.post(
         "/api/v1/auth/users",
