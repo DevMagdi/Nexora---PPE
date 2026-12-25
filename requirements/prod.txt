@@ -1,4 +1,15 @@
--r base.txt
-gunicorn>=22.0.0
-asyncpg>=0.29.0
-psycopg2-binary>=2.9.9
+# What a production web service installs.
+#
+# This is the web profile: the application runtime plus gunicorn, asyncpg and psycopg2,
+# and no model runtime. torch, torchvision and ultralytics are hundreds of megabytes
+# resident the moment they are imported, and a process whose job is to answer HTTP should
+# not pay for a detector it may never be asked to run - on a 512 MB instance it is the
+# difference between serving the console and being killed for memory.
+#
+# A host that runs detection installs one of these instead (docs/DEPLOYMENT_PROFILES.md):
+#   requirements/onnx.txt   an .onnx export through onnxruntime, no torch
+#   requirements/base.txt   the torch stack, for a .pt checkpoint
+#
+# This file used to be `-r base.txt` plus the database drivers, which is how the web
+# service came to carry the whole inference stack.
+-r web.txt

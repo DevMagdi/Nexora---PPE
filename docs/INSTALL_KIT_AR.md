@@ -89,7 +89,7 @@ stat -c %s Model/ppe.pt
 ```bash
 cd /opt/nexora
 sudo -u mantik python3.11 -m venv .venv
-sudo -u mantik .venv/bin/pip install -r requirements/prod.txt
+sudo -u mantik .venv/bin/pip install -r requirements/base.txt   # أو requirements/onnx.txt لنسخة ONNX
 ```
 
 ### ٥. ملف البيئة والأسرار
