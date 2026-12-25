@@ -48,6 +48,7 @@ export default function Overview({
   cameras,
   canOperate,
   canViewAlertFailures,
+  canViewRecord,
   pendingId,
   onNavigate,
   onResolve,
@@ -62,6 +63,8 @@ export default function Overview({
   cameras: Camera[]
   canOperate: boolean
   canViewAlertFailures: boolean
+  /** The role may read the record. A live-only account is not asked for numbers it cannot see. */
+  canViewRecord: boolean
   pendingId?: number
   onNavigate: (tab: TabKey) => void
   onResolve: (id: number) => void
@@ -69,6 +72,33 @@ export default function Overview({
 }) {
   const [today] = useState(() => new Date().toISOString())
   const latest = useViolations({ page_size: 5, site_id: siteId, from: data?.from, to: data?.to })
+  if (!canViewRecord)
+    // Not an error and not an empty state: this account has a job here, it is just not this
+    // one. It gets the live screen it is allowed to use and a sentence saying so.
+    return (
+      <div className="space-y-6">
+        <section className="industrial-hero">
+          <div className="relative z-10 max-w-xl">
+            <div className="eyebrow mb-3" dir="ltr">
+              LIVE MONITORING
+            </div>
+            <h2 className="industrial-hero-title text-2xl leading-relaxed">
+              حسابك للمراقبة المباشرة.
+            </h2>
+            <p className="mt-3 text-xs leading-[2] text-muted-foreground">
+              دورك يشاهد البث المباشر فقط. الأرقام وسجل المخالفات والتصدير ليست ضمن صلاحياتك،
+              ولو محتاجها كلّم مسؤول الموقع.
+            </p>
+            <div className="mt-5">
+              <Button variant="outline" size="sm" onClick={() => onNavigate("live")}>
+                <Radio />
+                افتح المراقبة المباشرة
+              </Button>
+            </div>
+          </div>
+        </section>
+      </div>
+    )
   if (loading) return <Loading />
   if (error || !data) return <ErrorPanel error={error} retry={retry} />
   const cards = [

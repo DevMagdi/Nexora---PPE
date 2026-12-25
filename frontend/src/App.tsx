@@ -41,15 +41,24 @@ const DESCRIPTIONS: Record<TabKey, string> = {
   users: "وصول واضح لكل دور على الموقع، مع إدارة محلية للحسابات.",
   alerts: "لكل نوع إنذار صوته: افتراضي، ولكل موقع وكاميرا تخصيصه.",
 }
+/** The first screen this account can actually use, so nobody lands on a screen that refuses them. */
+function landingTab(user: MeResponse): TabKey {
+  if (canDo(user, "view_violations")) return "overview"
+  if (canDo(user, "view_live")) return "live"
+  return "overview"
+}
+
 function validTab(value: string, user: MeResponse): TabKey {
   if (
     !(value in TAB_TITLES) ||
+    (value === "overview" && !canDo(user, "view_violations")) ||
+    ((value === "live" || value === "cameras") && !canDo(user, "view_live")) ||
     (value === "users" && !canDo(user, "manage_users")) ||
     (value === "alerts" && !canDo(user, "manage_alert_sounds")) ||
     (value === "uploads" && !canDo(user, "manage_cameras")) ||
     (value === "reports" && !canDo(user, "view_reports"))
   )
-    return "overview"
+    return landingTab(user)
   return value as TabKey
 }
 
@@ -62,11 +71,13 @@ export default function App({ user }: { user: MeResponse }) {
   const [evidence, setEvidence] = useState<Violation | null>(null)
   const [toast, setToast] = useState<{ message: string; error: boolean } | null>(null)
   const [refreshing, setRefreshing] = useState(false)
-  const cameras = useCameras()
+  const canViewLive = canDo(user, "view_live")
+  const canViewRecord = canDo(user, "view_violations")
+  const cameras = useCameras(canViewLive)
   const sites = useSites()
   const system = useSystem()
   const health = useHealth()
-  const stats = useDashboard(range, site ? Number(site) : undefined)
+  const stats = useDashboard(range, site ? Number(site) : undefined, canViewRecord)
   const refresh = useRefresh()
   const client = useQueryClient()
   // The screens ask what the account may do; the role name alone no longer decides.
@@ -136,8 +147,12 @@ export default function App({ user }: { user: MeResponse }) {
   }
   const frameUrl = resolveFrameUrl(evidence?.frame_url ?? null)
   let content
-  if (cameras.isPending || sites.isPending) content = <Loading />
-  else if (cameras.isError || sites.isError)
+  // A query that is switched off for this role is not "loading": waiting on it would leave a
+  // live-only viewer staring at a spinner forever.
+  const camerasPending = canViewLive && cameras.isPending
+  const camerasFailed = canViewLive && cameras.isError
+  if (camerasPending || sites.isPending) content = <Loading />
+  else if (camerasFailed || sites.isError)
     content = (
       <div className="panel">
         <ErrorPanel error={cameras.error || sites.error} retry={() => void refreshAll()} />
@@ -154,6 +169,7 @@ export default function App({ user }: { user: MeResponse }) {
         range={range}
         siteId={site ? Number(site) : undefined}
         canViewAlertFailures={canDo(user, "view_alert_failures")}
+        canViewRecord={canViewRecord}
         onNavigate={navigate}
       />
     )

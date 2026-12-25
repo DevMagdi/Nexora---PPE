@@ -38,6 +38,30 @@ interface Props {
   onClose: () => void
 }
 
+// Every entry names the capability that opens it, so the sidebar never offers a screen that
+// will refuse the account: a menu item that leads to "insufficient permissions" is a broken
+// promise, not a permission.
+const NEEDS: Record<string, string> = {
+  overview: "view_violations",
+  live: "view_live",
+  cameras: "view_live",
+  uploads: "manage_cameras",
+  violations: "view_violations",
+  reports: "view_reports",
+  sites: "manage_users",
+  users: "manage_users",
+  alerts: "manage_alert_sounds",
+}
+
+function allowed(
+  user: Pick<MeResponse, "role"> & { capabilities?: string[] },
+  key: string,
+  can: Props["can"],
+) {
+  const capability = NEEDS[key]
+  return capability === undefined || can(user, capability)
+}
+
 function Navigation({ tab, onNavigate, can, user, model }: Omit<Props, "open" | "onClose">) {
   return (
     <>
@@ -46,7 +70,7 @@ function Navigation({ tab, onNavigate, can, user, model }: Omit<Props, "open" | 
       </div>
       <nav aria-label="التنقل الرئيسي">
         <div className="nav-caption">غرفة العمليات</div>
-        {OPERATIONS.filter((item) => item.key !== "uploads" || can(user, "manage_cameras")).map(
+        {OPERATIONS.filter((item) => allowed(user, item.key, can)).map(
           (item) => (
             <button
               key={item.key}
@@ -62,9 +86,7 @@ function Navigation({ tab, onNavigate, can, user, model }: Omit<Props, "open" | 
         <div className="nav-caption mt-7">المتابعة والإدارة</div>
         {MANAGEMENT.filter(
           (item) =>
-            (item.key !== "users" || can(user, "manage_users")) &&
-            (item.key !== "alerts" || can(user, "manage_alert_sounds")) &&
-            (item.key !== "reports" || can(user, "view_reports")) &&
+            allowed(user, item.key, can) &&
             // Sites is a management page: an account that cannot manage users is not offered the
             // door, however well locked the handles inside are.
             (item.key !== "sites" || can(user, "manage_users")),
