@@ -25,6 +25,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import AlertFailuresPanel from "@/alerts/AlertFailuresPanel"
+import HeadStatePanel from "@/dashboard/HeadStatePanel"
 import EventTable from "@/violations/EventTable"
 import {
   CHART_COLORS,
@@ -207,51 +208,7 @@ export default function Overview({
         ))}
       </section>
       {data.head_states && data.head_states.samples > 0 && (
-        <section className="panel p-6" aria-label="حالة الخوذة على الرؤوس المرصودة">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="max-w-lg">
-              <h2 className="text-sm font-medium">حالة الخوذة على الرؤوس</h2>
-              <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
-                ما استطاع النظام الحكم عليه فعلًا، لا عدد صناديق الخوذة. رأس مغطّى بطاقية أو قبعة
-                قماش أو حجاب قد يراه الوزن خوذة، فيظهر هنا «غير محسوم» ولا يُحسب ضمن النسبة.
-              </p>
-            </div>
-            <div className="text-end">
-              <div className="latin text-2xl">
-                {data.head_states.rate === null
-                  ? "—"
-                  : `${Math.round(data.head_states.rate * 100)}%`}
-              </div>
-              <p className="mt-1 text-[10px] text-muted-foreground">
-                {data.head_states.rate === null
-                  ? "لا تُحسب: لم يمكن الحكم على أي رأس"
-                  : `من ${num(data.head_states.counted)} رأسًا أمكن الحكم عليها`}
-              </p>
-            </div>
-          </div>
-          <div className="mt-5 grid grid-cols-3 gap-4 text-center">
-            <div>
-              <div className="latin text-lg">{num(data.head_states.helmet)}</div>
-              <p className="mt-1 text-[10px] text-muted-foreground">خوذة مؤكدة</p>
-            </div>
-            <div>
-              <div className="latin text-lg text-destructive">
-                {num(data.head_states.no_helmet)}
-              </div>
-              <p className="mt-1 text-[10px] text-muted-foreground">بدون خوذة</p>
-            </div>
-            <div>
-              <div className="latin text-lg">{num(data.head_states.uncertain)}</div>
-              <p className="mt-1 text-[10px] text-muted-foreground">غير محسوم — يحتاج مراجعة</p>
-            </div>
-          </div>
-          {data.head_states.uncertain > 0 && (
-            <p className="notice mt-4" role="status">
-              {num(data.head_states.uncertain)} رأسًا لم يمكن الحكم على خوذته: ليست مخالفة، وليست
-              التزامًا، وتحتاج نظرة بشرية على الكاميرا. النسبة أعلاه لا تحتسبها.
-            </p>
-          )}
-        </section>
+        <HeadStatePanel heads={data.head_states} />
       )}
       <div className="grid gap-7 xl:grid-cols-[1.7fr_1fr]">
         <section className="panel min-w-0">
