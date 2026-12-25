@@ -550,3 +550,52 @@ async def test_a_row_with_nobody_above_it_stays_where_it_is(test_client, db_sess
     await db_session.refresh(violation)
     assert violation.responsible_role == before_role
     assert violation.escalated_at is None
+
+
+async def test_an_orphaned_escalation_is_voided_with_a_reason_and_then_resolved(db_session):
+    """The correction for rows escalated before the sweep checked for a holder.
+
+    The audit entry comes first and says what was found; the escalation is cleared second; the
+    sweep then resolves a role that has somebody in it. The original escalation entry is left
+    untouched - the record shows the mistake and the correction, not a tidier past.
+    """
+    from scripts.reconcile_orphaned_escalations import collect_orphans, void_orphans
+
+    site = await _site(db_session, "مصنع التصحيح")
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera, minutes_ago=45)
+    # The state the old sweep left behind: escalated to a role whose only account has no zone.
+    await _account(db_session, "officer-empty", "hse_officer", site.id)
+    violation.responsible_role = "hse_officer"
+    violation.escalated_to_role = "hse_officer"
+    violation.escalated_at = utc_now()
+    violation_id = violation.id
+    await db_session.commit()
+
+    orphans, _ = await collect_orphans(db_session)
+    assert [row.id for row, _ in orphans] == [violation_id]
+
+    await void_orphans(db_session, orphans)
+    await db_session.refresh(violation)
+    assert violation.escalated_at is None
+    assert violation.escalated_to_role is None
+
+    voided = (
+        await db_session.execute(
+            select(AuditLog).where(
+                AuditLog.action == "violation.escalation_voided",
+                AuditLog.target_id == violation_id,
+            )
+        )
+    ).scalars()
+    rows = list(voided)
+    assert len(rows) == 1
+    assert "no active account that can see it" in str(rows[0].details)
+
+    await _account(db_session, "mgr-corrected", "hse_manager", site.id)
+    moved = await escalate_once(db_session)
+    assert [item["violation_id"] for item in moved] == [violation_id]
+    # It climbs from the role it was left in, so the officer is behind it now and the manager is
+    # the first role with somebody in it: nothing to skip, and a holder at the end.
+    assert moved[0]["to_role"] == "hse_manager"
+    assert moved[0]["skipped_roles"] == []
