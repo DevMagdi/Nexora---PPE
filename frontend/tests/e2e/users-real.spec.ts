@@ -114,6 +114,9 @@ test("creating an account writes a real row that survives a reload and can sign 
   await openUsers(page)
   await page.getByRole("button", { name: "إضافة مستخدم" }).click()
   await page.getByLabel("اسم المستخدم", { exact: true }).fill(username)
+  // The form has no default role, on purpose: the least senior role here is a service account,
+  // so a default taken from the list would create a machine identity. The spec says which.
+  await page.getByRole("dialog").getByLabel("الدور", { exact: true }).selectOption("viewer")
   await page.getByRole("button", { name: "إصدار الحساب" }).click()
   await expect(page.getByRole("heading", { name: "بيانات الدخول المؤقتة" })).toBeVisible()
   const password = (await page.locator("code").innerText()).trim()

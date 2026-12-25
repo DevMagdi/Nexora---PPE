@@ -195,6 +195,9 @@ export function userErrorMessage(error: unknown): string {
         return "الخادم لا يقبل هذا الدور بعد؛ أعد تحميل الصفحة لتقرأ الأدوار المتاحة منه."
       if (fields.some((field) => field.includes("site_id")))
         return "الخادم رفض الموقع المختار؛ أعد تحميل قائمة المواقع ثم أعد المحاولة."
+      // The server refuses a site-scoped role on an account that has no site. Its own wording
+      // is English and about contractors, which is not what the operator just did.
+      if (/site/i.test(detail)) return SITE_REFUSED_SENTENCE
       return "الخادم رفض البيانات المدخلة؛ تحقّق من القيم ثم أعد المحاولة."
     }
   }
@@ -276,6 +279,16 @@ export function zoneRequirementKnown(catalogue: RoleOption[], table?: Permission
 export function zoneConfigError(username: string, roleLabelAr: string): string {
   return `«${username}» بدور «${roleLabelAr}» يحتاج منطقة داخل موقعه، ولم تُعيَّن له منطقة. حتى تُعيَّن، لا يرى هذا الحساب أي مخالفة ولا أي كاميرا، ويظهر طابوره فارغًا كأنه لا عمل عليه. عيّن المنطقة من عمود «النطاق» في هذا الصف.`
 }
+
+/**
+ * The refusal when a role needs a site and the account has none.
+ *
+ * The server will not put a site role on an account without a site - it would read every plant -
+ * so the change is refused until a site is set. Saying that is the difference between an
+ * operator who knows the next step and one who presses the same button again.
+ */
+export const SITE_REFUSED_SENTENCE =
+  "هذا الدور يحتاج موقعًا. عيّن موقع الحساب أولًا من عمود «النطاق» في صفه، ثم غيّر الدور."
 
 export function zoneSentence(username: string, zone: string): string {
   return `سيرى «${username}» مخالفات وكاميرات المنطقة «${zone}» داخل موقعه فقط.`

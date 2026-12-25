@@ -302,6 +302,13 @@ describe("account errors speak Arabic", () => {
     expect(userErrorMessage(siteValidation)).toContain("رفض الموقع")
   })
 
+  it("says a role that needs a site needs one, instead of repeating the server's English", () => {
+    const refused = httpError(422, "A contractor account must be confined to one site")
+    expect(userErrorMessage(refused)).toContain("هذا الدور يحتاج موقعًا")
+    expect(userErrorMessage(refused)).toContain("عمود «النطاق»")
+    expect(userErrorMessage(refused)).not.toContain("confined")
+  })
+
   it("says a deleted site is gone rather than printing the server's English", () => {
     const missing = userErrorMessage(httpError(404, "Site not found"))
     expect(missing).toContain("هذا الموقع لم يعد موجودًا")

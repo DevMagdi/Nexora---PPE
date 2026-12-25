@@ -63,6 +63,7 @@ test("a role the catalogue serves can be assigned through the screen", async ({ 
     id: number
     username: string
     role: string
+    site_id: number | null
   }[]
   const account = users.find((user) => user.username === "line.supervisor")
   expect(account).toBeTruthy()
@@ -72,6 +73,26 @@ test("a role the catalogue serves can be assigned through the screen", async ({ 
   expect(target).toBeTruthy()
 
   await page.goto("/#users")
+  // A site role on an account with no site is refused by the server, and rightly: it would read
+  // every plant. The seed leaves this account without a site, so the spec gives it one first -
+  // which is the order the screen itself imposes.
+  if (!account?.site_id) {
+    const scope = page.getByLabel("نطاق line.supervisor")
+    const sites = await scope
+      .locator("option")
+      .evaluateAll((options) =>
+        options
+          .map((option) => (option as HTMLOptionElement).value)
+          .filter((value) => value && value !== ""),
+      )
+    expect(sites.length).toBeGreaterThan(0)
+    await scope.selectOption(sites[0])
+    const scopeDialog = page.getByRole("dialog")
+    await expect(scopeDialog).toBeVisible()
+    await scopeDialog.getByRole("button", { name: "تأكيد تغيير النطاق" }).click()
+    await expect(page.getByRole("status")).toContainText("تم تحديث نطاق")
+  }
+
   await page.getByLabel("دور line.supervisor").selectOption(target?.key as string)
   const dialog = page.getByRole("dialog")
   await expect(dialog).toContainText(target?.label_ar as string)
@@ -87,6 +108,11 @@ test("a role the catalogue serves can be assigned through the screen", async ({ 
   // Back to the role the other tests expect, through the API, with the token every write needs.
   await page.request.patch(`/api/v1/auth/users/${account?.id}`, {
     data: { role: account?.role },
+    headers: await csrfHeaders(page.request),
+  })
+  // And back to no site, which is how the seed leaves it and what another spec expects.
+  await page.request.patch(`/api/v1/auth/users/${account?.id}`, {
+    data: { site_id: null },
     headers: await csrfHeaders(page.request),
   })
 })

@@ -378,7 +378,11 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   const [copyError, setCopyError] = useState("")
   const catalogueReady = createOptions.length > 0
   // No catalogue, no role to hand out: the form says why rather than guessing a default.
-  const chosenRole = role || createOptions[0]?.key || ""
+  // No default. The list is ordered by the server's level, and the least senior role on this
+  // installation is a service account: a default taken from the top of the list would hand a
+  // person a machine identity for typing a username and pressing the button. The role is
+  // chosen, not inherited, so an unattended click cannot create the wrong kind of account.
+  const chosenRole = role
   // Asked of the catalogue after the role is known: reading it above the declaration is a
   // temporal-dead-zone ReferenceError, which unmounts the whole console - it did, on the
   // first deploy of this change.
@@ -1082,9 +1086,14 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
               id="new-role"
               className="field"
               value={chosenRole}
+              required
               disabled={!catalogueReady}
               onChange={(event) => setRole(event.target.value)}
             >
+              {/* A placeholder, not a default: nothing is chosen until someone chooses. */}
+              <option value="" disabled>
+                اختر الدور
+              </option>
               {createOptions.map((option) => (
                 <option key={option.key} value={option.key}>
                   {option.label_ar}
@@ -1201,6 +1210,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
             disabled={
               create.isPending ||
               !catalogueReady ||
+              !chosenRole ||
               (chosenRoleNeedsSite && effectiveSiteId === null) ||
               (chosenRoleNeedsZone && !zone.trim())
             }

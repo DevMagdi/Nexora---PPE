@@ -327,6 +327,24 @@ test("resizing across the table/card breakpoint keeps an open form and what was 
   await expect(page.getByLabel("اسم المستخدم", { exact: true })).toHaveValue("shift.viewer")
 })
 
+test("the create form does not choose a role for you", async ({ page }) => {
+  await openUsers(page)
+  await page.getByRole("button", { name: "إضافة مستخدم" }).click()
+  const dialog = page.getByRole("dialog")
+  const role = dialog.getByLabel("الدور", { exact: true })
+  // The list is ordered by the server's level, and the least senior role on the installation is
+  // a service account: a default taken from the top of it creates a machine identity for whoever
+  // presses the button without reading.
+  await expect(role).toHaveValue("")
+  await expect(dialog.getByRole("option", { name: "اختر الدور" })).toHaveCount(1)
+  const submit = page.getByRole("button", { name: "إصدار الحساب" })
+  await expect(submit).toBeDisabled()
+  await page.getByLabel("اسم المستخدم", { exact: true }).fill("shift.viewer")
+  await expect(submit).toBeDisabled()
+  await role.selectOption("viewer")
+  await expect(submit).toBeEnabled()
+})
+
 test("one confirmation sends exactly one request even if it is clicked twice", async ({ page }) => {
   await openUsers(page)
   let patches = 0
@@ -355,6 +373,8 @@ test("the username limits hold on both sides without reaching the server", async
     if (request.method() === "POST") posts += 1
   })
   await page.getByRole("button", { name: "إضافة مستخدم" }).click()
+  // A role, because the form no longer picks one: the limits under test are the username's.
+  await page.getByRole("dialog").getByLabel("الدور", { exact: true }).selectOption("viewer")
   const field = page.getByLabel("اسم المستخدم", { exact: true })
   const submit = page.getByRole("button", { name: "إصدار الحساب" })
 
