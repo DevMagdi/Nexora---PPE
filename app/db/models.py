@@ -438,6 +438,44 @@ class ZoneGateDrop(Base):
     camera: Mapped[Camera] = relationship("Camera")
 
 
+class HeadStateTally(Base):
+    """What one camera saw of workers' heads in one hour, in three separate counts.
+
+    The third count is the point of the table. On a head covered by a cap, a cloth cap or a
+    hijab the checkpoint often emits a ``Hardhat`` box, so "helmet" and "not helmet" were
+    never the only two answers the system could honestly give. ``uncertain`` is stored in its
+    own column and no reader may add it to ``helmet``: ``app/core/head_state.py`` owns that
+    arithmetic so the dashboard, the shift report and the export cannot each decide it
+    differently.
+
+    One row per camera per hour, written at most once a minute per camera, because the count
+    exists to tell a supervisor where to look and not to record every frame the model saw.
+    The row carries no picture of its own: a frame written outside the violation path is one
+    the retention sweep does not know about, and an evidence file nobody expires is a leak
+    dressed as evidence. A supervisor who wants to see the head opens that camera's live view.
+    """
+
+    __tablename__ = "head_state_tallies"
+    __table_args__ = (
+        UniqueConstraint("camera_id", "bucket_start", name="uq_head_state_tally_bucket"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    camera_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The hour the samples fall in, UTC, truncated to the hour.
+    bucket_start: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    # Heads the checkpoint supported as helmeted, heads with explicit negative evidence, and
+    # heads it could not read either way. Sums, never a unique worker count.
+    helmet: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    no_helmet: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    uncertain: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now)
+
+    camera: Mapped[Camera] = relationship("Camera")
+
+
 class AlertSuppression(Base):
     """Alerts the repeat rules held back, counted per camera, rule, reason and minute.
 

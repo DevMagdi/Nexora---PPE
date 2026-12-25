@@ -34,6 +34,7 @@ from app.camera.view_guard import (
 from app.core.config import settings
 from app.core.detector import PPEDetector
 from app.core.frame_annotator import annotate_frame, fit_letterbox
+from app.core.head_state import SAMPLE_INTERVAL_SECONDS, HeadAssessment, assess_heads
 from app.core.inference_queue import InferenceQueue
 from app.core.logging import get_logger
 from app.core.ppe import canonical_class_name, display_classes, sanitize_enabled_classes
@@ -66,6 +67,11 @@ class _CameraEntry:
     consecutive_read_failures: int = 0
     last_read_warning_at: float = 0.0
     latest_counts: dict = field(default_factory=dict)
+    # When this camera last wrote a head-state sample, on the monotonic clock. The tally is
+    # per hour and sampled once a minute, so it never becomes a function of the frame rate.
+    # -inf, not 0.0: the monotonic clock starts at boot, so 0.0 would suppress the first
+    # sample for a minute after every reboot.
+    head_state_sampled_at: float = float("-inf")
     # Work/ignore zones for this camera, loaded when the worker starts, plus the mode a
     # camera falls back to when it has no work zone ("silent" or "whole_frame").
     zones: list = field(default_factory=list)
@@ -793,6 +799,19 @@ class CameraManager:
         return counts
 
     @staticmethod
+    def _merge_head_counts(counts: dict, heads: HeadAssessment) -> dict:
+        """Put the three head states beside the class counts, never into them.
+
+        ``hardhat`` stays the number of hardhat boxes the model drew; ``head_helmet`` is the
+        number of heads the checkpoint could actually support as helmeted, and the two are not
+        the same number on a head covered by a cap. A screen that reads the first as compliance
+        is the false-compliance signal this product refuses, so the honest counts are the
+        ``head_*`` ones and they are named so they cannot be confused with the box counts.
+        """
+        counts.update({f"head_{state}": value for state, value in heads.counts.items()})
+        return counts
+
+    @staticmethod
     def _stats_lines(counts: dict) -> list[str]:
         return [
             f"People: {counts.get('person', 0)}",
@@ -911,6 +930,67 @@ class CameraManager:
         except Exception as exc:
             logger.warning(
                 "Camera %d zone-gate drop count not saved (%s); continuing",
+                entry.camera_id,
+                type(exc).__name__,
+            )
+
+    async def _record_head_states(self, entry: _CameraEntry, heads: HeadAssessment) -> None:
+        """Keep a per-hour count of what this camera could say about the heads it saw.
+
+        Sampled at most once a minute per camera: the count tells a supervisor where to look,
+        it is not a record of every frame, and a frame loop at five frames a second would
+        otherwise turn the crew's numbers into a measure of the frame rate. Nothing is written
+        for a camera whose helmet rule is off, because a site that does not watch helmets is
+        not asking this question.
+
+        Never raises: a counting failure must not stop the frame loop, and the count is
+        information, not an alert.
+        """
+        if "helmet" not in entry.enabled_classes or not heads.readings:
+            return
+        now = time.monotonic()
+        if now - entry.head_state_sampled_at < SAMPLE_INTERVAL_SECONDS:
+            return
+        entry.head_state_sampled_at = now
+        counts = heads.counts
+        bucket = datetime.now(UTC).replace(minute=0, second=0, microsecond=0, tzinfo=None)
+        try:
+            from sqlalchemy import select
+
+            from app.core.head_state import HEAD_STATES
+            from app.db.models import HeadStateTally
+            from app.db.session import AsyncSessionLocal
+
+            helmet, no_helmet, uncertain = (counts[state] for state in HEAD_STATES)
+            async with AsyncSessionLocal() as session:
+                row = (
+                    await session.execute(
+                        select(HeadStateTally).where(
+                            HeadStateTally.camera_id == entry.camera_id,
+                            HeadStateTally.bucket_start == bucket,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if row is None:
+                    session.add(
+                        HeadStateTally(
+                            camera_id=entry.camera_id,
+                            bucket_start=bucket,
+                            helmet=helmet,
+                            no_helmet=no_helmet,
+                            uncertain=uncertain,
+                            updated_at=datetime.now(UTC).replace(tzinfo=None),
+                        )
+                    )
+                else:
+                    row.helmet = row.helmet + helmet
+                    row.no_helmet = row.no_helmet + no_helmet
+                    row.uncertain = row.uncertain + uncertain
+                    row.updated_at = datetime.now(UTC).replace(tzinfo=None)
+                await session.commit()
+        except Exception as exc:
+            logger.warning(
+                "Camera %d head-state tally not saved (%s); continuing",
                 entry.camera_id,
                 type(exc).__name__,
             )
@@ -1342,6 +1422,13 @@ class CameraManager:
                 entry.enabled_classes, detections
             )
             entry.latest_counts = self._compute_counts(display_detections)
+            # What the checkpoint can actually say about each worker's head. Counted on the
+            # full detection set, not the display filter, so a camera that hides the helmet
+            # classes still tells the truth about the heads it saw; and the three counts go
+            # into the live counters beside the class counts, never added to them.
+            heads = assess_heads(detections)
+            self._merge_head_counts(entry.latest_counts, heads)
+            await self._record_head_states(entry, heads)
 
             supported = getattr(detector, "supported_negative_rules", None)
             if not isinstance(supported, frozenset):
