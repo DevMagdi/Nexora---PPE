@@ -130,12 +130,18 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   })
   const catalogue = useMemo(() => normaliseRoles(roles.data), [roles.data])
   const assignable = useMemo(() => assignableRoles(catalogue), [catalogue])
-  const createOptions = useMemo(() => createRoleOptions(catalogue), [catalogue])
+  const createOptions = useMemo(
+    () => createRoleOptions(catalogue, me.data?.level),
+    [catalogue, me.data?.level],
+  )
   const siteList = sites.data ?? []
   const [open, setOpen] = useState(false)
   const [username, setUsername] = useState("")
   const [role, setRole] = useState("")
-  const [siteId, setSiteId] = useState<number | null>(null)
+  // An account confined to one site creates accounts in that site and nowhere else, so the
+  // form starts there and does not offer the choice at all.
+  const ownSite = me.data?.site_id ?? null
+  const [siteId, setSiteId] = useState<number | null>(ownSite)
   const [issued, setIssued] = useState<IssuedAccount | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
   const [notice, setNotice] = useState("")
@@ -154,7 +160,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
       setOpen(false)
       setUsername("")
       setRole("")
-      setSiteId(null)
+      setSiteId(ownSite)
       setIssued(data)
       setNotice(`أُنشئ حساب «${data.username}» بدور «${roleLabel(catalogue, data.role)}».`)
       await refresh()
@@ -664,16 +670,21 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
               id="new-scope"
               className="field"
               value={siteId === null ? "" : siteId}
+              disabled={ownSite !== null}
               onChange={(event) =>
                 setSiteId(event.target.value === "" ? null : Number(event.target.value))
               }
             >
-              <option value="">كل المواقع</option>
-              {siteList.map((site) => (
-                <option key={site.id} value={site.id}>
-                  {site.name}
-                </option>
-              ))}
+              {/* An account confined to one site cannot widen anyone else: the only scope it
+                  can hand out is its own, so that is the only one the form shows. */}
+              {ownSite === null && <option value="">كل المواقع</option>}
+              {siteList
+                .filter((site) => ownSite === null || site.id === ownSite)
+                .map((site) => (
+                  <option key={site.id} value={site.id}>
+                    {site.name}
+                  </option>
+                ))}
             </select>
             <p className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
               اختيار موقع يقصر الحساب على كاميراته وأحداثه وأدلته.

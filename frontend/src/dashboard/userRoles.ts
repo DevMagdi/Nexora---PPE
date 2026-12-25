@@ -53,11 +53,19 @@ export function assignableRoles(roles: RoleOption[]): RoleOption[] {
  * The order the create form offers roles in, least privilege first, so the default a
  * form preselects is the smallest grant it can give rather than the widest.
  */
-export function createRoleOptions(roles: RoleOption[]): RoleOption[] {
+export function createRoleOptions(roles: RoleOption[], actorLevel?: number): RoleOption[] {
   // Least privilege first, by the level the server publishes - not by a role name the screen
   // would otherwise have to know.
   const weight = (role: RoleOption) => (typeof role.level === "number" ? role.level : 1)
-  return [...assignableRoles(roles)].sort((left, right) => weight(left) - weight(right))
+  const assignable = assignableRoles(roles)
+  // Nobody hands out a role at or above their own: the API refuses it, so offering it would be
+  // a form that promises what the server will not do. The rule is the server's own seniority
+  // rule, applied to the list the server published.
+  const below =
+    typeof actorLevel === "number"
+      ? assignable.filter((role) => typeof role.level !== "number" || role.level < actorLevel)
+      : assignable
+  return [...below].sort((left, right) => weight(left) - weight(right))
 }
 
 export function roleLabel(roles: RoleOption[], key: string | null | undefined): string {

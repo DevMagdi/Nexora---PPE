@@ -14,6 +14,7 @@ export default function ViolationsPage({
   siteId,
   cameras,
   canOperate,
+  canExport,
   pendingId,
   onResolve,
   onEvidence,
@@ -23,6 +24,9 @@ export default function ViolationsPage({
   siteId?: number
   cameras: Camera[]
   canOperate: boolean
+  /** Exporting the record is its own capability; a button the server will refuse is a
+   *  promise the screen cannot keep. */
+  canExport: boolean
   pendingId?: number
   onResolve: (id: number) => void
   onEvidence: (event: Violation) => void
@@ -124,13 +128,15 @@ export default function ViolationsPage({
             </select>
           </div>
         </div>
-        <Button
-          variant="outline"
-          disabled={exporting || !query.data?.total}
-          onClick={() => void exportCsv()}
-        >
-          {exporting ? <Loader2 /> : <Download />}تصدير CSV
-        </Button>
+        {canExport && (
+          <Button
+            variant="outline"
+            disabled={exporting || !query.data?.total}
+            onClick={() => void exportCsv()}
+          >
+            {exporting ? <Loader2 /> : <Download />}تصدير CSV
+          </Button>
+        )}
       </div>
       {exportError ? (
         <div className="p-6">

@@ -30,6 +30,8 @@ export function getErrorMessage(error: unknown, fallback = "حدث خطأ غير
         return "USB للتطوير المحلي فقط، ويحتاج تفعيلًا وفهرس جهاز مسموحًا على الخادم."
       if (detail.includes("HLS source URI") || detail.includes("match the URI scheme"))
         return "نوع المصدر لا يطابق الرابط؛ HLS يحتاج HTTP(S) بامتداد m3u8 وRTSP يحتاج البروتوكول المطابق."
+      if (detail.includes("cannot create or change an account at level"))
+        return "لا يمكنك إنشاء حساب بدور مساوٍ لدورك أو أعلى منه. اختر دورًا أقل من دورك."
       if (detail.includes("Port field conflicts"))
         return "المنفذ لا يطابق المنفذ المكتوب داخل الرابط؛ صحّح أحدهما."
       // A backend detail with no Arabic in it is a machine string, not a sentence for the
