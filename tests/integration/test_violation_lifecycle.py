@@ -584,7 +584,7 @@ async def test_an_orphaned_escalation_is_voided_with_a_reason_and_then_resolved(
         await db_session.execute(
             select(AuditLog).where(
                 AuditLog.action == "violation.escalation_voided",
-                AuditLog.target_id == violation_id,
+                AuditLog.target_id == str(violation_id),
             )
         )
     ).scalars()

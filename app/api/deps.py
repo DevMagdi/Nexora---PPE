@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 from fastapi import HTTPException, Request
-from sqlalchemy import false, func, or_, select
+from sqlalchemy import and_, false, func, or_, select
 
 from app.camera.manager import CameraManager
 from app.core.roles import requires_portfolio, requires_zone
-from app.db.models import Camera, Site, User
+from app.db.models import Camera, Site, User, Violation
 
 
 def get_camera_manager(request: Request) -> CameraManager:
@@ -49,6 +49,26 @@ def zone_scope_condition(zone_column, zone: str):
     drawn or a detection that fell outside all of them, not a row in somebody else's area.
     """
     return or_(zone_column == zone, zone_column.is_(None), func.trim(zone_column) == "")
+
+
+def stranded_condition(now):
+    """Rows that are past due, still open, and already at the top of the site chain.
+
+    These are the site administrator's: the sweep cannot hand them to anybody above, so a row
+    that reaches this role and is still late is late with the one person who can close it. The
+    list is derived from the chain at query time - there is no "stuck" column to fall out of
+    step with the rows, and no job has to remember to set it.
+    """
+    from app.core.violation_lifecycle import stranded_role_names
+
+    return and_(
+        Violation.resolved_at.is_(None),
+        Violation.due_at.is_not(None),
+        Violation.due_at < now,
+        func.lower(func.trim(func.coalesce(Violation.responsible_role, ""))).in_(
+            stranded_role_names()
+        ),
+    )
 
 
 def apply_zone_scope(query, user: User, zone_column):

@@ -105,3 +105,6 @@ class ViolationQueueResponse(BaseModel):
     overdue: list[ViolationResponse]
     waiting_on_me: list[ViolationResponse]
     open: list[ViolationResponse]
+    # Late, open, and already at the top of the site chain: the site administrator's own queue,
+    # because the escalation has nobody above to hand them to.
+    stranded: list[ViolationResponse] = []

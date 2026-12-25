@@ -33,6 +33,7 @@ from app.core.violation_lifecycle import (
     minutes_overdue,
     severity_for,
     status_of,
+    stranded_role_names,
 )
 from app.db.audit import add_audit_event, hash_identifier, record_read_event
 from app.db.models import Camera, User, Violation, utc_now
@@ -371,6 +372,16 @@ async def _queue_payload(
     scoped = base.subquery()
     overdue_in_scope = and_(scoped.c.due_at.is_not(None), scoped.c.due_at < now)
     mine_in_scope = scoped.c.responsible_role.in_(closeable)
+    # Past due, still open, and already at the top of the site chain: nobody above can take
+    # these, so they are late with the site administrator and with nobody else. The role list
+    # comes from the chain, not from a column, so this cannot disagree with the escalation.
+    stranded_in_scope = and_(
+        scoped.c.due_at.is_not(None),
+        scoped.c.due_at < now,
+        func.lower(func.trim(func.coalesce(scoped.c.responsible_role, ""))).in_(
+            stranded_role_names()
+        ),
+    )
 
     def _count_of(condition):
         return func.sum(case((condition, 1), else_=0))
@@ -381,6 +392,7 @@ async def _queue_payload(
         _count_of(scoped.c.acknowledged_at.is_(None)),
         _count_of(scoped.c.escalated_at.is_not(None)),
         _count_of(mine_in_scope),
+        _count_of(stranded_in_scope),
     ).select_from(scoped)
     row = (await db.execute(aggregate)).one()
     counts = {
@@ -389,6 +401,7 @@ async def _queue_payload(
         "unacknowledged": int(row[2] or 0),
         "escalated": int(row[3] or 0),
         "waiting_on_me": int(row[4] or 0),
+        "stranded": int(row[5] or 0),
     }
     await stage.done("counts")
 
@@ -407,7 +420,25 @@ async def _queue_payload(
     await stage.done("mine")
     open_rows = list((await db.execute(page())).scalars().all())
     await stage.done("open")
-    names = await _names_for(db, [*overdue_rows, *mine_rows, *open_rows])
+    stranded_rows = list(
+        (
+            await db.execute(
+                page(
+                    and_(
+                        Violation.due_at.is_not(None),
+                        Violation.due_at < now,
+                        func.lower(func.trim(func.coalesce(Violation.responsible_role, ""))).in_(
+                            stranded_role_names()
+                        ),
+                    )
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await stage.done("stranded")
+    names = await _names_for(db, [*overdue_rows, *mine_rows, *open_rows, *stranded_rows])
     await stage.done("names")
     return ViolationQueueResponse(
         now=now,
@@ -415,6 +446,7 @@ async def _queue_payload(
         overdue=[_to_response(v, names, now=now, viewer_role=user.role) for v in overdue_rows],
         waiting_on_me=[_to_response(v, names, now=now, viewer_role=user.role) for v in mine_rows],
         open=[_to_response(v, names, now=now, viewer_role=user.role) for v in open_rows],
+        stranded=[_to_response(v, names, now=now, viewer_role=user.role) for v in stranded_rows],
     )
 
 

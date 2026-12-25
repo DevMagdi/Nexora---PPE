@@ -39,6 +39,7 @@ from datetime import datetime, timedelta
 from app.core.roles import (
     HSE_MANAGER,
     HSE_OFFICER,
+    LEGACY_ROLE_ALIASES,
     SITE_ADMIN,
     SITE_SUPERVISOR,
     level,
@@ -199,6 +200,29 @@ def may_close(role: str | None, responsible_role: str | None) -> bool:
     """
     owner = normalise_role(responsible_role) or STARTING_ROLE
     return level(role) >= level(owner)
+
+
+def at_top_of_chain(responsible_role: str | None) -> bool:
+    """Whether nobody above this role can take the row: it is the site administrator's own.
+
+    The site administrator is the last role inside the site; ``next_role_up`` returns None
+    there rather than climbing to the platform operator, who answers for the installation and
+    not for a plant's shift. So "at the top" and "nobody above can act" are the same question,
+    and this is the one place it is asked.
+    """
+    return next_role_up(responsible_role) is None
+
+
+def stranded_role_names() -> tuple[str, ...]:
+    """Every spelling the database may hold for a role at the top of the chain.
+
+    Derived from the chain and the alias table rather than written out, because a status column
+    or a hard-coded list is a second copy of the rule, and the copy is what drifts. A row written
+    before the role catalogue was renamed still resolves here.
+    """
+    names = {SITE_CHAIN[-1]}
+    names.update(alias for alias, role in LEGACY_ROLE_ALIASES.items() if at_top_of_chain(role))
+    return tuple(sorted(names))
 
 
 def chain_positions() -> dict[str, int]:

@@ -11,6 +11,7 @@ from app.api.deps import (
     apply_portfolio_scope,
     apply_site_scope,
     get_camera_manager,
+    stranded_condition,
     zone_scope_condition,
 )
 from app.core.auth import require_capability
@@ -78,6 +79,14 @@ async def dashboard(
             )
         )
     ).scalar_one()
+    # Rows nobody above can take: past due, still open, already at the top of the site chain.
+    # The site administrator is the last role inside the plant, so these are late with them and
+    # with nobody else. Derived on read, from the chain, so the number cannot go stale.
+    stranded_count = (
+        await db.execute(
+            select(func.count(Violation.id)).where(*scope_filters, stranded_condition(now))
+        )
+    ).scalar_one()
     breakdown = (
         await db.execute(
             select(Violation.violation_type, func.count(Violation.id))
@@ -126,6 +135,9 @@ async def dashboard(
         "open_events": open_count,
         "resolved_events": total - open_count,
         "overdue_events": overdue_count,
+        # Not windowed, like the overdue count beside it: an item does not stop being stranded
+        # because the screen is showing seven days instead of one.
+        "stranded_events": stranded_count,
         "total_cameras": len(camera_ids),
         "running_cameras": len(live),
         "sites": (
