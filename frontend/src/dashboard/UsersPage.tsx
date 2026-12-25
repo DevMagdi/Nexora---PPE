@@ -82,10 +82,13 @@ function PortfolioField({
   user,
   disabled,
   onSave,
+  compact = false,
 }: {
   user: UserAccount
   disabled: boolean
   onSave: (next: string) => void
+  /** In a table cell the label and the hint sit in the column header instead. */
+  compact?: boolean
 }) {
   const [draft, setDraft] = useState(user.portfolio ?? "")
   useEffect(() => {
@@ -95,14 +98,17 @@ function PortfolioField({
   const changed = draft.trim() !== saved.trim() && draft.trim().length > 0
   return (
     <div>
-      <label className="field-label" htmlFor={`portfolio-${user.id}`}>
-        المحفظة
-      </label>
+      {!compact && (
+        <label className="field-label" htmlFor={`portfolio-${user.id}`}>
+          المحفظة
+        </label>
+      )}
       <div className="flex items-center gap-2">
         <input
           id={`portfolio-${user.id}`}
+          aria-label={compact ? `محفظة ${user.username}` : undefined}
           dir="ltr"
-          className="field latin"
+          className={compact ? "field latin w-40" : "field latin"}
           maxLength={80}
           value={draft}
           disabled={disabled}
@@ -120,9 +126,11 @@ function PortfolioField({
           حفظ
         </Button>
       </div>
-      <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
-        الحساب يرى مواقع المحفظة التي تحمل المفتاح نفسه فقط.
-      </p>
+      {!compact && (
+        <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+          الحساب يرى مواقع المحفظة التي تحمل المفتاح نفسه فقط.
+        </p>
+      )}
     </div>
   )
 }
@@ -519,6 +527,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
               <th scope="col">المستخدم</th>
               <th scope="col">الدور</th>
               <th scope="col">النطاق</th>
+              <th scope="col">المحفظة</th>
               <th scope="col">الحالة</th>
               <th scope="col">تاريخ الإنشاء</th>
               <th scope="col">الإجراءات</th>
@@ -594,6 +603,28 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                       >
                         {scopeOptions(user)}
                       </Choice>
+                    )}
+                  </td>
+                  <td>
+                    {catalogue.find((option) => option.key === user.role)?.requires_portfolio ? (
+                      canEditAccount(me.data, user) ? (
+                        <PortfolioField
+                          compact
+                          user={user}
+                          disabled={actionPending}
+                          onSave={(next) => {
+                            if (next === (user.portfolio ?? "")) return
+                            change.reset()
+                            setPending({ kind: "portfolio", user, next })
+                          }}
+                        />
+                      ) : (
+                        <span dir="ltr" className="latin text-xs text-foreground">
+                          {user.portfolio || "غير محددة"}
+                        </span>
+                      )
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
                     )}
                   </td>
                   <td>
