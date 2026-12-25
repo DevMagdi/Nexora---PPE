@@ -102,9 +102,7 @@ async def test_a_late_open_row_at_the_top_is_stranded_and_counted(test_client, d
     # The same number on the screen beside it, and the same number at either range: an item does
     # not stop being stranded because the dashboard is showing seven days instead of one.
     for range_key in ("24h", "7d"):
-        dashboard = await test_client.get(
-            f"/api/v1/dashboard?range={range_key}", headers=headers
-        )
+        dashboard = await test_client.get(f"/api/v1/dashboard?range={range_key}", headers=headers)
         assert dashboard.status_code == 200, dashboard.text
         assert dashboard.json()["stranded_events"] == 1, (range_key, dashboard.json())
 

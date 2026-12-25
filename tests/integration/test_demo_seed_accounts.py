@@ -15,9 +15,9 @@ import pytest
 from sqlalchemy import func, select
 
 from app.core.auth import hash_password
-from app.db.models import Camera, CameraZone, User
+from app.db.models import Camera, CameraZone, Site, User
 from app.demo import seed_demo
-from app.demo.plan import DEMO_ACCOUNTS
+from app.demo.plan import DEMO_ACCOUNTS, DEMO_PORTFOLIO
 
 ANCHOR = datetime.now(UTC).replace(tzinfo=None, second=0, microsecond=0)
 
@@ -135,3 +135,55 @@ async def test_the_seed_leaves_an_operators_own_account_alone(db_session, run_se
     ).scalar_one()
     assert operator.is_active is True
     assert operator.role == "site_admin"
+
+
+async def test_the_portfolio_owner_reads_both_plants_and_the_site_admin_reads_one(
+    test_client, db_session, run_seed
+):
+    """The role exists for the cross-site view, so the demo has to give it two sites to view.
+
+    This is the defect it replaces: a portfolio owner seeded without a portfolio key, which the
+    role's own deny-closed rule turns into an empty installation - an account that exists and
+    can do nothing, which is the shape of every bug this file was written for.
+    """
+    from tests.support import auth_headers
+
+    await run_seed()
+
+    sites = (await db_session.execute(select(Site))).scalars().all()
+    assert len(sites) == 2
+    assert {site.portfolio for site in sites} == {DEMO_PORTFOLIO}
+    owner = (
+        await db_session.execute(select(User).where(User.username == "demo-portfolio_owner"))
+    ).scalar_one()
+    assert owner.portfolio == DEMO_PORTFOLIO
+
+    owner_sites = await test_client.get(
+        "/api/v1/sites", headers=await auth_headers(db_session, owner)
+    )
+    assert owner_sites.status_code == 200, owner_sites.text
+    assert len(owner_sites.json()) == 2
+
+    site_admin = (
+        await db_session.execute(select(User).where(User.username == "demo-site_admin"))
+    ).scalar_one()
+    admin_sites = await test_client.get(
+        "/api/v1/sites", headers=await auth_headers(db_session, site_admin)
+    )
+    assert admin_sites.status_code == 200, admin_sites.text
+    assert len(admin_sites.json()) == 1
+
+
+async def test_the_demo_seeds_a_login_for_every_role(db_session, run_seed):
+    """Twelve logins, one per catalogue role: the demo is the installation we demonstrate."""
+    from app.core.roles import ROLES
+
+    await run_seed()
+    users = await _demo_users(db_session)
+    assert {user.role for user in users} == set(ROLES)
+
+    for user in users:
+        if user.role in {"contractor_admin", "contractor_user"}:
+            assert user.access_expires_at is not None, user.username
+        else:
+            assert user.access_expires_at is None, user.username

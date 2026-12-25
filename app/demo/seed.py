@@ -1,6 +1,12 @@
 """Apply the demo dataset to a database, or take it away again.
 
-Two rules shape this module.
+**This is a fresh installation's seed, not a repair tool for a live one.** It writes its own
+sites and its own accounts; on an installation whose demonstration was built another way - the
+hosted demo is, with different site names and a portfolio key of its own - running it replaces
+that dataset with this one. Fix the live installation in the console; use this for the fresh
+install that has to be reproducible.
+
+Three rules shape this module.
 
 **It refuses rather than guesses.** The seed writes sites, cameras, zones, violations, health
 events and alert logs. If the database already holds a site, a camera, a violation or a
@@ -23,7 +29,7 @@ from __future__ import annotations
 import contextlib
 import os
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import delete, select
@@ -41,11 +47,13 @@ from app.db.models import (
     User,
     Violation,
 )
+from app.db.secret_box import encrypt_text
 from app.db.session import AsyncSessionLocal
 from app.demo.evidence import card_path, render_evidence_card
 from app.demo.plan import (
     DEMO_ACCOUNTS,
     DEMO_CAMERA_NAMES,
+    DEMO_PORTFOLIO,
     DEMO_SEED_VERSION,
     DEMO_SITE_NAMES,
     DEMO_TENANT,
@@ -223,11 +231,13 @@ DEMO_ACCOUNT_PREFIX = "demo-"
 # and refuses to invent one: a demo login with a committed default password is a real
 # credential on a host that may be reachable.
 DEMO_PASSWORD_ENV = "DEMO_ACCOUNT_PASSWORD"
+DEMO_TOTP_ENV = "DEMO_ACCOUNT_TOTP_SECRET"
 
 
 async def _seed_accounts(db, plan: DemoPlan) -> int:
     """Write or correct the demo logins, one per username. Running twice changes nothing twice."""
     password = os.environ.get(DEMO_PASSWORD_ENV)
+    totp_secret = os.environ.get(DEMO_TOTP_ENV)
     if not password:
         # Coherent demo, no logins: the data is what the tests and the console need. The
         # accounts are opt-in because they need a password that is not in this file.
@@ -244,6 +254,11 @@ async def _seed_accounts(db, plan: DemoPlan) -> int:
                 )
             ).scalar_one()
             site_id = site.id
+        expires_at = None
+        if definition.access_days is not None:
+            # Counted from the seed's own anchor, so the same anchor produces the same dates and
+            # a contractor account is never seeded without the end date its role requires.
+            expires_at = plan.anchor + timedelta(days=definition.access_days)
         wanted = {
             "role": definition.role,
             "site_id": site_id,
@@ -253,6 +268,7 @@ async def _seed_accounts(db, plan: DemoPlan) -> int:
             # A demo login that demands a password change on first use is a demo nobody can
             # walk through. The account is a demonstration, and the password is not reused.
             "must_change_password": False,
+            "access_expires_at": expires_at,
         }
         user = (
             await db.execute(select(User).where(User.username == definition.username))
@@ -271,6 +287,13 @@ async def _seed_accounts(db, plan: DemoPlan) -> int:
             # the lock: the password the operator set is left alone.
             user.failed_login_attempts = 0
             user.locked_until = None
+        if totp_secret:
+            # One secret for the demonstration accounts, from the environment, so a fresh
+            # installation can be signed into with the codes in the vault instead of somebody
+            # enrolling seven authenticators by hand.
+            user.totp_secret_enc = encrypt_text(totp_secret)
+            user.totp_confirmed_at = plan.anchor
+            user.totp_last_counter = None
         written += 1
     await db.flush()
     return written
@@ -404,7 +427,13 @@ async def seed_demo(
             sites: list[Site] = []
             for definition in plan.sites:
                 site = Site(
-                    name=definition.name, kind=definition.kind, location=definition.location
+                    name=definition.name,
+                    kind=definition.kind,
+                    location=definition.location,
+                    # Both plants sit under one portfolio key, which is what makes a portfolio
+                    # owner's screen different from a site administrator's. One site in a
+                    # portfolio demonstrates nothing.
+                    portfolio=DEMO_PORTFOLIO,
                 )
                 db.add(site)
                 sites.append(site)

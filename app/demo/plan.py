@@ -166,6 +166,9 @@ class DemoAccount:
     site_index: int | None = None
     zone_from_camera: int | None = None
     portfolio: str | None = None
+    # Days from the seed's anchor until a contractor's access ends. The catalogue requires an
+    # end date on those roles, and a demo account without one is a role that cannot be created.
+    access_days: int | None = None
 
 
 @dataclass(frozen=True)
@@ -383,15 +386,21 @@ DEMO_CAMERAS: tuple[DemoCamera, ...] = (
 DEMO_SITE_NAMES: tuple[str, ...] = tuple(site.name for site in DEMO_SITES)
 DEMO_CAMERA_NAMES: tuple[str, ...] = tuple(camera.name for camera in DEMO_CAMERAS)
 
-# The logins a fresh installation ships with, so the demo can be walked end to end without
-# anyone typing a zone name by hand. One per role that can be scoped without inventing a
-# portfolio or a contractor contract: those two need a real assignment, and the seed says so
-# rather than making one up.
+# The logins a fresh installation ships with, one for every role in the catalogue, so the demo
+# is the installation we demonstrate rather than a subset somebody completes by hand. Where a
+# role needs a scope it cannot invent - a zone, a portfolio, a contract end date - the seed
+# derives it from its own sites and cameras, so the account can do what its role is for.
+#
+# The portfolio is the one piece of shape the seed has to add for itself: two sites under one
+# key is what makes a portfolio owner's screen different from a site administrator's, and a
+# portfolio of one site proves nothing.
+DEMO_PORTFOLIO = "محفظة الرواد الصناعية"
+
 DEMO_ACCOUNTS: tuple[DemoAccount, ...] = (
     DemoAccount(username="demo-platform_admin", role="platform_admin"),
     DemoAccount(username="demo-site_admin", role="site_admin", site_index=0),
     DemoAccount(username="demo-hse_manager", role="hse_manager", site_index=0),
-    # The two zone-confined accounts take their zone from a camera that really has one.
+    # The zone-confined accounts take their zone from a camera that really has one.
     DemoAccount(
         username="demo-hse_officer",
         role="hse_officer",
@@ -406,6 +415,30 @@ DEMO_ACCOUNTS: tuple[DemoAccount, ...] = (
     ),
     DemoAccount(username="demo-viewer", role="viewer", site_index=0),
     DemoAccount(username="demo-auditor", role="auditor", site_index=0),
+    # Both sites carry this portfolio key, so this account reads two plants and the site
+    # administrator above reads one.
+    DemoAccount(
+        username="demo-portfolio_owner",
+        role="portfolio_owner",
+        portfolio=DEMO_PORTFOLIO,
+    ),
+    DemoAccount(
+        username="demo-contractor_admin",
+        role="contractor_admin",
+        site_index=0,
+        zone_from_camera=0,
+        access_days=90,
+    ),
+    DemoAccount(
+        username="demo-contractor_user",
+        role="contractor_user",
+        site_index=0,
+        zone_from_camera=0,
+        access_days=30,
+    ),
+    DemoAccount(username="demo-service_account", role="service_account", site_index=0),
+    # The second plant, so the portfolio owner has something the site-scoped accounts cannot see.
+    DemoAccount(username="demo-viewer-site2", role="viewer", site_index=1),
 )
 
 
@@ -763,6 +796,7 @@ __all__ = [
     "DEMO_CAMERAS",
     "DEMO_CAMERA_NAMES",
     "DEMO_MARKER",
+    "DEMO_PORTFOLIO",
     "DEMO_RNG_SEED",
     "DEMO_SEED_VERSION",
     "DEMO_SITES",
