@@ -3,6 +3,7 @@ import {
   Factory,
   ClipboardList,
   FileClock,
+  ListChecks,
   LayoutDashboard,
   Radio,
   ScanLine,
@@ -22,6 +23,7 @@ const OPERATIONS = [
   { key: "uploads", icon: ScanLine },
 ] as const
 const MANAGEMENT = [
+  { key: "supervisor", icon: ListChecks },
   { key: "violations", icon: FileClock },
   { key: "reports", icon: ClipboardList },
   { key: "sites", icon: Factory },
@@ -47,6 +49,7 @@ const NEEDS: Record<string, string> = {
   cameras: "view_live",
   uploads: "manage_cameras",
   violations: "view_violations",
+  supervisor: "view_violations",
   reports: "view_reports",
   sites: "manage_users",
   users: "manage_users",
@@ -70,19 +73,17 @@ function Navigation({ tab, onNavigate, can, user, model }: Omit<Props, "open" | 
       </div>
       <nav aria-label="التنقل الرئيسي">
         <div className="nav-caption">غرفة العمليات</div>
-        {OPERATIONS.filter((item) => allowed(user, item.key, can)).map(
-          (item) => (
-            <button
-              key={item.key}
-              className="nav-item"
-              aria-current={tab === item.key ? "page" : undefined}
-              onClick={() => onNavigate(item.key)}
-            >
-              <item.icon />
-              <span>{tabLabel(item.key, can(user, "manage_cameras"))}</span>
-            </button>
-          ),
-        )}
+        {OPERATIONS.filter((item) => allowed(user, item.key, can)).map((item) => (
+          <button
+            key={item.key}
+            className="nav-item"
+            aria-current={tab === item.key ? "page" : undefined}
+            onClick={() => onNavigate(item.key)}
+          >
+            <item.icon />
+            <span>{tabLabel(item.key, can(user, "manage_cameras"))}</span>
+          </button>
+        ))}
         <div className="nav-caption mt-7">المتابعة والإدارة</div>
         {MANAGEMENT.filter(
           (item) =>
@@ -112,8 +113,11 @@ function Navigation({ tab, onNavigate, can, user, model }: Omit<Props, "open" | 
             installation. */}
         {can(user, "manage_cameras") && model ? (
           <div className="mt-1.5 text-[9px] text-muted-foreground">
-            الوزن المعتمد <span className="latin" dir="ltr">{model.model}</span> · ثقة التدريب{" "}
-            {Math.round(model.confidence * 100)}%
+            الوزن المعتمد{" "}
+            <span className="latin" dir="ltr">
+              {model.model}
+            </span>{" "}
+            · ثقة التدريب {Math.round(model.confidence * 100)}%
           </div>
         ) : null}
         <p className="eyebrow mt-4 !text-[8px] !text-muted-foreground" dir="ltr">

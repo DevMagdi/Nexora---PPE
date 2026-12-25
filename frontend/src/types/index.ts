@@ -35,6 +35,7 @@ export type TabKey =
   | "cameras"
   | "uploads"
   | "violations"
+  | "supervisor"
   | "reports"
   | "sites"
   | "users"
@@ -221,6 +222,9 @@ export interface CameraUpdatePayload extends CameraSourceFields {
   site_id: number | null
   enabled_classes: RuleKey[]
 }
+export type ViolationStatus = "open" | "acknowledged" | "closed"
+export type ViolationSeverity = "critical" | "high" | "medium"
+
 export interface Violation {
   id: number
   camera_id: number
@@ -232,6 +236,43 @@ export interface Violation {
   is_resolved: boolean
   frame_path: string | null
   frame_url: string | null
+  // The closure lifecycle. Optional because a cached response, or the browser fixtures, can
+  // come from a backend that predates it; every screen degrades to the two fields above.
+  status?: ViolationStatus
+  severity?: ViolationSeverity
+  due_at?: string | null
+  is_overdue?: boolean
+  minutes_overdue?: number
+  acknowledged_at?: string | null
+  acknowledged_by?: number | null
+  acknowledged_by_name?: string | null
+  owner_user_id?: number | null
+  owner_name?: string | null
+  responsible_role?: string
+  responsible_role_label?: string | null
+  escalated_at?: string | null
+  escalated_to_role?: string | null
+  escalated_to_role_label?: string | null
+  closed_by?: number | null
+  closed_by_name?: string | null
+  action_taken?: string | null
+  closure_evidence?: string | null
+}
+
+/** What closing a violation requires: the action, in words, and optionally what was checked. */
+export interface ViolationClosePayload {
+  action: string
+  evidence?: string | null
+  reason?: string | null
+}
+
+/** The supervisor's three questions, answered by the server in one response. */
+export interface ViolationQueue {
+  now: string
+  counts: Record<string, number>
+  overdue: Violation[]
+  waiting_on_me: Violation[]
+  open: Violation[]
 }
 export interface ViolationListResponse {
   total: number
@@ -341,6 +382,8 @@ export interface DashboardData {
   total_events: number
   open_events: number
   resolved_events: number
+  /** Past due and not closed, across all time: the one count that ignores the range. */
+  overdue_events: number
   total_cameras: number
   running_cameras: number
   sites: number

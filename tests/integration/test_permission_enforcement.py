@@ -67,7 +67,9 @@ async def test_rule_1_a_role_that_needs_a_zone_is_refused_without_one(test_clien
     token = await session_token(db_session, officer)
 
     response = await test_client.post(
-        "/api/v1/violations/1/resolve", json={}, headers=_headers(token)
+        "/api/v1/violations/1/resolve",
+        json={"action": "تم إبلاغ المشرف"},
+        headers=_headers(token),
     )
 
     assert response.status_code == 403

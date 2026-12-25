@@ -64,6 +64,8 @@ export async function mockApi(
   const blockedRules = options.checkpointRules ?? ["gloves", "boots", "goggles"]
   const blockedFor = (enabled: string[]) => enabled.filter((key) => blockedRules.includes(key))
 
+  // The lifecycle rides on every fixture event, because a screen that only works when the
+  // server omits it is a screen nobody has seen working.
   let events = options.empty
     ? []
     : Array.from({ length: 6 }, (_, index) => ({
@@ -76,6 +78,25 @@ export async function mockApi(
         is_resolved: index > 3,
         frame_path: "camera_1/evidence.jpg",
         frame_url: "/frames/camera_1/evidence.jpg",
+        status: index > 3 ? "closed" : index === 1 ? "acknowledged" : "open",
+        severity: index % 2 ? "high" : "critical",
+        due_at: stamp,
+        is_overdue: index === 2,
+        minutes_overdue: index === 2 ? 35 : 0,
+        acknowledged_at: index === 1 ? stamp : null,
+        acknowledged_by: index === 1 ? 1 : null,
+        acknowledged_by_name: index === 1 ? "supervisor" : null,
+        owner_user_id: index === 1 ? 1 : null,
+        owner_name: index === 1 ? "supervisor" : null,
+        responsible_role: index === 2 ? "hse_officer" : "site_supervisor",
+        responsible_role_label: index === 2 ? "مسؤول السلامة (HSE)" : "مشرف الموقع",
+        escalated_at: index === 2 ? stamp : null,
+        escalated_to_role: index === 2 ? "hse_officer" : null,
+        escalated_to_role_label: index === 2 ? "مسؤول السلامة (HSE)" : null,
+        closed_by: index > 3 ? 1 : null,
+        closed_by_name: index > 3 ? "supervisor" : null,
+        action_taken: index > 3 ? "أُوقف العامل وأُحضرت خوذة" : null,
+        closure_evidence: index > 3 ? "إعادة فحص الكاميرا" : null,
       }))
   const rules = [
     { key: "helmet", label_ar: "خوذة أمان", label_en: "Hardhat" },
@@ -318,6 +339,7 @@ export async function mockApi(
         to: "2026-10-24T12:00:00Z",
         total_events: filtered.length,
         open_events: filtered.filter((event) => !event.is_resolved).length,
+        overdue_events: filtered.filter((event) => event.is_overdue).length,
         resolved_events: filtered.filter((event) => event.is_resolved).length,
         total_cameras: cameras.length,
         running_cameras: cameras.filter((camera) => camera.is_running).length,
@@ -330,12 +352,61 @@ export async function mockApi(
         breakdown: Object.entries(totals).map(([type, count]) => ({ type, count })),
       })
     }
-    if (/^\/violations\/\d+\/resolve$/.test(path)) {
+    if (/^\/violations\/\d+\/(close|resolve)$/.test(path)) {
       const id = Number(path.split("/")[2])
+      const body = JSON.parse(route.request().postData() ?? "{}")
+      if (String(body.action ?? "").trim().length < 3) {
+        return route.fulfill({ status: 422, json: { detail: "action is required" } })
+      }
       events = events.map((event) =>
-        event.id === id ? { ...event, is_resolved: true, resolved_at: stamp } : event,
+        event.id === id
+          ? {
+              ...event,
+              is_resolved: true,
+              resolved_at: stamp,
+              status: "closed",
+              closed_by: 1,
+              closed_by_name: "supervisor",
+              action_taken: body.action,
+              closure_evidence: body.evidence ?? null,
+            }
+          : event,
       )
       return json(events.find((event) => event.id === id))
+    }
+    if (/^\/violations\/\d+\/acknowledge$/.test(path)) {
+      const id = Number(path.split("/")[2])
+      events = events.map((event) =>
+        event.id === id
+          ? {
+              ...event,
+              status: "acknowledged",
+              acknowledged_at: stamp,
+              acknowledged_by: 1,
+              acknowledged_by_name: "supervisor",
+              owner_user_id: 1,
+              owner_name: "supervisor",
+            }
+          : event,
+      )
+      return json(events.find((event) => event.id === id))
+    }
+    if (path === "/violations/queue") {
+      const open = events.filter((event) => event.status !== "closed")
+      const overdue = open.filter((event) => event.is_overdue)
+      return json({
+        now: stamp,
+        counts: {
+          open: open.length,
+          overdue: overdue.length,
+          waiting_on_me: open.length,
+          unacknowledged: open.filter((event) => event.status === "open").length,
+          escalated: open.filter((event) => event.escalated_at).length,
+        },
+        overdue,
+        waiting_on_me: open,
+        open,
+      })
     }
     if (path === "/violations" || path === "/violations/export") {
       const filtered = events.filter(

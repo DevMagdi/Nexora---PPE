@@ -10,6 +10,8 @@ import SitesPage from "@/dashboard/SitesPage"
 import UsersPage from "@/dashboard/UsersPage"
 import CamerasPage from "@/cameras/CamerasPage"
 import ViolationsPage from "@/violations/ViolationsPage"
+import SupervisorPage from "@/violations/SupervisorPage"
+import CloseDialog from "@/violations/CloseDialog"
 import ReportsPage from "@/reports/ReportsPage"
 import AlertSoundPage from "@/alerts/AlertSoundPage"
 import AlertSoundWatcher from "@/alerts/AlertSoundWatcher"
@@ -24,11 +26,12 @@ import {
   useSites,
   useSystem,
 } from "@/hooks/useNexora"
-import { logout, resolveFrameUrl, resolveViolation } from "@/lib/api"
+import { acknowledgeViolation, closeViolation, logout, resolveFrameUrl } from "@/lib/api"
 import { TAB_TITLES, formatDate, formatTime, tabLabel } from "@/lib/formatters"
 import { canDo } from "@/lib/capabilities"
+import { levelOf } from "@/violations/lifecycle"
 import { getErrorMessage } from "@/lib/utils"
-import type { MeResponse, RangeKey, TabKey, Violation } from "@/types"
+import type { MeResponse, RangeKey, TabKey, Violation, ViolationClosePayload } from "@/types"
 
 const DESCRIPTIONS: Record<TabKey, string> = {
   overview: "رؤية تشغيلية موحّدة للسلامة في مصانعك ومواقعك الصناعية.",
@@ -36,6 +39,7 @@ const DESCRIPTIONS: Record<TabKey, string> = {
   cameras: "إعداد مصادر المراقبة وربطها بالمصانع والمواقع وقواعد السلامة.",
   uploads: "استدلال صناعي على صور ومقاطع من موقع العمل، باستخدام الكاشف نفسه.",
   violations: "راجع الأدلة المرئية، تابع الأحداث المفتوحة، ووثّق المعالجة.",
+  supervisor: "ما هو مفتوح، وما تأخر عن موعده، وما ينتظر إجراءك أنت.",
   reports: "تقرير وردية عربي قابل للطباعة، يعرض المخالفات وتغطية الكاميرات معًا.",
   sites: "نظّم مصادر المراقبة حسب المصانع ومواقع الإنشاء والورش والمستودعات.",
   users: "وصول واضح لكل دور على الموقع، مع إدارة محلية للحسابات.",
@@ -53,6 +57,7 @@ function validTab(value: string, user: MeResponse): TabKey {
     !(value in TAB_TITLES) ||
     (value === "overview" && !canDo(user, "view_violations")) ||
     ((value === "live" || value === "cameras") && !canDo(user, "view_live")) ||
+    (value === "supervisor" && !canDo(user, "view_violations")) ||
     (value === "users" && !canDo(user, "manage_users")) ||
     (value === "alerts" && !canDo(user, "manage_alert_sounds")) ||
     (value === "uploads" && !canDo(user, "manage_cameras")) ||
@@ -69,6 +74,9 @@ export default function App({ user }: { user: MeResponse }) {
   const [site, setSite] = useState("")
   const [selected, setSelected] = useState<number | null>(null)
   const [evidence, setEvidence] = useState<Violation | null>(null)
+  // The violation whose closure is being written. The dialog owns the words; this owns which
+  // row they belong to, so both the list and the supervisor screen open the same form.
+  const [closing, setClosing] = useState<Violation | null>(null)
   const [toast, setToast] = useState<{ message: string; error: boolean } | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const canViewLive = canDo(user, "view_live")
@@ -87,11 +95,21 @@ export default function App({ user }: { user: MeResponse }) {
   const canManageCameras = canDo(user, "manage_cameras")
   const canManageSounds = canDo(user, "manage_alert_sounds")
   const notify = (message: string, error = false) => setToast({ message, error })
-  const resolve = useMutation({
-    mutationFn: resolveViolation,
+  const acknowledge = useMutation({
+    mutationFn: acknowledgeViolation,
     onSuccess: async () => {
       await refresh()
-      notify("تم توثيق معالجة الحدث")
+      notify("تم استلام الحدث وتسجيل المسؤول عنه")
+    },
+    onError: (error) => notify(getErrorMessage(error), true),
+  })
+  const close = useMutation({
+    mutationFn: (input: { id: number; payload: ViolationClosePayload }) =>
+      closeViolation(input.id, input.payload),
+    onSuccess: async () => {
+      setClosing(null)
+      await refresh()
+      notify("تم إغلاق الحدث وتوثيق الإجراء في سجل التدقيق")
     },
     onError: (error) => notify(getErrorMessage(error), true),
   })
@@ -137,12 +155,13 @@ export default function App({ user }: { user: MeResponse }) {
   // The site this account is confined to, when it is confined to one.
   const confinedSite =
     user.site_id != null ? siteList.find((item) => item.id === user.site_id) : undefined
-  const pendingId = resolve.isPending ? resolve.variables : undefined
+  const pendingId = acknowledge.isPending ? acknowledge.variables : undefined
   const commonEvents = {
     cameras: cameraList,
     canOperate: canResolve,
     pendingId,
-    onResolve: (id: number) => resolve.mutate(id),
+    onAcknowledge: (id: number) => acknowledge.mutate(id),
+    onClose: (event: Violation) => setClosing(event),
     onEvidence: setEvidence,
   }
   const frameUrl = resolveFrameUrl(evidence?.frame_url ?? null)
@@ -207,6 +226,17 @@ export default function App({ user }: { user: MeResponse }) {
         cameras={cameraList}
         isAdmin={canDo(user, "manage_users")}
         refresh={refresh}
+      />
+    )
+  else if (tab === "supervisor")
+    content = (
+      <SupervisorPage
+        cameras={cameraList}
+        siteId={site ? Number(site) : undefined}
+        canClose={canResolve}
+        myLevel={levelOf(user.role)}
+        onClose={setClosing}
+        onEvidence={setEvidence}
       />
     )
   else if (tab === "reports") content = <ReportsPage sites={siteList} />
@@ -353,6 +383,15 @@ export default function App({ user }: { user: MeResponse }) {
           />
         )}
       </Modal>
+      <CloseDialog
+        violation={closing}
+        pending={close.isPending}
+        error={close.error}
+        onDismiss={() => setClosing(null)}
+        onSubmit={(payload) => {
+          if (closing) close.mutate({ id: closing.id, payload })
+        }}
+      />
       {toast && (
         <div
           className={`toast ${toast.error ? "!border-destructive/40" : ""}`}

@@ -115,6 +115,7 @@ export const TAB_TITLES: Record<TabKey, string> = {
   cameras: "إدارة الكاميرات",
   uploads: "تحليل الصور والفيديو",
   violations: "التنبيهات وسجل الأحداث",
+  supervisor: "قائمة المشرف",
   reports: "تقارير الورديات",
   sites: "المصانع والمواقع",
   users: "المستخدمون والأدوار",

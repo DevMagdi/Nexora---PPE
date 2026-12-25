@@ -168,6 +168,14 @@ class Settings(BaseSettings):
     RETENTION_SWEEP_ENABLED: bool = True
     RETENTION_SWEEP_INTERVAL_HOURS: float = Field(default=6.0, ge=0, le=168)
 
+    # Overdue violations: the sweep that moves a violation one role up the site's chain when
+    # its due time passes with nobody acknowledging or closing it. It sends nothing and it is
+    # not an alert channel; it changes who owns the row. Five minutes is the resolution at
+    # which "past due" becomes "escalated" - the shortest due time is half an hour, so nobody
+    # waits more than a sixth of their window for the move.
+    VIOLATION_ESCALATION_ENABLED: bool = True
+    VIOLATION_ESCALATION_INTERVAL_MINUTES: int = Field(default=5, ge=1, le=1440)
+
     # Violation frames storage
     FRAMES_DIR: str = "violation_frames"
     MAX_FRAME_AGE_DAYS: int = 30

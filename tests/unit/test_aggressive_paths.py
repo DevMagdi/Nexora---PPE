@@ -151,12 +151,16 @@ async def test_the_matrix_and_the_routes_agree_on_who_resolves(test_client, db_s
     contractor = await _user(db_session, "contractor9", "contractor_user", site.id)
 
     resolved = await test_client.post(
-        f"/api/v1/violations/{violation.id}/resolve", headers=await _headers(db_session, hse)
+        f"/api/v1/violations/{violation.id}/resolve",
+        json={"action": "تم إبلاغ المشرف"},
+        headers=await _headers(db_session, hse),
     )
     assert resolved.status_code == 200, resolved.text
 
     denied = await test_client.post(
-        f"/api/v1/violations/{violation.id}/resolve", headers=await _headers(db_session, contractor)
+        f"/api/v1/violations/{violation.id}/resolve",
+        json={"action": "تم إبلاغ المشرف"},
+        headers=await _headers(db_session, contractor),
     )
     assert denied.status_code == 403
 
@@ -218,9 +222,10 @@ async def test_resolving_the_same_violation_twice_at_once_resolves_it_once(
     supervisor = await _user(db_session, "sup9", "site_supervisor", site.id)
     headers = await _headers(db_session, supervisor)
 
+    body = {"action": "تم إبلاغ المشرف وارتدى العامل الخوذة"}
     responses = await asyncio.gather(
-        test_client.post(f"/api/v1/violations/{violation.id}/resolve", headers=headers),
-        test_client.post(f"/api/v1/violations/{violation.id}/resolve", headers=headers),
+        test_client.post(f"/api/v1/violations/{violation.id}/resolve", json=body, headers=headers),
+        test_client.post(f"/api/v1/violations/{violation.id}/resolve", json=body, headers=headers),
     )
     assert [response.status_code for response in responses] == [200, 200]
     await db_session.refresh(violation)
@@ -228,7 +233,9 @@ async def test_resolving_the_same_violation_twice_at_once_resolves_it_once(
     assert first_resolved_at is not None
 
     # A retry later does not move the moment the incident was closed.
-    again = await test_client.post(f"/api/v1/violations/{violation.id}/resolve", headers=headers)
+    again = await test_client.post(
+        f"/api/v1/violations/{violation.id}/resolve", json=body, headers=headers
+    )
     assert again.status_code == 200
     await db_session.refresh(violation)
     assert violation.resolved_at == first_resolved_at

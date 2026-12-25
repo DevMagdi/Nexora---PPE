@@ -1,7 +1,15 @@
-import { CheckCheck, FileClock, Image, Loader2 } from "lucide-react"
+import { CheckCheck, Eye, FileClock, Image, Loader2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Empty } from "@/components/Feedback"
 import { classLabel, formatDate, formatTime } from "@/lib/formatters"
+import {
+  isOverdue,
+  ownerLabel,
+  overdueText,
+  statusLabel,
+  statusOf,
+  statusTone,
+} from "@/violations/lifecycle"
 import type { Camera, Violation } from "@/types"
 
 export default function EventTable({
@@ -9,14 +17,16 @@ export default function EventTable({
   cameras,
   canOperate,
   pendingId,
-  onResolve,
+  onAcknowledge,
+  onClose,
   onEvidence,
 }: {
   items: Violation[]
   cameras: Camera[]
   canOperate: boolean
   pendingId?: number
-  onResolve: (id: number) => void
+  onAcknowledge: (id: number) => void
+  onClose: (item: Violation) => void
   onEvidence: (item: Violation) => void
 }) {
   if (!items.length)
@@ -37,6 +47,7 @@ export default function EventTable({
             <th scope="col">التوقيت</th>
             <th scope="col">الثقة</th>
             <th scope="col">الحالة</th>
+            <th scope="col">المسؤول</th>
             <th scope="col">الإجراء</th>
           </tr>
         </thead>
@@ -73,10 +84,23 @@ export default function EventTable({
               </td>
               <td className="latin text-muted-foreground">{Math.round(item.confidence * 100)}%</td>
               <td>
-                <span className={`badge ${item.is_resolved ? "badge-success" : "badge-danger"}`}>
+                <span className={`badge ${statusTone(item)}`}>
                   <span className="status-dot" />
-                  {item.is_resolved ? "تمت المعالجة" : "مفتوحة"}
+                  {statusLabel(item)}
                 </span>
+                {isOverdue(item) && (
+                  <span className="mt-1 block text-[10px] font-medium text-destructive">
+                    {overdueText(item)}
+                  </span>
+                )}
+              </td>
+              <td className="text-[11px]">
+                {ownerLabel(item)}
+                {item.due_at && statusOf(item) !== "closed" && (
+                  <span className="mt-1 block text-[10px] text-muted-foreground">
+                    الموعد {formatTime(item.due_at)}
+                  </span>
+                )}
               </td>
               <td>
                 <div className="flex gap-1">
@@ -89,15 +113,22 @@ export default function EventTable({
                   >
                     <Image />
                   </Button>
-                  {canOperate && !item.is_resolved && (
+                  {canOperate && statusOf(item) === "open" && (
                     <Button
-                      variant="outline"
+                      variant="ghost"
                       size="sm"
                       disabled={pendingId !== undefined}
-                      onClick={() => onResolve(item.id)}
+                      onClick={() => onAcknowledge(item.id)}
+                      aria-label={`استلام الحدث ${item.id}`}
                     >
-                      {pendingId === item.id ? <Loader2 /> : <CheckCheck />}
-                      معالجة
+                      {pendingId === item.id ? <Loader2 /> : <Eye />}
+                      استلام
+                    </Button>
+                  )}
+                  {canOperate && statusOf(item) !== "closed" && (
+                    <Button variant="outline" size="sm" onClick={() => onClose(item)}>
+                      <CheckCheck />
+                      إغلاق
                     </Button>
                   )}
                 </div>

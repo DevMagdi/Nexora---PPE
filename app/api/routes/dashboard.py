@@ -43,18 +43,31 @@ async def dashboard(
     if scope_site_id is not None:
         camera_query = camera_query.where(Camera.site_id == scope_site_id)
     camera_ids = list((await db.execute(camera_query)).scalars().all())
-    filters = [
-        Violation.camera_id.in_(camera_ids),
-        Violation.timestamp >= start,
-        Violation.timestamp <= now,
-    ]
+    # Scope first, window second: the two are separate questions, and the overdue count below
+    # deliberately answers the first one only.
+    scope_filters = [Violation.camera_id.in_(camera_ids)]
     # A zone-confined account counts its own zone, not the plant around it.
     if requires_zone(user.role) and (user.zone or "").strip():
-        filters.append(Violation.zone == user.zone.strip())
+        scope_filters.append(Violation.zone == user.zone.strip())
+    filters = [*scope_filters, Violation.timestamp >= start, Violation.timestamp <= now]
     total = (await db.execute(select(func.count(Violation.id)).where(*filters))).scalar_one()
     open_count = (
         await db.execute(
             select(func.count(Violation.id)).where(*filters, Violation.resolved_at.is_(None))
+        )
+    ).scalar_one()
+    # Overdue is not a window question. An event that fell due at 03:10 is still owed at 15:00,
+    # whether the screen is showing 24 hours or 7 days, and a count that reset with the range
+    # would tell a supervisor the plant was clear at midnight. This is the one number on the
+    # dashboard that ignores the selected period, and the console says so on the card.
+    overdue_count = (
+        await db.execute(
+            select(func.count(Violation.id)).where(
+                *scope_filters,
+                Violation.resolved_at.is_(None),
+                Violation.due_at.is_not(None),
+                Violation.due_at < now,
+            )
         )
     ).scalar_one()
     breakdown = (
@@ -100,6 +113,7 @@ async def dashboard(
         "total_events": total,
         "open_events": open_count,
         "resolved_events": total - open_count,
+        "overdue_events": overdue_count,
         "total_cameras": len(camera_ids),
         "running_cameras": len(live),
         "sites": (

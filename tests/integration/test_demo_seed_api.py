@@ -114,8 +114,12 @@ async def test_the_csv_export_says_what_the_rows_are(test_client, seeded):
     assert response.status_code == 200
     text = response.text
     header = text.splitlines()[0]
+    # The closure columns are here on purpose: a sheet that says "resolved" with no name and
+    # no action is the record the lifecycle exists to stop being possible.
     assert header == (
-        "id,camera_id,violation_type,zone,confidence,timestamp,resolved_at,frame_path"
+        "id,camera_id,violation_type,zone,confidence,timestamp,severity,status,due_at,overdue,"
+        "acknowledged_at,acknowledged_by,owner,responsible_role,escalated_at,escalated_to_role,"
+        "resolved_at,closed_by,action_taken,closure_evidence,frame_path"
     )
     assert "demo_" in text
 

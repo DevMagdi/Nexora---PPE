@@ -15,8 +15,17 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+from app.core.violation_lifecycle import (
+    DEFAULT_SEVERITY,
+    SEVERITIES,
+    STARTING_ROLE,
+    due_at_for,
+    severity_for,
+)
 
 
 def utc_now() -> datetime:
@@ -260,7 +269,24 @@ class CameraZone(Base):
 
 
 class Violation(Base):
+    """One violation, from the frame that proves it to the person who closed it.
+
+    The detection and alert paths write the first five columns and nothing else. Everything
+    from ``severity`` down is the closure lifecycle (``app/core/violation_lifecycle.py``):
+    what the site owes this event, who owes it, and what they did about it. The two halves
+    meet at ``timestamp`` and never write each other's fields.
+    """
+
     __tablename__ = "violations"
+    __table_args__ = (
+        CheckConstraint(
+            "severity IN ('" + "', '".join(SEVERITIES) + "')",
+            name="ck_violations_severity",
+        ),
+        # The overdue sweep asks "past due, not closed, not already escalated" every few
+        # minutes for the life of the installation.
+        Index("ix_violations_due_at", "due_at"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     camera_id: Mapped[int] = mapped_column(
@@ -276,6 +302,40 @@ class Violation(Base):
     frame_path: Mapped[str | None] = mapped_column(String(500), nullable=True, index=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
+    # --- the closure lifecycle -----------------------------------------------------------
+    # How serious the rule is, decided when the violation happened and kept: a site that
+    # later changes its severity table must not silently move the due time of an incident
+    # that is already three hours old.
+    severity: Mapped[str] = mapped_column(
+        String(16), default=DEFAULT_SEVERITY, server_default=DEFAULT_SEVERITY, nullable=False
+    )
+    # When the site owed this violation closed. NULL only on a row written before this
+    # column existed and never backfilled; every reader derives it from severity and
+    # timestamp in that case rather than treating it as "never due".
+    due_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Plain integers rather than foreign keys, like every other "who did it" column in this
+    # schema (audit_logs keeps the FK, retention_settings.updated_by does not): the record of
+    # who acted must survive an account being re-created, and accounts here are deactivated,
+    # never deleted.
+    acknowledged_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The person who owns it now. Set when somebody acknowledges or closes it; cleared when
+    # the sweep moves it to the next role, because ownership that moved is not shared.
+    owner_user_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    # The role whose queue holds it, which is what the escalation moves. Kept separate from
+    # the owner: a queue can belong to a role while the named person changes shift.
+    responsible_role: Mapped[str] = mapped_column(
+        String(20), default=STARTING_ROLE, server_default=STARTING_ROLE, nullable=False
+    )
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    escalated_to_role: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    closed_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # What was done, in the closer's own words, and what they checked to know it was done.
+    # The action is required by the route; the evidence is offered, because a supervisor on a
+    # phone at the far end of a plant may only have the sentence.
+    action_taken: Mapped[str | None] = mapped_column(Text, nullable=True)
+    closure_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     camera: Mapped[Camera] = relationship("Camera", back_populates="violations")
     alert_logs: Mapped[list[AlertLog]] = relationship(
         "AlertLog",
@@ -283,6 +343,24 @@ class Violation(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+
+
+@event.listens_for(Violation, "before_insert")
+def _violation_is_born_with_a_due_time(mapper, connection, target: Violation) -> None:  # noqa: ANN001
+    """Fill the lifecycle columns of a new violation, whoever inserted it.
+
+    This is an insert-time listener rather than a line in the writer because there are three
+    writers - the alert repository, the demo seed and the suite - and the detection path must
+    not be edited to gain a due time. A violation written by any of them is born with the
+    severity of its rule, the due time that severity implies, and the bottom of the site's
+    chain as its owner; nothing downstream has to remember to set them.
+    """
+    if not target.severity:
+        target.severity = severity_for(target.violation_type)
+    if target.due_at is None:
+        target.due_at = due_at_for(target.severity, target.timestamp or utc_now())
+    if not target.responsible_role:
+        target.responsible_role = STARTING_ROLE
 
 
 class AlertLog(Base):

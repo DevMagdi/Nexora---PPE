@@ -197,6 +197,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     app.state.retention_task = asyncio.create_task(sweep_loop(), name="retention-sweep")
 
+    # The overdue sweep sends nothing and deletes nothing: it moves a violation nobody dealt
+    # with one role up the site's chain, so a passed due time changes who owns the row instead
+    # of only changing its colour on a screen.
+    from app.escalation_job import sweep_loop as escalation_loop
+
+    app.state.escalation_task = asyncio.create_task(escalation_loop(), name="violation-escalation")
+
     yield
 
     logger.info("Shutting down retention sweep...")
@@ -205,6 +212,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         retention_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await retention_task
+
+    logger.info("Shutting down the violation escalation sweep...")
+    escalation_task = getattr(app.state, "escalation_task", None)
+    if escalation_task is not None:
+        escalation_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await escalation_task
 
     logger.info("Shutting down camera manager...")
     await app.state.camera_manager.stop()

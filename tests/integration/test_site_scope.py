@@ -129,12 +129,16 @@ async def test_scoped_supervisor_cannot_resolve_another_site_violation(
     headers = await _bearer(db_session, supervisor)
 
     own = await test_client.post(
-        f"/api/v1/violations/{two_sites['violation_a'].id}/resolve", headers=headers
+        f"/api/v1/violations/{two_sites['violation_a'].id}/resolve",
+        json={"action": "تم إبلاغ المشرف وارتدى العامل الخوذة"},
+        headers=headers,
     )
     assert own.status_code == 200
 
     foreign = await test_client.post(
-        f"/api/v1/violations/{two_sites['violation_b'].id}/resolve", headers=headers
+        f"/api/v1/violations/{two_sites['violation_b'].id}/resolve",
+        json={"action": "تم إبلاغ المشرف وارتدى العامل الخوذة"},
+        headers=headers,
     )
     assert foreign.status_code == 404
     assert foreign.json()["detail"] == "Violation not found"
@@ -349,7 +353,11 @@ async def test_a_zone_confined_account_reads_only_its_own_zone(test_client, db_s
     assert foreign.json()["detail"] == "Violation not found"
 
     # Resolving is the same read path with a write on the end of it.
-    resolve = await test_client.post(f"/api/v1/violations/{other_zone.id}/resolve", headers=headers)
+    resolve = await test_client.post(
+        f"/api/v1/violations/{other_zone.id}/resolve",
+        json={"action": "تم إبلاغ المشرف"},
+        headers=headers,
+    )
     assert resolve.status_code == 404
 
     dashboard = await test_client.get("/api/v1/dashboard?range=24h", headers=headers)

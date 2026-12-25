@@ -120,7 +120,10 @@ async def test_uploaded_video_runs_once_through_evidence_alert_database_and_api(
         summary = await test_client.get("/api/v1/dashboard", params={"range": "24h"})
         assert summary.json()["total_events"] == 1
         assert summary.json()["open_events"] == 1
-        response = await test_client.post(f"/api/v1/violations/{event.id}/resolve")
+        response = await test_client.post(
+            f"/api/v1/violations/{event.id}/resolve",
+            json={"action": "تم إبلاغ المشرف وارتدى العامل الخوذة"},
+        )
         assert response.status_code == 200 and response.json()["is_resolved"]
     finally:
         manager.unsubscribe(camera_id, queue)

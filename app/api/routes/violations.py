@@ -7,7 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -21,12 +21,31 @@ from app.core.auth import require_capability
 from app.core.config import settings
 from app.core.ppe import PPE_CLASSES
 from app.core.rate_limit import enforce_heavy_limit, get_client_ip
+from app.core.roles import ROLE_LABELS, ROLES, level
+from app.core.violation_lifecycle import (
+    STARTING_ROLE,
+    due_at_for,
+    is_overdue,
+    may_close,
+    minutes_overdue,
+    severity_for,
+    status_of,
+)
 from app.db.audit import add_audit_event, hash_identifier, record_read_event
 from app.db.models import Camera, User, Violation, utc_now
 from app.db.session import get_db
-from app.schemas.violation import ViolationListResponse, ViolationResponse
+from app.schemas.violation import (
+    ViolationCloseRequest,
+    ViolationListResponse,
+    ViolationQueueResponse,
+    ViolationResponse,
+)
 
 router = APIRouter(prefix="/violations", tags=["violations"])
+
+# How many examples a supervisor's screen gets beside each exact count. The counts are the
+# answer; the lists are the first page of it.
+QUEUE_LIST_LIMIT = 50
 
 
 def _to_naive_utc(dt: datetime | None) -> datetime | None:
@@ -37,8 +56,50 @@ def _to_naive_utc(dt: datetime | None) -> datetime | None:
     return dt
 
 
-def _to_response(v: Violation) -> ViolationResponse:
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def _lifecycle_state(v: Violation) -> dict:
+    """The violation's lifecycle, as one object, for the before/after halves of an audit row."""
+    return {
+        "status": status_of(v.acknowledged_at, v.resolved_at),
+        "severity": v.severity,
+        "due_at": _iso(v.due_at),
+        "acknowledged_at": _iso(v.acknowledged_at),
+        "acknowledged_by": v.acknowledged_by,
+        "owner_user_id": v.owner_user_id,
+        "responsible_role": v.responsible_role,
+        "escalated_at": _iso(v.escalated_at),
+        "escalated_to_role": v.escalated_to_role,
+        "resolved_at": _iso(v.resolved_at),
+        "closed_by": v.closed_by,
+        "action_taken": v.action_taken,
+        "closure_evidence": v.closure_evidence,
+    }
+
+
+def _effective_due_at(v: Violation) -> datetime | None:
+    """The due time, derived when the row does not carry one.
+
+    A row written before the column existed, or by a path that bypassed the ORM, still has a
+    due time: it is the one its severity implies. Answering None would make it look like a
+    violation nobody ever had to close.
+    """
+    if v.due_at is not None:
+        return v.due_at
+    severity = v.severity or severity_for(v.violation_type)
+    return due_at_for(severity, v.timestamp)
+
+
+def _to_response(
+    v: Violation, names: dict[int, str] | None = None, *, now: datetime | None = None
+) -> ViolationResponse:
+    names = names or {}
+    moment = now or utc_now()
+    due_at = _effective_due_at(v)
     frame_url = f"/frames/{v.frame_path}" if v.frame_path else None
+    responsible_role = v.responsible_role or STARTING_ROLE
     return ViolationResponse(
         id=v.id,
         camera_id=v.camera_id,
@@ -50,7 +111,46 @@ def _to_response(v: Violation) -> ViolationResponse:
         is_resolved=v.resolved_at is not None,
         frame_path=v.frame_path,
         frame_url=frame_url,
+        status=status_of(v.acknowledged_at, v.resolved_at),
+        severity=v.severity or severity_for(v.violation_type),
+        due_at=due_at,
+        is_overdue=is_overdue(due_at, v.resolved_at, moment),
+        minutes_overdue=minutes_overdue(due_at, moment),
+        acknowledged_at=v.acknowledged_at,
+        acknowledged_by=v.acknowledged_by,
+        acknowledged_by_name=names.get(v.acknowledged_by) if v.acknowledged_by else None,
+        owner_user_id=v.owner_user_id,
+        owner_name=names.get(v.owner_user_id) if v.owner_user_id else None,
+        responsible_role=responsible_role,
+        responsible_role_label=ROLE_LABELS.get(responsible_role),
+        escalated_at=v.escalated_at,
+        escalated_to_role=v.escalated_to_role,
+        escalated_to_role_label=(
+            ROLE_LABELS.get(v.escalated_to_role) if v.escalated_to_role else None
+        ),
+        closed_by=v.closed_by,
+        closed_by_name=names.get(v.closed_by) if v.closed_by else None,
+        action_taken=v.action_taken,
+        closure_evidence=v.closure_evidence,
     )
+
+
+async def _names_for(db: AsyncSession, violations: list[Violation]) -> dict[int, str]:
+    """The account names behind the ids on these rows, in one query.
+
+    A closure has to name the person who did it, and an id is not a name to the safety manager
+    reading the record. One query for the page, not one per row.
+    """
+    ids = {
+        value
+        for v in violations
+        for value in (v.acknowledged_by, v.owner_user_id, v.closed_by)
+        if value
+    }
+    if not ids:
+        return {}
+    rows = (await db.execute(select(User.id, User.username).where(User.id.in_(ids)))).all()
+    return {row[0]: row[1] for row in rows}
 
 
 def _apply_filters(q, camera_id, violation_type, from_dt, to_dt, site_id=None, event_status="all"):
@@ -106,12 +206,82 @@ async def list_violations(
     count_q = select(func.count()).select_from(q.subquery())
     total = (await db.execute(count_q)).scalar_one()
     q = q.offset((page - 1) * page_size).limit(page_size)
-    items = (await db.execute(q)).scalars().all()
+    items = list((await db.execute(q)).scalars().all())
+    names = await _names_for(db, items)
+    moment = utc_now()
     return ViolationListResponse(
         total=total,
         page=page,
         page_size=page_size,
-        items=[_to_response(v) for v in items],
+        items=[_to_response(v, names, now=moment) for v in items],
+    )
+
+
+@router.get("/queue", response_model=ViolationQueueResponse)
+async def violation_queue(
+    site_id: int | None = Query(None, gt=0),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_capability("view_violations")),
+):
+    """The supervisor's own list: what is open, what is late, and what is theirs to close.
+
+    Three questions, three answers, all from the same scope as the violations list. "Waiting on
+    me" is not "assigned to me": it is everything whose current owner role this account can
+    close - their own queue plus everything below them - because a supervisor who can close an
+    unowned open event is the person it is waiting on, whether or not anybody pressed assign.
+    """
+    now = utc_now()
+    base = select(Violation).join(Camera, Camera.id == Violation.camera_id)
+    base = base.where(Violation.resolved_at.is_(None))
+    base = apply_site_scope(base, user)
+    base = apply_portfolio_scope(base, user, Camera.site_id)
+    base = apply_zone_scope(base, user, Violation.zone)
+    if site_id is not None:
+        base = base.where(Camera.site_id == site_id)
+
+    overdue_filter = and_(Violation.due_at.is_not(None), Violation.due_at < now)
+    # The roles whose queue this account may close, worked out from the same level table the
+    # closure itself is checked against: the screen must not offer a row the route refuses.
+    closeable = [role for role in ROLES if level(role) <= level(user.role)]
+    mine = or_(
+        Violation.owner_user_id == user.id,
+        and_(Violation.owner_user_id.is_(None), Violation.responsible_role.in_(closeable)),
+    )
+
+    async def count(*filters) -> int:
+        # The subquery carries the scope and the extra filters, so every count answers over
+        # exactly the rows this account may see.
+        return (
+            await db.execute(select(func.count()).select_from(base.where(*filters).subquery()))
+        ).scalar_one()
+
+    counts = {
+        "open": await count(),
+        "overdue": await count(overdue_filter),
+        "unacknowledged": await count(Violation.acknowledged_at.is_(None)),
+        "escalated": await count(Violation.escalated_at.is_not(None)),
+        "waiting_on_me": await count(mine),
+    }
+
+    def page(*filters):
+        return (
+            base.where(*filters)
+            # A row with no due time sorts last rather than first: it is a record from before
+            # this column existed, not the most urgent thing on the screen.
+            .order_by(Violation.due_at.is_(None), Violation.due_at.asc(), Violation.timestamp.asc())
+            .limit(QUEUE_LIST_LIMIT)
+        )
+
+    overdue_rows = list((await db.execute(page(overdue_filter))).scalars().all())
+    mine_rows = list((await db.execute(page(mine))).scalars().all())
+    open_rows = list((await db.execute(page())).scalars().all())
+    names = await _names_for(db, [*overdue_rows, *mine_rows, *open_rows])
+    return ViolationQueueResponse(
+        now=now,
+        counts=counts,
+        overdue=[_to_response(v, names, now=now) for v in overdue_rows],
+        waiting_on_me=[_to_response(v, names, now=now) for v in mine_rows],
+        open=[_to_response(v, names, now=now) for v in open_rows],
     )
 
 
@@ -144,10 +314,15 @@ async def export_violations(
             ),
         )
     await enforce_heavy_limit("violations.export", user.id, limit=10)
-    violations = (await db.execute(q)).scalars().all()
+    violations = list((await db.execute(q)).scalars().all())
+    names = await _names_for(db, violations)
+    moment = utc_now()
 
     output = io.StringIO()
     writer = csv.writer(output)
+    # The closure columns are in the export because the export is the copy that leaves the
+    # building: a sheet that says "resolved" with no name and no action is the record this
+    # whole lifecycle exists to stop being possible.
     writer.writerow(
         [
             "id",
@@ -156,11 +331,25 @@ async def export_violations(
             "zone",
             "confidence",
             "timestamp",
+            "severity",
+            "status",
+            "due_at",
+            "overdue",
+            "acknowledged_at",
+            "acknowledged_by",
+            "owner",
+            "responsible_role",
+            "escalated_at",
+            "escalated_to_role",
             "resolved_at",
+            "closed_by",
+            "action_taken",
+            "closure_evidence",
             "frame_path",
         ]
     )
     for violation in violations:
+        due_at = _effective_due_at(violation)
         writer.writerow(
             [
                 violation.id,
@@ -169,7 +358,26 @@ async def export_violations(
                 _spreadsheet_safe(violation.zone or ""),
                 violation.confidence,
                 violation.timestamp,
+                violation.severity or severity_for(violation.violation_type),
+                status_of(violation.acknowledged_at, violation.resolved_at),
+                due_at,
+                "yes" if is_overdue(due_at, violation.resolved_at, moment) else "no",
+                violation.acknowledged_at,
+                _spreadsheet_safe(
+                    names.get(violation.acknowledged_by, "") if violation.acknowledged_by else ""
+                ),
+                _spreadsheet_safe(
+                    names.get(violation.owner_user_id, "") if violation.owner_user_id else ""
+                ),
+                violation.responsible_role or STARTING_ROLE,
+                violation.escalated_at,
+                violation.escalated_to_role or "",
                 violation.resolved_at,
+                _spreadsheet_safe(
+                    names.get(violation.closed_by, "") if violation.closed_by else ""
+                ),
+                _spreadsheet_safe(violation.action_taken or ""),
+                _spreadsheet_safe(violation.closure_evidence or ""),
                 _spreadsheet_safe(violation.frame_path or ""),
             ]
         )
@@ -225,28 +433,118 @@ async def get_violation(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("view_violations")),
 ):
-    return _to_response(await _get_scoped_violation(violation_id, db, user))
+    violation = await _get_scoped_violation(violation_id, db, user)
+    return _to_response(violation, await _names_for(db, [violation]))
 
 
-@router.post("/{violation_id}/resolve", response_model=ViolationResponse)
-async def resolve_violation(
+@router.post("/{violation_id}/acknowledge", response_model=ViolationResponse)
+async def acknowledge_violation(
     violation_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("resolve_violations")),
 ):
+    """Somebody has seen it and is taking it. The clock does not stop; the owner becomes a name.
+
+    Acknowledging claims the violation: the account becomes its owner and its role's queue
+    holds it. A second account acknowledging the same row is refused rather than overwriting
+    the first, because "when it was acknowledged" is a fact about the record, not a latest-write
+    field.
+    """
     violation = await _get_scoped_violation(violation_id, db, user)
-    if violation.resolved_at is None:
-        violation.resolved_at = utc_now()
-        await add_audit_event(
-            db,
-            "violation.resolved",
-            actor_user_id=user.id,
-            target_type="violation",
-            target_id=violation.id,
-            ip_hash=hash_identifier(get_client_ip(request)),
-            details={"camera_id": violation.camera_id},
+    if violation.resolved_at is not None:
+        raise HTTPException(status_code=409, detail="This violation is already closed")
+    if not may_close(user.role, violation.responsible_role):
+        raise HTTPException(status_code=403, detail=_ownership_refusal(violation))
+    if violation.acknowledged_at is not None:
+        if violation.acknowledged_by == user.id:
+            return _to_response(violation, await _names_for(db, [violation]))
+        raise HTTPException(
+            status_code=409,
+            detail="Another account has already acknowledged this violation",
         )
-        await db.commit()
-        await db.refresh(violation)
-    return _to_response(violation)
+
+    before = _lifecycle_state(violation)
+    violation.acknowledged_at = utc_now()
+    violation.acknowledged_by = user.id
+    violation.owner_user_id = user.id
+    await add_audit_event(
+        db,
+        "violation.acknowledged",
+        actor_user_id=user.id,
+        target_type="violation",
+        target_id=violation.id,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={
+            "camera_id": violation.camera_id,
+            "before": before,
+            "after": _lifecycle_state(violation),
+        },
+    )
+    await db.commit()
+    await db.refresh(violation)
+    return _to_response(violation, await _names_for(db, [violation]))
+
+
+def _ownership_refusal(violation: Violation) -> str:
+    role = violation.responsible_role or STARTING_ROLE
+    label = ROLE_LABELS.get(role, role)
+    return (
+        f"This violation is with {label} ({role}) since it passed its due time; "
+        "closing or acknowledging it is theirs"
+    )
+
+
+@router.post("/{violation_id}/close", response_model=ViolationResponse)
+@router.post("/{violation_id}/resolve", response_model=ViolationResponse)
+async def close_violation(
+    violation_id: int,
+    payload: ViolationCloseRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_capability("resolve_violations")),
+):
+    """Close a violation: a named actor, what was done, and optionally what was checked.
+
+    ``/resolve`` is the same operation under its old name, kept because an installed console
+    and an existing integration call it. It is not a way around the rule: both paths require
+    the action, and both refuse an account the violation no longer belongs to.
+    """
+    violation = await _get_scoped_violation(violation_id, db, user)
+    if violation.resolved_at is not None:
+        # Idempotent on purpose: a retried request, or two supervisors pressing at once, must
+        # not move the moment the incident was closed or rewrite what the first one said.
+        return _to_response(violation, await _names_for(db, [violation]))
+    if not may_close(user.role, violation.responsible_role):
+        raise HTTPException(status_code=403, detail=_ownership_refusal(violation))
+
+    before = _lifecycle_state(violation)
+    moment = utc_now()
+    if violation.acknowledged_at is None:
+        # Closing without acknowledging is allowed - the person who fixed it may be the person
+        # closing it - and it is written down as one step rather than two.
+        violation.acknowledged_at = moment
+        violation.acknowledged_by = user.id
+    if violation.owner_user_id is None:
+        violation.owner_user_id = user.id
+    violation.closed_by = user.id
+    violation.resolved_at = moment
+    violation.action_taken = payload.action
+    violation.closure_evidence = payload.evidence
+    await add_audit_event(
+        db,
+        "violation.closed",
+        actor_user_id=user.id,
+        target_type="violation",
+        target_id=violation.id,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        details={
+            "camera_id": violation.camera_id,
+            "reason": payload.reason,
+            "before": before,
+            "after": _lifecycle_state(violation),
+        },
+    )
+    await db.commit()
+    await db.refresh(violation)
+    return _to_response(violation, await _names_for(db, [violation]))

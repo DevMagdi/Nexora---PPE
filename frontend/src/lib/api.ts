@@ -23,8 +23,10 @@ import type {
   VestColour,
   CameraZone,
   ZoneWindowInput,
+  ViolationClosePayload,
   ViolationFilters,
   ViolationListResponse,
+  ViolationQueue,
 } from "@/types"
 
 export const api = axios.create({ baseURL: "/api/v1", timeout: 30_000, withCredentials: true })
@@ -211,8 +213,18 @@ export async function getDashboard(range: RangeKey, siteId?: number): Promise<Da
 export async function getViolations(params: ViolationFilters): Promise<ViolationListResponse> {
   return (await api.get("/violations", { params })).data
 }
-export async function resolveViolation(id: number): Promise<Violation> {
-  return (await api.post(`/violations/${id}/resolve`)).data
+export async function acknowledgeViolation(id: number): Promise<Violation> {
+  return (await api.post(`/violations/${id}/acknowledge`)).data
+}
+/** Closing requires the action: the server refuses a closure that does not say what was done. */
+export async function closeViolation(
+  id: number,
+  payload: ViolationClosePayload,
+): Promise<Violation> {
+  return (await api.post(`/violations/${id}/close`, payload)).data
+}
+export async function getViolationQueue(siteId?: number): Promise<ViolationQueue> {
+  return (await api.get("/violations/queue", { params: { site_id: siteId } })).data
 }
 export async function downloadViolationsCsv(params: ViolationFilters): Promise<void> {
   const { data } = await api.get<Blob>("/violations/export", { params, responseType: "blob" })

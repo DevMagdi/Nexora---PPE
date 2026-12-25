@@ -1,5 +1,6 @@
 import { useState } from "react"
 import {
+  AlarmClock,
   ArrowUpLeft,
   Cctv,
   Factory,
@@ -52,7 +53,8 @@ export default function Overview({
   canViewRecord,
   pendingId,
   onNavigate,
-  onResolve,
+  onAcknowledge,
+  onClose,
   onEvidence,
 }: {
   data?: DashboardData
@@ -68,7 +70,8 @@ export default function Overview({
   canViewRecord: boolean
   pendingId?: number
   onNavigate: (tab: TabKey) => void
-  onResolve: (id: number) => void
+  onAcknowledge: (id: number) => void
+  onClose: (event: Violation) => void
   onEvidence: (event: Violation) => void
 }) {
   const [today] = useState(() => new Date().toISOString())
@@ -127,6 +130,15 @@ export default function Overview({
       icon: TriangleAlert,
       alert: true,
     },
+    {
+      label: "متأخرة عن موعدها",
+      value: data.overdue_events,
+      // The one card that is not about the selected period: an event that fell due at 03:10
+      // is still owed now, and a count that reset with the range would read as a clear plant.
+      note: "تجاوزت موعدها ولم تُغلق · لا تتغير مع الفترة",
+      icon: AlarmClock,
+      alert: true,
+    },
     { label: "المصانع والمواقع", value: data.sites, note: "ضمن نطاق العرض المحدد", icon: Factory },
   ]
   return (
@@ -178,7 +190,7 @@ export default function Overview({
         </div>
       </section>
       <section
-        className="grid grid-cols-2 gap-5 xl:grid-cols-4 sm:gap-7"
+        className="grid grid-cols-2 gap-5 xl:grid-cols-5 sm:gap-7"
         aria-label="مؤشرات التشغيل"
       >
         {cards.map((item) => (
@@ -363,7 +375,8 @@ export default function Overview({
             cameras={cameras}
             canOperate={canOperate}
             pendingId={pendingId}
-            onResolve={onResolve}
+            onAcknowledge={onAcknowledge}
+            onClose={onClose}
             onEvidence={onEvidence}
           />
         )}

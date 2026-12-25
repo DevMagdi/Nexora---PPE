@@ -1,0 +1,460 @@
+"""A violation after the alert: owned, due, closed by a name, escalated once.
+
+The five tests the product promises are here by name, and each one fails without the code it
+belongs to:
+
+* closing without an action is refused,
+* closing by an account that may not close is refused,
+* a violation past its due time escalates exactly once,
+* the dashboard counts overdue separately,
+* the audit row names the actor and both states.
+
+The rest are the neighbours of those promises: a closed row is never escalated, an
+acknowledgement claims ownership, and after an escalation the role it moved to is the one that
+can close it.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+from sqlalchemy import select
+
+from app.core.auth import hash_password
+from app.db.models import AuditLog, Camera, Site, User, Violation, utc_now
+from app.escalation_job import escalate_once
+from tests.support import auth_headers
+
+
+async def _site(db, name: str = "مصنع الصلب") -> Site:
+    site = Site(name=name, kind="factory", location="المنطقة الصناعية")
+    db.add(site)
+    await db.commit()
+    await db.refresh(site)
+    return site
+
+
+async def _camera(db, site: Site, name: str = "CAM-01") -> Camera:
+    camera = Camera(
+        name=name,
+        source_type="rtsp",
+        source_uri="rtsp://192.168.10.20/live",
+        site_id=site.id,
+        enabled_classes=["helmet", "vest"],
+    )
+    db.add(camera)
+    await db.commit()
+    await db.refresh(camera)
+    return camera
+
+
+async def _account(
+    db, name: str, role: str, site_id: int | None = None, zone: str | None = None
+) -> User:
+    user = User(
+        username=name,
+        role=role,
+        site_id=site_id,
+        zone=zone,
+        password_hash=hash_password("StrongPass!2026-Local"),
+        is_active=True,
+        must_change_password=False,
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    return user
+
+
+async def _violation(
+    db,
+    camera: Camera,
+    *,
+    minutes_ago: int = 5,
+    violation_type: str = "NO-Hardhat",
+    zone: str | None = None,
+) -> Violation:
+    row = Violation(
+        camera_id=camera.id,
+        violation_type=violation_type,
+        zone=zone,
+        confidence=0.9,
+        timestamp=utc_now() - timedelta(minutes=minutes_ago),
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return row
+
+
+# --- 1. no closure without an action -----------------------------------------------------
+
+
+async def test_closing_without_an_action_is_refused(test_client, db_session):
+    site = await _site(db_session)
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+    supervisor = await _account(db_session, "sup-no-action", "site_supervisor", site.id)
+    headers = await auth_headers(db_session, supervisor)
+
+    for body in ({}, {"action": ""}, {"action": "   "}, {"action": "ab"}):
+        response = await test_client.post(
+            f"/api/v1/violations/{violation.id}/close", json=body, headers=headers
+        )
+        assert response.status_code == 422, (body, response.text)
+
+    # The refusal is a refusal: nothing was written, and the record still says open.
+    await db_session.refresh(violation)
+    assert violation.resolved_at is None
+    assert violation.closed_by is None
+    assert violation.action_taken is None
+    audit = (
+        (await db_session.execute(select(AuditLog).where(AuditLog.action == "violation.closed")))
+        .scalars()
+        .all()
+    )
+    assert audit == []
+
+
+async def test_the_legacy_resolve_route_obeys_the_same_rule(test_client, db_session):
+    """An installed console still calls /resolve; it is the same closure, not a way around it."""
+    site = await _site(db_session, "مصنع الألمنيوم")
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+    supervisor = await _account(db_session, "sup-legacy", "site_supervisor", site.id)
+    headers = await auth_headers(db_session, supervisor)
+
+    refused = await test_client.post(f"/api/v1/violations/{violation.id}/resolve", headers=headers)
+    assert refused.status_code == 422
+
+    closed = await test_client.post(
+        f"/api/v1/violations/{violation.id}/resolve",
+        json={"action": "أبلغ المشرف العامل وارتدى الخوذة"},
+        headers=headers,
+    )
+    assert closed.status_code == 200
+    body = closed.json()
+    assert body["status"] == "closed"
+    assert body["closed_by"] == supervisor.id
+    assert body["closed_by_name"] == "sup-legacy"
+    assert body["action_taken"] == "أبلغ المشرف العامل وارتدى الخوذة"
+
+
+# --- 2. no closure by an account that may not close --------------------------------------
+
+
+async def test_closing_by_an_account_that_may_not_close_is_refused(test_client, db_session):
+    site = await _site(db_session, "مصنع الغزل")
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+
+    for index, role in enumerate(("viewer", "auditor", "contractor_user")):
+        account = await _account(db_session, f"{role}-{index}", role, site.id)
+        headers = await auth_headers(db_session, account)
+        response = await test_client.post(
+            f"/api/v1/violations/{violation.id}/close",
+            json={"action": "أغلقتها بلا صلاحية"},
+            headers=headers,
+        )
+        assert response.status_code == 403, (role, response.text)
+
+    await db_session.refresh(violation)
+    assert violation.resolved_at is None
+    assert violation.action_taken is None
+
+
+async def test_after_an_escalation_only_the_role_it_moved_to_can_close(test_client, db_session):
+    site = await _site(db_session, "مصنع الدرفلة")
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera, minutes_ago=45)
+    violation_id = violation.id
+    supervisor = await _account(db_session, "sup-moved", "site_supervisor", site.id)
+    manager = await _account(db_session, "hse-moved", "hse_manager", site.id)
+    supervisor_headers = await auth_headers(db_session, supervisor)
+    manager_headers = await auth_headers(db_session, manager)
+
+    assert await escalate_once(db_session) != []
+    # The sweep writes with a conditional UPDATE, which does not touch an object this session
+    # already holds; a real request opens its own session and reads the row fresh.
+    db_session.expire_all()
+
+    refused = await test_client.post(
+        f"/api/v1/violations/{violation_id}/close",
+        json={"action": "حاولت الإغلاق بعد التصعيد"},
+        headers=supervisor_headers,
+    )
+    assert refused.status_code == 403
+    assert "hse_officer" in refused.json()["detail"]
+
+    accepted = await test_client.post(
+        f"/api/v1/violations/{violation_id}/close",
+        json={"action": "أوقف العمل في المنطقة وأعاد تدريب العامل"},
+        headers=manager_headers,
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["status"] == "closed"
+
+
+# --- 3. one escalation, not a loop --------------------------------------------------------
+
+
+async def test_a_violation_past_its_due_time_escalates_exactly_once(db_session):
+    site = await _site(db_session, "مصنع الحديد")
+    camera = await _camera(db_session, site)
+    # A bare head falls due in 30 minutes; this one happened 45 minutes ago.
+    violation = await _violation(db_session, camera, minutes_ago=45)
+    assert violation.severity == "critical"
+    assert violation.due_at is not None
+    assert violation.responsible_role == "site_supervisor"
+
+    first = await escalate_once(db_session)
+    assert [item["violation_id"] for item in first] == [violation.id]
+    assert first[0]["from_role"] == "site_supervisor"
+    assert first[0]["to_role"] == "hse_officer"
+
+    await db_session.refresh(violation)
+    assert violation.escalated_at is not None
+    assert violation.escalated_to_role == "hse_officer"
+    assert violation.responsible_role == "hse_officer"
+
+    # Second pass, and a third: nothing left to move.
+    assert await escalate_once(db_session) == []
+    assert await escalate_once(db_session) == []
+    await db_session.refresh(violation)
+    escalations = (
+        (
+            await db_session.execute(
+                select(AuditLog).where(
+                    AuditLog.action == "violation.escalated",
+                    AuditLog.target_id == str(violation.id),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(escalations) == 1
+    details = escalations[0].details
+    assert escalations[0].actor_user_id is None  # the sweep is machinery, not a person
+    assert details["before"]["responsible_role"] == "site_supervisor"
+    assert details["after"]["responsible_role"] == "hse_officer"
+    assert details["after"]["escalated_to_role"] == "hse_officer"
+    assert details["minutes_overdue"] >= 15
+
+
+async def test_a_violation_that_is_not_yet_due_is_not_escalated(db_session):
+    site = await _site(db_session, "مصنع الأسمنت")
+    camera = await _camera(db_session, site)
+    # A vest violation is due in two hours and happened ten minutes ago.
+    violation = await _violation(db_session, camera, minutes_ago=10, violation_type="NO-Safety Vest")
+    assert violation.severity == "high"
+    assert await escalate_once(db_session) == []
+    await db_session.refresh(violation)
+    assert violation.escalated_at is None
+    assert violation.responsible_role == "site_supervisor"
+
+
+async def test_a_closed_violation_is_never_escalated(db_session):
+    site = await _site(db_session, "مصنع الورق")
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera, minutes_ago=600)
+    violation.resolved_at = utc_now()
+    violation.closed_by = 1
+    violation.action_taken = "أُغلق قبل التصعيد"
+    await db_session.commit()
+
+    assert await escalate_once(db_session) == []
+    await db_session.refresh(violation)
+    assert violation.escalated_at is None
+
+
+# --- 4. the dashboard counts overdue separately ------------------------------------------
+
+
+async def test_the_dashboard_counts_overdue_separately(test_client, db_session):
+    site = await _site(db_session, "مصنع السيراميك")
+    camera = await _camera(db_session, site)
+    overdue = await _violation(db_session, camera, minutes_ago=45)
+    pending = await _violation(db_session, camera, minutes_ago=5, violation_type="NO-Gloves")
+    closed = await _violation(db_session, camera, minutes_ago=45, violation_type="NO-Goggles")
+    closed.resolved_at = utc_now()
+    await db_session.commit()
+
+    response = await test_client.get("/api/v1/dashboard", params={"range": "24h"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["overdue_events"] == 1
+    assert body["open_events"] == 2
+    assert body["total_events"] == 3
+
+    # The overdue count is not a window: the same event is still owed when the screen shows
+    # seven days, and an event outside the window is still counted as overdue.
+    week = (await test_client.get("/api/v1/dashboard", params={"range": "7d"})).json()
+    assert week["overdue_events"] == 1
+    await _violation(db_session, camera, minutes_ago=60 * 40, violation_type="NO-Boot")
+    week = (await test_client.get("/api/v1/dashboard", params={"range": "7d"})).json()
+    assert week["overdue_events"] == 2
+    # Still two in the 24 hour view: the forty-hour-old event is outside the window and is
+    # counted anyway, because it is still owed.
+    day = (await test_client.get("/api/v1/dashboard", params={"range": "24h"})).json()
+    assert day["overdue_events"] == 2
+    assert day["total_events"] == 3
+
+
+# --- 5. the audit row names the actor and both states ------------------------------------
+
+
+async def test_the_audit_row_names_the_actor_and_both_states(test_client, db_session):
+    site = await _site(db_session, "مصنع الزجاج")
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera, minutes_ago=20)
+    supervisor = await _account(db_session, "sup-audit", "site_supervisor", site.id)
+    headers = await auth_headers(db_session, supervisor)
+
+    acknowledged = await test_client.post(
+        f"/api/v1/violations/{violation.id}/acknowledge", headers=headers
+    )
+    assert acknowledged.status_code == 200
+    closed = await test_client.post(
+        f"/api/v1/violations/{violation.id}/close",
+        json={"action": "أوقف الخط وأحضر خوذة", "evidence": "إعادة فحص الكاميرا بعد 5 دقائق"},
+        headers=headers,
+    )
+    assert closed.status_code == 200, closed.text
+
+    rows = (
+        (
+            await db_session.execute(
+                select(AuditLog)
+                .where(
+                    AuditLog.target_type == "violation",
+                    AuditLog.target_id == str(violation.id),
+                )
+                .order_by(AuditLog.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    actions = [row.action for row in rows]
+    assert actions == ["violation.acknowledged", "violation.closed"]
+
+    acknowledgement, closure = rows
+    assert acknowledgement.actor_user_id == supervisor.id
+    assert acknowledgement.details["before"]["status"] == "open"
+    assert acknowledgement.details["after"]["status"] == "acknowledged"
+    assert acknowledgement.details["after"]["owner_user_id"] == supervisor.id
+
+    assert closure.actor_user_id == supervisor.id
+    assert closure.details["before"]["status"] == "acknowledged"
+    assert closure.details["after"]["status"] == "closed"
+    assert closure.details["after"]["closed_by"] == supervisor.id
+    assert closure.details["after"]["action_taken"] == "أوقف الخط وأحضر خوذة"
+    assert closure.details["after"]["closure_evidence"] == "إعادة فحص الكاميرا بعد 5 دقائق"
+    assert closure.ip_hash  # the request is identified, not the person's address
+
+
+async def test_the_closure_reason_is_kept_in_the_trail(test_client, db_session):
+    site = await _site(db_session, "مصنع البلاستيك")
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+    supervisor = await _account(db_session, "sup-reason", "site_supervisor", site.id)
+
+    response = await test_client.post(
+        f"/api/v1/violations/{violation.id}/close",
+        json={
+            "action": "نُقل العامل إلى منطقة مسموحة",
+            "reason": "اللقطة كانت لعامل من مقاول داخل منطقة محظورة",
+        },
+        headers=await auth_headers(db_session, supervisor),
+    )
+    assert response.status_code == 200, response.text
+    row = (
+        (
+            await db_session.execute(
+                select(AuditLog).where(
+                    AuditLog.action == "violation.closed",
+                    AuditLog.target_id == str(violation.id),
+                )
+            )
+        )
+        .scalars()
+        .one()
+    )
+    assert row.details["reason"] == "اللقطة كانت لعامل من مقاول داخل منطقة محظورة"
+
+
+# --- the neighbours ----------------------------------------------------------------------
+
+
+async def test_acknowledging_claims_ownership_and_a_second_account_is_refused(
+    test_client, db_session
+):
+    site = await _site(db_session, "مصنع المسبوكات")
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+    first = await _account(db_session, "sup-first", "site_supervisor", site.id)
+    second = await _account(db_session, "sup-second", "site_supervisor", site.id)
+
+    accepted = await test_client.post(
+        f"/api/v1/violations/{violation.id}/acknowledge",
+        headers=await auth_headers(db_session, first),
+    )
+    assert accepted.status_code == 200
+    body = accepted.json()
+    assert body["status"] == "acknowledged"
+    assert body["owner_user_id"] == first.id
+    assert body["owner_name"] == "sup-first"
+    assert body["is_resolved"] is False
+
+    # The same account asking twice is idempotent; a different one is a conflict, not a
+    # silent rewrite of when the incident was seen.
+    again = await test_client.post(
+        f"/api/v1/violations/{violation.id}/acknowledge",
+        headers=await auth_headers(db_session, first),
+    )
+    assert again.status_code == 200
+    conflict = await test_client.post(
+        f"/api/v1/violations/{violation.id}/acknowledge",
+        headers=await auth_headers(db_session, second),
+    )
+    assert conflict.status_code == 409
+
+
+async def test_the_supervisor_queue_answers_the_three_questions(test_client, db_session):
+    site = await _site(db_session, "مصنع الصفائح")
+    camera = await _camera(db_session, site)
+    overdue = await _violation(db_session, camera, minutes_ago=45)
+    pending = await _violation(db_session, camera, minutes_ago=5, violation_type="NO-Gloves")
+    done = await _violation(db_session, camera, minutes_ago=90, violation_type="NO-Goggles")
+    done.resolved_at = utc_now()
+    await db_session.commit()
+    supervisor = await _account(db_session, "sup-queue", "site_supervisor", site.id)
+    headers = await auth_headers(db_session, supervisor)
+
+    response = await test_client.get("/api/v1/violations/queue", headers=headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["counts"]["open"] == 2
+    assert body["counts"]["overdue"] == 1
+    assert body["counts"]["waiting_on_me"] == 2
+    assert body["counts"]["unacknowledged"] == 2
+    assert body["counts"]["escalated"] == 0
+    assert [item["id"] for item in body["overdue"]] == [overdue.id]
+    assert sorted(item["id"] for item in body["open"]) == sorted([overdue.id, pending.id])
+    assert all(item["is_overdue"] for item in body["overdue"])
+
+
+async def test_a_closure_after_the_due_time_does_not_escalate_it_retroactively(db_session):
+    """Closing late is allowed; the record shows it was late and nobody escalates it after."""
+    site = await _site(db_session, "مصنع الأنابيب")
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera, minutes_ago=120)
+    violation.resolved_at = utc_now()
+    violation.closed_by = 2
+    violation.action_taken = "أُغلقت متأخرًا"
+    await db_session.commit()
+
+    assert await escalate_once(db_session) == []
+    await db_session.refresh(violation)
+    assert violation.escalated_at is None

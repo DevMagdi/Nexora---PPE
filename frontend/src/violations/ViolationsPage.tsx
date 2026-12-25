@@ -16,7 +16,8 @@ export default function ViolationsPage({
   canOperate,
   canExport,
   pendingId,
-  onResolve,
+  onAcknowledge,
+  onClose,
   onEvidence,
 }: {
   from?: string
@@ -28,7 +29,8 @@ export default function ViolationsPage({
    *  promise the screen cannot keep. */
   canExport: boolean
   pendingId?: number
-  onResolve: (id: number) => void
+  onAcknowledge: (id: number) => void
+  onClose: (event: Violation) => void
   onEvidence: (event: Violation) => void
 }) {
   const [page, setPage] = useState(1)
@@ -154,7 +156,8 @@ export default function ViolationsPage({
             cameras={cameras}
             canOperate={canOperate}
             pendingId={pendingId}
-            onResolve={onResolve}
+            onAcknowledge={onAcknowledge}
+            onClose={onClose}
             onEvidence={onEvidence}
           />
           <div className="flex items-center justify-between border-t border-border px-6 py-4 text-xs text-muted-foreground">
