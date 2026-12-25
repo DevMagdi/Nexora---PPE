@@ -23,6 +23,7 @@ from sqlalchemy import select
 
 from app.core.auth import hash_password
 from app.core.config import settings
+from app.core.roles import normalise_role
 from app.db.models import Site, User, utc_now
 from app.db.secret_box import encrypt_text
 from app.db.session import AsyncSessionLocal
@@ -72,7 +73,10 @@ async def main() -> int:
             )
             return 1
         admin.password_hash = hash_password(settings.BOOTSTRAP_PASSWORD)
-        admin.role = "admin"
+        # Through the catalogue's own alias table, not a literal: "admin" is a legacy spelling
+        # the users CHECK constraint no longer accepts, and the stage that seeds a serving
+        # database died on it. The mapping lives in roles.py, so this cannot drift from it.
+        admin.role = normalise_role("admin")
         admin.site_id = None
         admin.is_active = True
         admin.must_change_password = False
@@ -87,7 +91,7 @@ async def main() -> int:
             )
             session.add(supervisor)
         supervisor.password_hash = hash_password(SUPERVISOR_PASSWORD)
-        supervisor.role = "supervisor"
+        supervisor.role = normalise_role("supervisor")
         # The specs start from "a supervisor with no site scope" and then assign one.
         supervisor.site_id = None
         supervisor.is_active = True
