@@ -28,7 +28,6 @@ import {
   useSites,
   useSystem,
 } from "@/hooks/useNexora"
-import { useRoleLevels } from "@/hooks/useRoleLevels"
 import { acknowledgeViolation, closeViolation, logout, resolveFrameUrl } from "@/lib/api"
 import { TAB_TITLES, formatDate, formatTime, tabLabel } from "@/lib/formatters"
 import { canDo } from "@/lib/capabilities"
@@ -97,8 +96,7 @@ export default function App({ user }: { user: MeResponse }) {
   // Whether this deployment can detect at all. Fetched by the shell for every account, because
   // the two screens that offer detection work are read by roles without `view_model_identity`.
   const detector = useDetection()
-  // Role seniority as the server publishes it: the console keeps no level table of its own.
-  const ranks = useRoleLevels()
+
   const health = useHealth()
   const stats = useDashboard(range, site ? Number(site) : undefined, canViewRecord)
   const refresh = useRefresh()
@@ -283,8 +281,6 @@ export default function App({ user }: { user: MeResponse }) {
         cameras={cameraList}
         siteId={site ? Number(site) : undefined}
         canClose={canResolve}
-        myLevel={ranks.levelOf(user.role)}
-        levels={ranks.levels}
         onClose={setClosing}
         onEvidence={setEvidence}
       />

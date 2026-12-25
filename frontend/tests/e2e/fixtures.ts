@@ -116,6 +116,9 @@ export async function mockApi(
         closed_by_name: index > 3 ? "supervisor" : null,
         action_taken: index > 3 ? "أُوقف العامل وأُحضرت خوذة" : null,
         closure_evidence: index > 3 ? "إعادة فحص الكاميرا" : null,
+        // The server's per-viewer answer: the fixture's account is an administrator, so every
+        // open row is closable by it.
+        closeable: index <= 3,
       }))
   const rules = [
     { key: "helmet", label_ar: "خوذة أمان", label_en: "Hardhat" },
@@ -245,6 +248,29 @@ export async function mockApi(
           { key: "site_manager", label_ar: "مدير المصنع", assignable: true, level: 80 },
           { key: "contractor", label_ar: "مقاول", assignable: true, level: 10 },
           { key: "viewer", label_ar: "مشاهد", assignable: true, level: 20 },
+          // The roles the server actually serves, beside the legacy names the account fixtures
+          // use: a violation's `responsible_role` carries these keys, and the console ranks a
+          // role only with the catalogue's number. Not assignable here, so the create form
+          // still offers the six names the other specs exercise.
+          { key: "platform_admin", label_ar: "مدير المنصة", assignable: false, level: 100 },
+          { key: "site_admin", label_ar: "مدير الموقع", assignable: false, level: 70 },
+          { key: "hse_manager", label_ar: "مدير السلامة (HSE)", assignable: false, level: 60 },
+          { key: "auditor", label_ar: "مدقق", assignable: false, level: 55 },
+          { key: "hse_officer", label_ar: "مسؤول السلامة (HSE)", assignable: false, level: 50 },
+          {
+            key: "site_supervisor",
+            label_ar: "مشرف الموقع",
+            assignable: false,
+            level: 40,
+          },
+          {
+            key: "contractor_admin",
+            label_ar: "مدير المقاولين",
+            assignable: false,
+            level: 30,
+          },
+          { key: "contractor_user", label_ar: "مستخدم مقاول", assignable: false, level: 10 },
+          { key: "service_account", label_ar: "حساب خدمة", assignable: false, level: 5 },
         ],
       })
     // Whether this deployment can detect at all. The console gates the analysis and the source

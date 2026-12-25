@@ -297,6 +297,12 @@ export interface Violation {
    * rather than as a blank cell. Absent on an older API, and then the screen claims nothing.
    */
   outside_zones?: boolean
+  /**
+   * The server's own answer to "may this account close this row", computed per viewer with the
+   * same function the close route enforces. The console draws the button from it and keeps no
+   * rule of its own: the two used to disagree, and the screen offered what the API refused.
+   */
+  closeable?: boolean
 }
 
 /** What closing a violation requires: the action, in words, and optionally what was checked. */

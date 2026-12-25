@@ -83,34 +83,3 @@ export function zoneIsOutside(violation: Violation): boolean {
 export function ownerLabel(violation: Violation): string {
   return violation.owner_name || violation.responsible_role_label || "غير مُسند"
 }
-
-/**
- * Whether this account may close the row it is looking at.
- *
- * The capability answers "may you close things"; the owner role answers "is this one yours
- * now". Both are needed, and the second is why an escalated row is not closable by the role it
- * left. The server enforces the same rule; this only stops the screen offering a button that
- * would be refused.
- *
- * The ranks come from the server's own catalogue (`useRoleLevels`), not from a table kept here:
- * a level changed in `app/core/roles.py` used to leave the console ranking roles by an older
- * copy of the same numbers. When the catalogue has not answered, `myLevel` is null and the
- * action is not offered - a screen that cannot verify a rank does not guess one.
- */
-export function mayClose(
-  violation: Violation,
-  canCloseAnything: boolean,
-  myLevel: number | null,
-  levels: Record<string, number>,
-): boolean {
-  if (!canCloseAnything) return false
-  if (statusOf(violation) === "closed") return false
-  if (myLevel === null) return false
-  const role = violation.responsible_role
-  // A row nobody owns is the starting queue's work, which any closing role may take.
-  if (!role) return true
-  const ownerLevel = levels[role]
-  // A role the catalogue does not list cannot be ranked, so the action is not offered for it.
-  if (ownerLevel === undefined) return false
-  return myLevel >= ownerLevel
-}

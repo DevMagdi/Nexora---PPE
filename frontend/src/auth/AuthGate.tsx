@@ -301,7 +301,16 @@ export default function AuthGate() {
                 </p>
               </div>
             )}
-            <InlineError error={mutation.error} />
+            {/* A refused sign-in is a wrong password, not an expired session: the shared
+                message for 401 says "the session ended", which is not what happened to someone
+                who has just typed their password wrong. */}
+            <InlineError
+              error={
+                isAxiosError(mutation.error) && mutation.error.response?.status === 401
+                  ? "بيانات الدخول غير صحيحة. تحقّق من اسم المستخدم وكلمة المرور ثم أعد المحاولة."
+                  : mutation.error
+              }
+            />
             <Button
               type="submit"
               className="h-11 w-full font-semibold"

@@ -126,7 +126,7 @@ export default function EventTable({
                       استلام
                     </Button>
                   )}
-                  {canOperate && statusOf(item) !== "closed" && (
+                  {item.closeable && (
                     <Button variant="outline" size="sm" onClick={() => onClose(item)}>
                       <CheckCheck />
                       إغلاق

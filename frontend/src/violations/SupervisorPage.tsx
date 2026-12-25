@@ -4,14 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import { getViolationQueue } from "@/lib/api"
 import { classLabel, formatDate, formatTime, num } from "@/lib/formatters"
-import {
-  isOverdue,
-  mayClose,
-  ownerLabel,
-  overdueText,
-  statusLabel,
-  zoneText,
-} from "@/violations/lifecycle"
+import { isOverdue, ownerLabel, overdueText, statusLabel, zoneText } from "@/violations/lifecycle"
 import type { Camera, Violation } from "@/types"
 
 /**
@@ -26,18 +19,12 @@ export default function SupervisorPage({
   cameras,
   siteId,
   canClose,
-  myLevel,
-  levels,
   onClose,
   onEvidence,
 }: {
   cameras: Camera[]
   siteId?: number
   canClose: boolean
-  /** This account's rank, from the server's catalogue; null until that catalogue answers. */
-  myLevel: number | null
-  /** The server's own level per role, so the screen ranks nothing by itself. */
-  levels: Record<string, number>
   onClose: (event: Violation) => void
   onEvidence: (event: Violation) => void
 }) {
@@ -65,7 +52,7 @@ export default function SupervisorPage({
       // that may close: an auditor or a portfolio owner reads this screen and the API answers
       // rows below its level, then refuses the closure. A figure that promises work the
       // account cannot do is the same lie as a button that 403s.
-      value: canClose ? (data.counts.waiting_on_me ?? 0) : 0,
+      value: data.counts.waiting_on_me ?? 0,
       icon: ListChecks,
       alert: false,
       note: canClose ? "داخل نطاق دورك" : "دورك يقرأ المخالفات ولا يغلقها",
@@ -153,7 +140,7 @@ export default function SupervisorPage({
                     >
                       <Image />
                     </Button>
-                    {mayClose(item, canClose, myLevel, levels) && (
+                    {item.closeable && (
                       <Button variant="outline" size="sm" onClick={() => onClose(item)}>
                         <CheckCheck />
                         إغلاق
@@ -225,11 +212,6 @@ export default function SupervisorPage({
           <p role="status" className="notice mx-5 mt-5">
             دورك يقرأ المخالفات ولا يغلقها، فما يظهر هنا ليس عملًا ينتظرك: الإغلاق يحتاج صلاحية
             إغلاق المخالفات، وهي ليست في دورك.
-          </p>
-        )}
-        {canClose && myLevel === null && (
-          <p role="status" className="notice mx-5 mt-5">
-            تعذّر تحميل رتب الأدوار من الخادم، فلا يُعرض زر الإغلاق حتى تُحمَّل. أعد تحميل الصفحة.
           </p>
         )}
         {rows(data.waiting_on_me, "لا شيء بانتظارك", "لا يوجد حدث داخل نطاق دورك لم يُغلق بعد.")}
