@@ -119,6 +119,25 @@ def _require_portfolio_for_role(role: str | None, portfolio: str | None) -> None
         )
 
 
+def _require_zone_for_role(role: str | None, zone: str | None) -> None:
+    """A zone-requiring role without a zone is a misconfiguration, not an empty queue.
+
+    Fail-closed visibility is right and stays: a zone-requiring account with no zone sees
+    nothing, because a query that leaked the whole site when the zone was blank is the bug that
+    rule exists to prevent. What was wrong is that it happened silently - the account signed in,
+    the queue was empty, and "nothing to do" is what the screen said. An account that can never
+    see anything must not be creatable, and an existing one is reported as the configuration
+    error it is.
+    """
+    from app.core.roles import requires_zone
+
+    if role and requires_zone(role) and not (zone or "").strip():
+        raise HTTPException(
+            status_code=422,
+            detail="A zone-confined role must be assigned a zone",
+        )
+
+
 def _generate_user_password(username: str) -> str:
     for _ in range(10):
         password = generate_password()
@@ -750,6 +769,7 @@ async def create_user(
     _refuse_foreign_site(admin, body.site_id)
     _require_site_for_role(body.role, body.site_id)
     _require_portfolio_for_role(body.role, body.portfolio)
+    _require_zone_for_role(body.role, body.zone)
     password = _generate_user_password(username)
     user = User(
         username=username,
@@ -837,6 +857,7 @@ async def update_user(
     # account promoted to contractor while it still spans every site is not a contractor.
     _require_site_for_role(user.role, user.site_id)
     _require_portfolio_for_role(user.role, user.portfolio)
+    _require_zone_for_role(user.role, user.zone)
 
     if was_admin and (normalise_role(user.role) != PLATFORM_ADMIN or not user.is_active):
         admins = await db.execute(

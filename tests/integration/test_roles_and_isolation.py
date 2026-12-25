@@ -236,7 +236,14 @@ async def test_a_contractor_administrator_cannot_create_the_clients_own_roles(
 
     own_kind = await test_client.post(
         "/api/v1/auth/users",
-        json={"username": "contractor-worker", "role": "contractor_user", "site_id": site.id},
+        # contractor_user is a zone-confined role, so the account carries a zone: without one
+        # it could see nothing, and the API now refuses to create it at all.
+        json={
+            "username": "contractor-worker",
+            "role": "contractor_user",
+            "site_id": site.id,
+            "zone": "A",
+        },
         headers=headers,
     )
     assert own_kind.status_code == 201
@@ -273,3 +280,42 @@ async def test_the_catalogue_says_which_roles_this_actor_may_hand_out(test_clien
     assert admin_roles["platform_admin"] is False
     assert admin_roles["viewer"] is True
     assert admin_roles["site_admin"] is True
+
+
+async def test_a_zone_confined_account_cannot_exist_without_a_zone(test_client, db_session):
+    """The misconfiguration that made two violations invisible is refused, not created.
+
+    A zone-requiring account with no zone sees nothing - deny closed, which is right - but it
+    used to be creatable, and then the empty queue read as "nothing to do". It is refused at
+    creation, refused when an existing one is cleared, and still allowed with a zone.
+    """
+    site = Site(name="مصنع الزون", kind="factory", location="الجيزة")
+    db_session.add(site)
+    await db_session.commit()
+    await db_session.refresh(site)
+
+    refused = await test_client.post(
+        "/api/v1/auth/users",
+        json={
+            "username": "officer-nozone-new",
+            "role": "hse_officer",
+            "site_id": site.id,
+        },
+    )
+    assert refused.status_code == 422, refused.text
+    assert "zone" in refused.text.lower()
+
+    allowed = await test_client.post(
+        "/api/v1/auth/users",
+        json={
+            "username": "officer-zoned-new",
+            "role": "hse_officer",
+            "site_id": site.id,
+            "zone": "A",
+        },
+    )
+    assert allowed.status_code == 201, allowed.text
+
+    account_id = allowed.json()["id"]
+    cleared = await test_client.patch(f"/api/v1/auth/users/{account_id}", json={"zone": ""})
+    assert cleared.status_code == 422, cleared.text

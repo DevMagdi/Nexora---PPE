@@ -78,7 +78,14 @@ async def test_a_contractor_account_without_a_site_is_refused(test_client, db_se
 
     created = await test_client.post(
         "/api/v1/auth/users",
-        json={"username": "contractor1", "role": "contractor_user", "site_id": site.id},
+        json={
+            "username": "contractor1",
+            "role": "contractor_user",
+            "site_id": site.id,
+            # A contractor is zone-confined: without a zone the account sees nothing, so the
+            # API refuses it rather than creating a login with an empty queue.
+            "zone": "A",
+        },
     )
     assert created.status_code in (200, 201), created.text
     assert created.json()["role"] == "contractor_user"
