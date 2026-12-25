@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import apply_site_scope
+from app.api.deps import apply_site_scope, in_site_scope
 from app.core.alert_sounds import (
     SoundOverride,
     alert_type_catalogue,
@@ -69,9 +69,7 @@ async def _visible_cameras(db: AsyncSession, user: User) -> list[Camera]:
 
 
 async def _visible_sites(db: AsyncSession, user: User) -> list[Site]:
-    query = select(Site).order_by(Site.name)
-    if user.site_id is not None:
-        query = query.where(Site.id == user.site_id)
+    query = apply_site_scope(select(Site).order_by(Site.name), user, Site.id)
     return list((await db.execute(query)).scalars().all())
 
 
@@ -167,10 +165,10 @@ async def resolve_one(
         raise HTTPException(status_code=422, detail="Unsupported alert type") from exc
     if camera_id is not None:
         camera = await db.get(Camera, camera_id)
-        if camera is None or (user.site_id is not None and camera.site_id != user.site_id):
+        if camera is None or not in_site_scope(user, camera.site_id):
             raise HTTPException(status_code=404, detail="Camera not found")
         site_id = camera.site_id
-    elif site_id is not None and user.site_id is not None and site_id != user.site_id:
+    elif site_id is not None and not in_site_scope(user, site_id):
         raise HTTPException(status_code=404, detail="Site not found")
     rows = await _overrides(db, user)
     choice = resolve_alert_sound(
@@ -204,11 +202,11 @@ async def _checked_target(
         return None, None
     if scope == "site":
         site = await db.get(Site, site_id)
-        if site is None or (user.site_id is not None and site.id != user.site_id):
+        if site is None or not in_site_scope(user, site.id):
             raise HTTPException(status_code=404, detail="Site not found")
         return site.id, None
     camera = await db.get(Camera, camera_id)
-    if camera is None or (user.site_id is not None and camera.site_id != user.site_id):
+    if camera is None or not in_site_scope(user, camera.site_id):
         raise HTTPException(status_code=404, detail="Camera not found")
     # A camera override names its camera only; its site is read from the camera,
     # so a camera moved to another site cannot drag a stale site id with it.

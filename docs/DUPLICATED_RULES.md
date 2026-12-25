@@ -8,22 +8,22 @@ with the screen beside it costs more trust than a screen that is empty.
 So: a rule lives in one function, and this file lists the ones that still do not, with the file
 and the function that should replace them. Read it before adding a fifth hand-written scope.
 
-## 1. Site scope - the big one
+## 1. Site scope - consolidated
 
-`apply_site_scope()` in `app/api/deps.py` is the rule. These still write it by hand:
+`apply_site_scope(query, user, site_column)` and `in_site_scope(user, site_id)` in
+`app/api/deps.py` are the rule: one for queries, one for a single row. Every caller that used
+to write it by hand now calls one of them:
 
-| Where | What it does | Should call |
-| --- | --- | --- |
-| `app/api/routes/sites.py:26` | `Site.id == user.site_id` | `apply_site_scope(query, user, Site.id)` |
-| `app/api/routes/alert_sounds.py:73` | `Site.id == user.site_id` | same |
-| `app/api/routes/alert_sounds.py:170,173,207,211` | object-level `camera.site_id != user.site_id` -> 404 | `in_site_scope(user, site_id)` |
-| `app/api/routes/retention.py:141,252` | object-level `approval.site_id != user.site_id` -> 403 | `in_site_scope(user, site_id)` |
-| `app/api/routes/cameras.py:299` | resolves the `site_id` filter, refuses a site the account does not own | `in_site_scope` for the comparison, then the resolved id |
-| `app/api/routes/dashboard.py:46` | the account's own site wins over the query parameter | `in_site_scope` for the comparison |
-| `app/main.py:412` | the evidence route re-implements the portfolio check | `require_scoped_site(camera.site_id, db, user)` |
+| Where | Now calls |
+| --- | --- |
+| `sites.py`, `alert_sounds.py` (site list) | `apply_site_scope(..., Site.id)` |
+| `alert_sounds.py` (object checks), `retention.py` (approvals), `cameras.py` (filter), `dashboard.py` (filter) | `in_site_scope(user, site_id)` |
+| `main.py` evidence route | `require_scoped_site(..., detail="Frame not found")` |
+| `violations.py`, `camera_health.py`, `alert_failures.py`, `dashboard.py` (camera query) | `apply_site_scope(..., Camera.site_id)` |
 
-`apply_site_scope` needs a column argument to cover the `Site` queries - it hard-codes
-`Camera.site_id` today, which is why `sites.py` and `alert_sounds.py` were written by hand.
+Two things to keep true when you add a route: a query over sites passes `Site.id`, because the
+default column is `Camera.site_id`; and a row with no site belongs to the installation, so a
+site-confined account does not get it (`in_site_scope(user, None)` is False).
 
 ## 2. Portfolio scope
 

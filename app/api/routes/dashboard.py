@@ -11,6 +11,7 @@ from app.api.deps import (
     apply_portfolio_scope,
     apply_site_scope,
     get_camera_manager,
+    in_site_scope,
     stranded_condition,
     zone_scope_condition,
 )
@@ -44,7 +45,7 @@ async def dashboard(
     # A site-confined account asks about its own site and nothing else, whatever it sends in
     # the query string: the account's site wins over the parameter, so the site count on the
     # dashboard cannot tell a contractor that the installation has other plants.
-    scope_site_id = user.site_id if user.site_id is not None else site_id
+    scope_site_id = site_id if in_site_scope(user, site_id) else user.site_id
     camera_query = apply_site_scope(select(Camera.id), user)
     camera_query = apply_portfolio_scope(camera_query, user, Camera.site_id)
     if scope_site_id is not None:

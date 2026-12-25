@@ -12,6 +12,7 @@ from app.api.deps import (
     apply_portfolio_scope,
     apply_site_scope,
     get_camera_manager,
+    in_site_scope,
     require_visible_camera,
 )
 from app.camera.credential_store import effective_source_uri
@@ -297,7 +298,7 @@ async def _validate_site(
     to no site at all, is refused rather than reinterpreted.
     """
     if user.site_id is not None:
-        if site_id is not None and site_id != user.site_id:
+        if site_id is not None and not in_site_scope(user, site_id):
             raise HTTPException(status_code=403, detail="Camera belongs to another site")
         if site_id is None and not creating:
             raise HTTPException(status_code=403, detail="Camera belongs to another site")

@@ -12,14 +12,36 @@ def get_camera_manager(request: Request) -> CameraManager:
     return request.app.state.camera_manager
 
 
-def apply_site_scope(query, user: User):
-    """Confine an account assigned to one site to that site's rows."""
+def apply_site_scope(query, user: User, site_column=None):
+    """Confine an account assigned to one site to that site's rows.
+
+    The column is a parameter because the same rule is applied to cameras, to sites themselves
+    and to anything else that carries a site. It used to hard-code ``Camera.site_id``, which is
+    why the sites and alert-sound queries were written by hand beside it - and a rule written by
+    hand is a rule that gets missed. Pass ``Site.id`` for a query over sites.
+    """
     if user.site_id is None:
         return query
-    return query.where(Camera.site_id == user.site_id)
+    column = site_column if site_column is not None else Camera.site_id
+    return query.where(column == user.site_id)
 
 
-async def require_scoped_site(site_id: int, db, user: User) -> Site:
+def in_site_scope(user: User, site_id: int | None) -> bool:
+    """Whether this account may touch a single row that belongs to this site.
+
+    The object-level half of ``apply_site_scope``: routes that load a camera or a setting by id
+    compare its site to the account's, and each of those comparisons used to be written out.
+    A row with no site belongs to the installation rather than to a plant, so a site-confined
+    account does not get it.
+    """
+    if user.site_id is None:
+        return True
+    return site_id is not None and site_id == user.site_id
+
+
+async def require_scoped_site(
+    site_id: int | None, db, user: User, detail: str = "Site not found"
+) -> Site:
     """The site this account may read, or 404.
 
     An account confined to one site gets the same answer as a missing site, so a report - or a
@@ -30,13 +52,15 @@ async def require_scoped_site(site_id: int, db, user: User) -> Site:
     portfolio owner could read any violation on any site by id. One rule, one function, both
     callers.
     """
+    if site_id is None:
+        raise HTTPException(status_code=404, detail=detail)
     site = await db.get(Site, site_id)
-    if site is None or (user.site_id is not None and user.site_id != site.id):
-        raise HTTPException(status_code=404, detail="Site not found")
+    if site is None or not in_site_scope(user, site.id):
+        raise HTTPException(status_code=404, detail=detail)
     if requires_portfolio(user.role):
         portfolio = (user.portfolio or "").strip()
         if not portfolio or (site.portfolio or "").strip() != portfolio:
-            raise HTTPException(status_code=404, detail="Site not found")
+            raise HTTPException(status_code=404, detail=detail)
     return site
 
 

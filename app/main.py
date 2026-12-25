@@ -20,13 +20,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.alerts.channels import assert_delivery_configured, delivery_state
+from app.api.deps import in_site_scope, require_scoped_site
 from app.core import csrf
 from app.core.auth import ensure_jwt_secret_strength, get_current_user_media
 from app.core.config import settings
 from app.core.logging import configure_root_logger, get_logger
 from app.core.roles import requires_portfolio, requires_zone
 from app.db.driver_hints import database_backend_label, database_startup_hint
-from app.db.models import Camera, Site, User, Violation
+from app.db.models import Camera, User, Violation
 from app.db.session import get_db, init_db
 
 logger = get_logger(__name__)
@@ -404,14 +405,16 @@ def create_app() -> FastAPI:
         camera = await db.get(Camera, int(match.group(1)))
         if camera is None:
             raise HTTPException(status_code=404, detail="Frame not found")
-        if user.site_id is not None and camera.site_id != user.site_id:
-            # Evidence images follow the same site scope as the violation they belong to.
-            raise HTTPException(status_code=404, detail="Frame not found")
-        if requires_portfolio(user.role):
-            site = await db.get(Site, camera.site_id) if camera.site_id else None
-            portfolio = (user.portfolio or "").strip()
-            if not portfolio or site is None or (site.portfolio or "").strip() != portfolio:
+        # Evidence images follow the same site scope as the violation they belong to, from the
+        # same function: this route used to compare the site and the portfolio by hand, which is
+        # how it came to be the second of the four copies of the rule.
+        if camera.site_id is None:
+            # A camera with no site belongs to the installation: a site-confined account may not
+            # claim it, and a portfolio owner has no portfolio to claim it with.
+            if not in_site_scope(user, None) or requires_portfolio(user.role):
                 raise HTTPException(status_code=404, detail="Frame not found")
+        else:
+            await require_scoped_site(camera.site_id, db, user, detail="Frame not found")
         if requires_zone(user.role) and (user.zone or "").strip():
             # And the same zone scope: a confined account may open the evidence of its own
             # zone, and a picture from the next area answers exactly like a missing file.
