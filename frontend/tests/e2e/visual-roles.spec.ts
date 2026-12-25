@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test"
 
 test.use({ deviceScaleFactor: 2 })
 import { mockApi } from "./fixtures"
+import { ROLE_CAPABILITIES } from "../../src/lib/capabilities"
 
 /**
  * What an HSE officer and a contractor actually get from the running app.
@@ -15,7 +16,9 @@ const HSE = {
   role: "hse",
   must_change_password: false,
   site_id: 1,
-  capabilities: ["view_violations", "resolve_violations", "view_reports", "view_alert_failures"],
+  // The server's own table for the role, not a hand-kept subset: this fixture used to leave out
+  // view_live, which hid the cameras item the spec then tried to click.
+  capabilities: ROLE_CAPABILITIES.hse_officer,
 }
 
 const CONTRACTOR = {
@@ -24,7 +27,7 @@ const CONTRACTOR = {
   role: "contractor",
   must_change_password: false,
   site_id: 1,
-  capabilities: ["view_violations"],
+  capabilities: ROLE_CAPABILITIES.contractor_user,
 }
 
 async function signInAs(page, user: typeof HSE) {
