@@ -309,9 +309,12 @@ async def _delete_demo_rows(db, frames: Path) -> tuple[int, int, int, int, int, 
     removed_health = 0
     removed_zones = 0
     removed_alerts = 0
-    # The demo logins go with the demo data. Usernames are unique, so a rerun that left them
-    # behind would collide on the second run.
-    await db.execute(delete(User).where(User.username.startswith(DEMO_ACCOUNT_PREFIX)))
+    # The demo logins go with the demo data - but only when this run is about to write them
+    # back. A run without DEMO_ACCOUNT_PASSWORD used to delete twelve accounts and replace them
+    # with nothing, which turns "seed the data" into "wipe the logins" for anybody who forgot the
+    # variable. Delete when writing, leave alone when not.
+    if os.environ.get(DEMO_PASSWORD_ENV):
+        await db.execute(delete(User).where(User.username.startswith(DEMO_ACCOUNT_PREFIX)))
 
     if camera_ids:
         frames_rows = (

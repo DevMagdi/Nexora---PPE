@@ -25,28 +25,56 @@ Two things to keep true when you add a route: a query over sites passes `Site.id
 default column is `Camera.site_id`; and a row with no site belongs to the installation, so a
 site-confined account does not get it (`in_site_scope(user, None)` is False).
 
-## 2. Portfolio scope
+## 2. Portfolio scope - consolidated
 
-`apply_portfolio_scope()` covers queries. `require_scoped_site()` covers single rows. The
-evidence route in `app/main.py:412` still compares `user.portfolio` to `site.portfolio` by hand,
-which is the same rule with a different 404 message. It was the second of the four copies of
-the site rule, and it is the one that let a portfolio owner read any violation by id.
+`apply_portfolio_scope()` covers queries and `require_scoped_site()` covers single rows. The
+evidence route used to compare `user.portfolio` to `site.portfolio` by hand; it asks
+`require_scoped_site(..., detail="Frame not found")` now, which keeps the 404 message and loses
+the second copy.
+
+A correction to what this file said before: that hand-written copy was **not** the one that let
+a portfolio owner read any violation by id. That was `_get_scoped_violation` in
+`violations.py`, which is where the violation detail route checks the account's site at all.
+Both are fixed; they were different defects.
 
 ## 3. The close rule
 
 `may_close()` (is this row yours now) and `can()` / `require_capability()` (are you allowed to
 close things) are separate on purpose, and both are needed: `closeable` on a row is their
-conjunction, computed once in `_to_response`. `violations.py` still builds the closeable-role
-list for the queue's "waiting on me" with `level()` directly. That is a second expression of
-`may_close`, kept because it has to be a SQL `IN` list rather than a per-row check; if the
-level table changes shape, both places change.
+conjunction, computed once in `_to_response`, and it is per account rather than per row.
+
+The queue no longer builds a closeable-role list from `level()`: "waiting on me" is an equality
+against the account's own role (`role_names()` from the alias table), because being able to
+close a row and being the person it waits on are different questions. The one remaining second
+expression is the SQL equality itself, which cannot call `may_close()` per row; if the chain
+changes shape, both places change.
 
 ## 4. The zone rule
 
-Fixed: `zone_scope_condition()` in `app/api/deps.py`, called by the list, the queue, the
-dashboard counts and the evidence route. Do not add a fifth caller that compares zone strings.
+`zone_scope_condition()` and `apply_zone_scope()` in `app/api/deps.py`. Six callers, and the
+count matters because this is the rule that has already been fixed in some places and not
+others:
 
-## 5. The chain rule
+| Caller | Which form |
+| --- | --- |
+| the violations list (`violations.py`, `_apply_filters`) | `apply_zone_scope` |
+| the queue (`violations.py`, `_queue_payload`) | `apply_zone_scope` |
+| the export (`violations.py`) | `apply_zone_scope` |
+| the shift report and the head-state export (`reports.py`) | `apply_zone_scope` |
+| the dashboard counts (`dashboard.py`) | `zone_scope_condition` |
+| the evidence route (`main.py`) | `zone_scope_condition` |
+
+Plus `zone_visible()` for the single-row question - "may this account open this violation" - in
+the violation detail route. Do not add a seventh caller that compares zone strings.
+
+## 5. The assignment rule
+
+`app/core/escalation_conditions.py` answers "could somebody above this role take this row", in
+SQL, once. The sweep uses it to exclude rows it cannot move (`blocked_condition`), the queue
+uses it to count them, and `_has_eligible_holder` asks the same predicates for a single row.
+An eligibility rule written anywhere else - role, active, zone, site - is the next disagreement.
+
+## 6. The chain rule
 
 `SITE_CHAIN`, `next_role_up()`, `at_top_of_chain()` and `stranded_role_names()` in
 `app/core/violation_lifecycle.py` are the only place the escalation order is written. The

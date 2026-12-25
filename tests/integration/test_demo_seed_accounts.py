@@ -187,3 +187,42 @@ async def test_the_demo_seeds_a_login_for_every_role(db_session, run_seed):
             assert user.access_expires_at is not None, user.username
         else:
             assert user.access_expires_at is None, user.username
+
+
+async def test_a_run_without_a_password_does_not_delete_the_logins(
+    db_session, tmp_path, monkeypatch
+):
+    """Seeding the data again without the password must not wipe the accounts.
+
+    It used to: `_delete_demo_rows` removed every demo login unconditionally while
+    `_seed_accounts` wrote none without DEMO_ACCOUNT_PASSWORD, so a re-seed turned twelve
+    accounts into zero - a footgun in the demo we show clients.
+    """
+    from app.core.config import settings
+    from app.demo import seed_demo
+
+    frames = tmp_path / "frames_no_password"
+    monkeypatch.setattr(settings, "FRAMES_DIR", str(frames))
+    monkeypatch.setenv("DEMO_ACCOUNT_PASSWORD", "demo-password-for-the-test-only")
+
+    class _Shared:
+        def __call__(self):
+            session = db_session
+
+            class _Context:
+                async def __aenter__(self):
+                    return session
+
+                async def __aexit__(self, *_exc) -> bool:
+                    return False
+
+            return _Context()
+
+    await seed_demo(anchor=ANCHOR, session_factory=_Shared(), frames_dir=frames, app_env="dev")
+    before = await _demo_users(db_session)
+    assert len(before) == len(DEMO_ACCOUNTS)
+
+    monkeypatch.delenv("DEMO_ACCOUNT_PASSWORD", raising=False)
+    await seed_demo(anchor=ANCHOR, session_factory=_Shared(), frames_dir=frames, app_env="dev")
+    after = await _demo_users(db_session)
+    assert len(after) == len(before)
