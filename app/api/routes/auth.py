@@ -38,6 +38,7 @@ from app.core.roles import (
     ROLE_LABELS,
     ROLE_LEVELS,
     ROLES,
+    SERVICE_ACCOUNT,
     capabilities,
     may_assign,
     normalise_role,
@@ -725,7 +726,13 @@ def role_catalogue(actor: User | None = None) -> RolesResponse:
                 label_ar=ROLE_LABELS[role],
                 # A platform administrator is provisioned by the CLI, never by a screen; and
                 # an administrator hands out only what its own role may assign.
-                assignable=normalise_role(role) != PLATFORM_ADMIN
+                #
+                # A service account is not offered either, for the same reason plus a harder
+                # one: it cannot sign in at all (the login route refuses it by design), so an
+                # account issued from the screen with that role is a login nobody can use. The
+                # CLI creates machine identities, which is where they belong. Do not re-open
+                # this by adding it back to the assignable set.
+                assignable=normalise_role(role) not in {PLATFORM_ADMIN, SERVICE_ACCOUNT}
                 and (actor is None or may_assign(actor.role, role)),
                 level=ROLE_LEVELS[role],
                 requires_portfolio=requires_portfolio(role),

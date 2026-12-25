@@ -73,7 +73,7 @@
     {
       "key": "service_account",
       "label_ar": "حساب خدمة",
-      "assignable": true,
+      "assignable": false,
       "level": 5,
       "requires_portfolio": false
     }

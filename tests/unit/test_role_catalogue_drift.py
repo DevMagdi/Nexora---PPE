@@ -120,3 +120,20 @@ def test_the_migration_chain_lands_the_same_roles(tmp_path):
         f"the migration chain allows {sorted(landed)} but the catalogue holds {sorted(ROLES)}: "
         f"missing {sorted(set(ROLES) - landed)}, stale {sorted(landed - set(ROLES))}"
     )
+
+
+def test_a_service_account_is_not_offered_by_the_catalogue():
+    """It cannot sign in, so the screen must not offer it as a role to hand out.
+
+    `auth.py` refuses a service account at login by design: it is a machine identity. An account
+    issued from the screen with that role is a login nobody can use, which is why it is out of
+    the assignable set for the same reason a platform administrator is - both belong to the CLI.
+    The role stays in the catalogue, with its name, because accounts holding it exist.
+    """
+    from app.api.routes.auth import role_catalogue
+    from app.core.roles import SERVICE_ACCOUNT
+
+    roles = {role.key: role for role in role_catalogue().roles}
+    assert SERVICE_ACCOUNT in roles
+    assert roles[SERVICE_ACCOUNT].label_ar
+    assert roles[SERVICE_ACCOUNT].assignable is False
