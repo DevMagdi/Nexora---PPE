@@ -49,7 +49,7 @@ async def test_the_default_access_token_lifetime_is_one_hour():
 
 
 async def test_an_admin_cannot_sign_in_with_a_password_alone(anon_client, db_session):
-    admin = await _account(db_session, "totp-admin", "admin")
+    admin = await _account(db_session, "totp-admin", "platform_admin")
     response = await _login(anon_client, admin.username)
     assert response.status_code == 200
     body = response.json()
@@ -68,7 +68,7 @@ async def test_an_admin_cannot_sign_in_with_a_password_alone(anon_client, db_ses
 
 
 async def test_enrolment_with_the_right_code_opens_a_session(anon_client, db_session):
-    admin = await _account(db_session, "totp-admin-2", "admin")
+    admin = await _account(db_session, "totp-admin-2", "platform_admin")
     await _login(anon_client, admin.username)
     await db_session.refresh(admin)
 
@@ -89,7 +89,7 @@ async def test_enrolment_with_the_right_code_opens_a_session(anon_client, db_ses
 
 
 async def test_a_later_login_needs_the_code(anon_client, db_session):
-    admin = await _account(db_session, "totp-admin-3", "admin")
+    admin = await _account(db_session, "totp-admin-3", "platform_admin")
     await _login(anon_client, admin.username)
     await db_session.refresh(admin)
     # One code, held in a variable: recomputing it later can land in the next 30-second window,
@@ -213,7 +213,7 @@ async def test_the_enrolment_token_belongs_to_a_session_of_its_own_kind(anon_cli
     """
     from app.db.models import UserSession
 
-    admin = await _account(db_session, "totp-setup-session", "admin")
+    admin = await _account(db_session, "totp-setup-session", "platform_admin")
     await _login(anon_client, admin.username)
     await db_session.refresh(admin)
 
@@ -255,7 +255,7 @@ async def test_an_expired_setup_session_cannot_enrol(anon_client, db_session):
 
     from app.db.models import UserSession, utc_now
 
-    admin = await _account(db_session, "totp-setup-expired", "admin")
+    admin = await _account(db_session, "totp-setup-expired", "platform_admin")
     await _login(anon_client, admin.username)
     await db_session.refresh(admin)
 

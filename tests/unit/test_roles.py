@@ -6,35 +6,54 @@ from app.core import roles
 
 
 def test_the_matrix_matches_the_jobs_it_is_named_after():
+    # The eleven job names, in the order the catalogue publishes them. The legacy vocabulary
+    # (admin, supervisor, hse, site_manager, contractor) is not part of the matrix any more.
     assert roles.ROLES == (
-        "admin",
-        "supervisor",
-        "hse",
-        "site_manager",
-        "contractor",
+        "platform_admin",
+        "site_admin",
+        "hse_manager",
+        "hse_officer",
+        "site_supervisor",
         "viewer",
+        "auditor",
+        "portfolio_owner",
+        "contractor_admin",
+        "contractor_user",
+        "service_account",
     )
-    # The administrator runs the installation.
-    assert roles.capabilities(roles.ADMIN) == sorted(roles.CAPABILITIES[roles.ADMIN])
-    assert roles.can(roles.ADMIN, roles.MANAGE_USERS)
-    # The HSE officer owns the record but changes no equipment.
-    assert roles.can(roles.HSE, roles.VIEW_REPORTS)
-    assert roles.can(roles.HSE, roles.RESOLVE_VIOLATIONS)
-    assert not roles.can(roles.HSE, roles.MANAGE_CAMERAS)
-    assert not roles.can(roles.HSE, roles.MANAGE_USERS)
-    # The plant manager answers for the site and does not operate it.
-    assert roles.can(roles.SITE_MANAGER, roles.VIEW_ALERT_FAILURES)
-    assert not roles.can(roles.SITE_MANAGER, roles.RESOLVE_VIOLATIONS)
-    # A contractor sees the record of the area they work in and nothing else.
-    assert roles.capabilities(roles.CONTRACTOR) == [roles.VIEW_VIOLATIONS]
+    # The platform administrator runs the installation.
+    assert roles.capabilities(roles.PLATFORM_ADMIN) == sorted(
+        roles.CAPABILITIES[roles.PLATFORM_ADMIN]
+    )
+    assert roles.can(roles.PLATFORM_ADMIN, roles.MANAGE_USERS)
+    assert roles.can(roles.PLATFORM_ADMIN, roles.MANAGE_RETENTION)
+    # The safety officer works the alerts in their zone and changes no equipment.
+    assert roles.can(roles.HSE_OFFICER, roles.VIEW_REPORTS)
+    assert roles.can(roles.HSE_OFFICER, roles.RESOLVE_VIOLATIONS)
+    assert not roles.can(roles.HSE_OFFICER, roles.MANAGE_CAMERAS)
+    assert not roles.can(roles.HSE_OFFICER, roles.MANAGE_USERS)
+    # The safety manager owns the rules and proposes rather than applies.
+    assert roles.can(roles.HSE_MANAGER, roles.PROPOSE_DETECTION_RULE)
+    assert not roles.can(roles.HSE_MANAGER, roles.APPROVE_DETECTION_RULE)
+    # A portfolio owner answers for the sites and reads the record, without controls.
+    assert roles.can(roles.PORTFOLIO_OWNER, roles.VIEW_ALERT_FAILURES)
+    assert not roles.can(roles.PORTFOLIO_OWNER, roles.RESOLVE_VIOLATIONS)
+    assert not roles.can(roles.PORTFOLIO_OWNER, roles.MANAGE_CAMERAS)
+    # A contractor user sees the record of the area they work in and nothing else.
+    assert roles.capabilities(roles.CONTRACTOR_USER) == [roles.VIEW_VIOLATIONS]
     # Nobody unknown gets anything by accident.
     assert not roles.can("someone_new", roles.VIEW_VIOLATIONS)
 
 
 def test_a_contractor_must_be_confined_to_a_site():
-    assert roles.requires_site(roles.CONTRACTOR)
-    assert not roles.requires_site(roles.SUPERVISOR)
-    assert not roles.requires_site(roles.VIEWER)
+    assert roles.requires_site(roles.CONTRACTOR_USER)
+    assert roles.requires_zone(roles.CONTRACTOR_USER)
+    assert roles.requires_site(roles.SITE_SUPERVISOR)
+    # The platform administrator answers for the installation, not for one plant.
+    assert not roles.requires_site(roles.PLATFORM_ADMIN)
+    # The portfolio owner carries a portfolio instead of a site.
+    assert not roles.requires_site(roles.PORTFOLIO_OWNER)
+    assert roles.requires_portfolio(roles.PORTFOLIO_OWNER)
 
 
 def test_every_role_has_a_label_a_person_recognises():
@@ -52,17 +71,17 @@ async def test_a_contractor_account_without_a_site_is_refused(test_client, db_se
 
     refused = await test_client.post(
         "/api/v1/auth/users",
-        json={"username": "contractor1", "role": "contractor"},
+        json={"username": "contractor1", "role": "contractor_user"},
     )
     assert refused.status_code == 422
     assert "confined" in refused.text
 
     created = await test_client.post(
         "/api/v1/auth/users",
-        json={"username": "contractor1", "role": "contractor", "site_id": site.id},
+        json={"username": "contractor1", "role": "contractor_user", "site_id": site.id},
     )
     assert created.status_code in (200, 201), created.text
-    assert created.json()["role"] == "contractor"
+    assert created.json()["role"] == "contractor_user"
     assert created.json()["site_id"] == site.id
 
 
@@ -79,10 +98,13 @@ async def test_an_hse_account_reads_reports_but_cannot_create_a_camera(
     hse = User(
         username="hse1",
         password_hash="x",
-        role="hse",
+        role="hse_officer",
         is_active=True,
         must_change_password=False,
         site_id=site.id,
+        # The officer's role cannot mean anything without a zone; an account without one is
+        # refused before the routes this test exercises.
+        zone="خط التعبئة",
     )
     db_session.add(hse)
     await db_session.commit()
@@ -122,7 +144,7 @@ async def test_a_confined_account_is_not_told_about_other_plants(test_client, db
     contractor = User(
         username="contractor2",
         password_hash="x",
-        role="contractor",
+        role="contractor_user",
         is_active=True,
         must_change_password=False,
         site_id=mine.id,
@@ -154,7 +176,7 @@ async def test_the_server_names_every_role_and_says_which_may_be_assigned(test_c
         assert row["label_ar"] == ROLE_LABELS[row["key"]]
     # Provisioning an administrator is the CLI's job, so no screen offers it.
     assert [row["key"] for row in body["roles"] if row["assignable"]] == [
-        role for role in ROLES if role != "admin"
+        role for role in ROLES if role != roles.PLATFORM_ADMIN
     ]
 
 
@@ -178,4 +200,8 @@ def test_the_alert_sound_write_roles_are_the_capability_holders():
     derived = tuple(role for role in roles.ROLES if roles.can(role, roles.MANAGE_ALERT_SOUNDS))
     assert WRITE_ROLES == derived
     # Pinned so a change in who may write sounds is a failing test, not a surprise.
-    assert set(WRITE_ROLES) == {roles.ADMIN, roles.SUPERVISOR}
+    assert set(WRITE_ROLES) == {
+        roles.PLATFORM_ADMIN,
+        roles.SITE_ADMIN,
+        roles.SITE_SUPERVISOR,
+    }

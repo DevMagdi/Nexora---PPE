@@ -49,39 +49,79 @@ class Scenario:
 
 SCENARIOS = [
     Scenario(
-        "camera create", "POST", "/api/v1/cameras", "manage_cameras", "cameras",
-        {"name": "Role camera", "source_type": "rtsp",
-         "source_uri": "rtsp://192.168.10.20/live"}, "camera.created",
+        "camera create",
+        "POST",
+        "/api/v1/cameras",
+        "manage_cameras",
+        "cameras",
+        {"name": "Role camera", "source_type": "rtsp", "source_uri": "rtsp://192.168.10.20/live"},
+        "camera.created",
     ),
     Scenario(
-        "zone create", "POST", "/api/v1/cameras/{camera}/zones", "manage_zones", "camera_zones",
-        {"name": "Role zone", "kind": "work",
-         "polygon": [[0.1, 0.2], [0.9, 0.2], [0.9, 0.9], [0.1, 0.9]], "is_enabled": True},
+        "zone create",
+        "POST",
+        "/api/v1/cameras/{camera}/zones",
+        "manage_zones",
+        "camera_zones",
+        {
+            "name": "Role zone",
+            "kind": "work",
+            "polygon": [[0.1, 0.2], [0.9, 0.2], [0.9, 0.9], [0.1, 0.9]],
+            "is_enabled": True,
+        },
         "camera_zone_create",
     ),
     Scenario(
         # A contractor administrator administers contractors, so this scenario asks for the
         # role it may hand out. The refusal of the client's own roles is proved on its own in
         # tests/integration/test_roles_and_isolation.py.
-        "user create", "POST", "/api/v1/auth/users", "manage_users", "users",
-        {"username": "role-made-user", "role": "contractor_user", "site_id": "{site}",
-         "zone": "خط التعبئة"}, "user.created",
+        "user create",
+        "POST",
+        "/api/v1/auth/users",
+        "manage_users",
+        "users",
+        {
+            "username": "role-made-user",
+            "role": "contractor_user",
+            "site_id": "{site}",
+            "zone": "خط التعبئة",
+        },
+        "user.created",
     ),
     Scenario(
-        "alert sound", "PUT", "/api/v1/alert-sounds", "manage_alert_sounds",
+        "alert sound",
+        "PUT",
+        "/api/v1/alert-sounds",
+        "manage_alert_sounds",
         "alert_sound_settings",
-        {"scope": "site", "site_id": "{site}", "alert_type": "NO-Hardhat",
-         "sound": "beep", "enabled": True},
+        {
+            "scope": "site",
+            "site_id": "{site}",
+            "alert_type": "NO-Hardhat",
+            "sound": "beep",
+            "enabled": True,
+        },
         "alert_sound.updated",
     ),
     Scenario(
-        "provider grant", "POST", "/api/v1/provider-access/grants", "grant_provider_access",
-        "approval_requests", {"reason": "role scenario support window", "hours": 1},
+        "provider grant",
+        "POST",
+        "/api/v1/provider-access/grants",
+        "grant_provider_access",
+        "approval_requests",
+        {"reason": "role scenario support window", "hours": 1},
         "provider_access.granted",
     ),
     Scenario("violation read", "GET", "/api/v1/violations", "view_violations", None, None, None),
-    Scenario("export", "GET", "/api/v1/violations/export", "export_data", None, None,
-             "violations.exported"),
+    Scenario(
+        "export",
+        "GET",
+        "/api/v1/violations/export",
+        "export_data",
+        None,
+        None,
+        "violations.exported",
+    ),
     Scenario("audit read", "GET", "/api/v1/auth/audit-log", "view_audit", None, None, "audit.read"),
     Scenario("retention read", "GET", "/api/v1/retention", "manage_retention", None, None, None),
     # The camera list names what the live screen is showing, so it asks for view_live: the
@@ -90,7 +130,9 @@ SCENARIOS = [
     Scenario("camera list", "GET", "/api/v1/cameras", "view_live", None, None, None),
     # Reading a zone is part of owning it: the geometry of a restricted area is not a public
     # fact of the site, so the same capability that draws a zone reads it.
-    Scenario("zone list", "GET", "/api/v1/cameras/{camera}/zones", "manage_zones", None, None, None),
+    Scenario(
+        "zone list", "GET", "/api/v1/cameras/{camera}/zones", "manage_zones", None, None, None
+    ),
 ]
 
 
@@ -108,22 +150,30 @@ async def stage(db_session):
     await db_session.refresh(other)
 
     camera = Camera(
-        name="Scenario gate", source_type="rtsp", source_uri="rtsp://192.168.10.20/live",
-        site_id=site.id, enabled_classes=["helmet"],
+        name="Scenario gate",
+        source_type="rtsp",
+        source_uri="rtsp://192.168.10.20/live",
+        site_id=site.id,
+        enabled_classes=["helmet"],
     )
     other_camera = Camera(
-        name="Other gate", source_type="rtsp", source_uri="rtsp://192.168.10.21/live",
-        site_id=other.id, enabled_classes=["helmet"],
+        name="Other gate",
+        source_type="rtsp",
+        source_uri="rtsp://192.168.10.21/live",
+        site_id=other.id,
+        enabled_classes=["helmet"],
     )
     db_session.add_all([camera, other_camera])
     await db_session.commit()
     await db_session.refresh(camera)
     await db_session.refresh(other_camera)
 
-    violation = Violation(camera_id=camera.id, violation_type="NO-Hardhat",
-                          confidence=0.9, timestamp=utc_now())
-    other_violation = Violation(camera_id=other_camera.id, violation_type="NO-Vest",
-                                confidence=0.9, timestamp=utc_now())
+    violation = Violation(
+        camera_id=camera.id, violation_type="NO-Hardhat", confidence=0.9, timestamp=utc_now()
+    )
+    other_violation = Violation(
+        camera_id=other_camera.id, violation_type="NO-Vest", confidence=0.9, timestamp=utc_now()
+    )
     db_session.add_all([violation, other_violation])
     await db_session.commit()
     await db_session.refresh(violation)
@@ -148,8 +198,13 @@ async def stage(db_session):
         tokens[role] = await session_token(db_session, user)
         accounts[role] = user
     return {
-        "site": site, "other": other, "camera": camera, "other_camera": other_camera,
-        "violation": violation, "other_violation": other_violation, "tokens": tokens,
+        "site": site,
+        "other": other,
+        "camera": camera,
+        "other_camera": other_camera,
+        "violation": violation,
+        "other_violation": other_violation,
+        "tokens": tokens,
         "accounts": accounts,
     }
 
@@ -255,11 +310,18 @@ async def test_every_role_every_action_against_the_database(test_client, db_sess
             f" rows={before}->{after} audit={'yes' if audited else 'no'}"
         )
         rows.append(line)
-        _record({
-            "role": role, "scenario": scenario.name, "capability": scenario.capability,
-            "expected": verdict, "api_status": status, "rows_before": before,
-            "rows_after": after, "audit_row": audited,
-        })
+        _record(
+            {
+                "role": role,
+                "scenario": scenario.name,
+                "capability": scenario.capability,
+                "expected": verdict,
+                "api_status": status,
+                "rows_before": before,
+                "rows_after": after,
+                "audit_row": audited,
+            }
+        )
 
     assert not problems, "\n".join([*rows, "", "problems:"] + problems)
 
@@ -273,8 +335,11 @@ async def test_a_site_scoped_role_writes_only_its_own_site(test_client, db_sessi
         created = await test_client.post(
             "/api/v1/cameras",
             headers=headers,
-            json={"name": f"{role} camera", "source_type": "rtsp",
-                  "source_uri": "rtsp://192.168.10.22/live"},
+            json={
+                "name": f"{role} camera",
+                "source_type": "rtsp",
+                "source_uri": "rtsp://192.168.10.22/live",
+            },
         )
         assert created.status_code == 201, created.text
         row = (
@@ -296,7 +361,9 @@ async def test_a_site_scoped_role_writes_only_its_own_site(test_client, db_sessi
         assert single.status_code == 404
 
 
-async def test_an_issued_token_cannot_go_past_what_it_was_issued_for(test_client, db_session, stage):
+async def test_an_issued_token_cannot_go_past_what_it_was_issued_for(
+    test_client, db_session, stage
+):
     """The role is one ceiling and the token is another; the database sees neither grant.
 
     The scenario suite above drives the service account with a session token, so it measures

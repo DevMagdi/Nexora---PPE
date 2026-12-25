@@ -340,7 +340,7 @@ async def test_it_does_not_touch_accounts(session_factory, frames):
             User(
                 username="site.admin",
                 password_hash=hash_password("AdminPassword!2026"),
-                role="admin",
+                role="platform_admin",
                 is_active=True,
                 must_change_password=False,
             )

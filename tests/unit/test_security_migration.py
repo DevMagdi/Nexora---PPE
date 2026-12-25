@@ -53,7 +53,7 @@ def test_migration_upgrades_unversioned_installation_and_removes_obsolete_scope(
         assert db.execute(
             "SELECT username,role,is_active,must_change_password,token_version FROM users ORDER BY id"
         ).fetchall() == [
-            ("site-admin", "admin", 1, 1, 1),
+            ("site-admin", "platform_admin", 1, 1, 1),
             ("retired-account", "viewer", 0, 1, 1),
         ]
         assert db.execute("SELECT name,enabled_classes,is_active FROM cameras").fetchall() == [
@@ -67,7 +67,7 @@ def test_migration_upgrades_unversioned_installation_and_removes_obsolete_scope(
         assert db.execute("SELECT name FROM sqlite_master WHERE name='sites'").fetchone()
 
 
-def test_existing_operator_becomes_supervisor_without_losing_admin(tmp_path, monkeypatch):
+def test_existing_operator_becomes_a_supervisor_without_losing_the_admin(tmp_path, monkeypatch):
     path = tmp_path / "security.db"
     monkeypatch.setattr(settings, "DATABASE_URL", f"sqlite+aiosqlite:///{path}")
     command.upgrade(Config("alembic.ini"), "20261012sec")
@@ -80,8 +80,8 @@ def test_existing_operator_becomes_supervisor_without_losing_admin(tmp_path, mon
     _upgrade_database_sync()
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT role FROM users ORDER BY id").fetchall() == [
-            ("admin",),
-            ("supervisor",),
+            ("platform_admin",),
+            ("site_supervisor",),
         ]
 
 

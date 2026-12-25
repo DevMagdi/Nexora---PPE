@@ -49,7 +49,7 @@ async def sites(db_session):
 
 
 async def test_create_on_another_site_is_refused(test_client, db_session, sites):
-    supervisor = await _account(db_session, "iso-sup", "supervisor", sites["a"].id)
+    supervisor = await _account(db_session, "iso-sup", "site_supervisor", sites["a"].id)
     response = await test_client.post(
         "/api/v1/cameras",
         headers=await _bearer(db_session, supervisor),
@@ -68,7 +68,7 @@ async def test_create_on_another_site_is_refused(test_client, db_session, sites)
 
 
 async def test_create_without_a_site_is_bound_to_the_account_site(test_client, db_session, sites):
-    supervisor = await _account(db_session, "iso-sup-2", "supervisor", sites["a"].id)
+    supervisor = await _account(db_session, "iso-sup-2", "site_supervisor", sites["a"].id)
     response = await test_client.post(
         "/api/v1/cameras",
         headers=await _bearer(db_session, supervisor),
@@ -85,7 +85,7 @@ async def test_create_without_a_site_is_bound_to_the_account_site(test_client, d
 
 async def test_update_to_no_site_is_refused(test_client, db_session, sites):
     own_site = sites["a"].id
-    supervisor = await _account(db_session, "iso-sup-3", "supervisor", sites["a"].id)
+    supervisor = await _account(db_session, "iso-sup-3", "site_supervisor", sites["a"].id)
     created = await test_client.post(
         "/api/v1/cameras",
         headers=await _bearer(db_session, supervisor),
@@ -115,7 +115,7 @@ async def test_update_to_no_site_is_refused(test_client, db_session, sites):
 
 async def test_update_to_another_site_is_refused(test_client, db_session, sites):
     own_site = sites["a"].id
-    supervisor = await _account(db_session, "iso-sup-4", "supervisor", sites["a"].id)
+    supervisor = await _account(db_session, "iso-sup-4", "site_supervisor", sites["a"].id)
     created = await test_client.post(
         "/api/v1/cameras",
         headers=await _bearer(db_session, supervisor),
@@ -141,7 +141,7 @@ async def test_update_to_another_site_is_refused(test_client, db_session, sites)
 
 
 async def test_video_upload_naming_another_site_is_refused(test_client, db_session, sites):
-    supervisor = await _account(db_session, "iso-sup-5", "supervisor", sites["a"].id)
+    supervisor = await _account(db_session, "iso-sup-5", "site_supervisor", sites["a"].id)
     response = await test_client.post(
         "/api/v1/inference/video",
         headers=await _bearer(db_session, supervisor),
@@ -153,7 +153,7 @@ async def test_video_upload_naming_another_site_is_refused(test_client, db_sessi
 
 
 async def test_installation_admin_still_writes_any_site(test_client, db_session, sites):
-    admin = await _account(db_session, "iso-admin", "admin", None)
+    admin = await _account(db_session, "iso-admin", "platform_admin", None)
     response = await test_client.post(
         "/api/v1/cameras",
         headers=await _bearer(db_session, admin),

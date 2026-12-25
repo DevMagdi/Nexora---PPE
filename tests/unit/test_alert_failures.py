@@ -210,7 +210,9 @@ async def test_a_confined_account_sees_only_its_own_sites_failures(test_client, 
     confined = User(
         username="hse",
         password_hash="x",
-        role="hse",
+        # view_alert_failures is what this screen asks for; the safety manager carries it and
+        # the officer does not.
+        role="hse_manager",
         is_active=True,
         must_change_password=False,
         site_id=site_id,

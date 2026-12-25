@@ -16,6 +16,8 @@ sealed for seven.
 
 from __future__ import annotations
 
+import logging
+
 import sqlalchemy as sa
 from alembic import op
 
@@ -55,8 +57,25 @@ ALLOWED_ROLES = (
     "contractor",
 )
 
+logger = logging.getLogger("alembic.runtime.migration")
+
 DEFAULT_RETENTION_DAYS = 1095  # three years
 DEFAULT_LOCKED_DAYS = 2555  # seven years
+
+
+def _has_role_constraint(bind) -> bool:
+    """Whether the users table actually carries the role CHECK constraint.
+
+    It does not on an installation that held a role value outside the old set when 20261217
+    ran: that migration reported the value and skipped adding the constraint, on purpose. This
+    migration used to drop it unconditionally, so those installations could not upgrade at all -
+    the exact ones the earlier migration was written to protect.
+    """
+    inspector = sa.inspect(bind)
+    return any(
+        constraint.get("name") == "ck_users_role_allowed"
+        for constraint in inspector.get_check_constraints("users")
+    )
 
 
 def upgrade() -> None:
@@ -64,22 +83,41 @@ def upgrade() -> None:
 
     # The constraint has to allow the new names before any row is rewritten into one: the old
     # check would refuse the UPDATE, which is exactly what SQLite did the first time this ran.
+    present = _has_role_constraint(bind)
     with op.batch_alter_table("users") as batch:
         batch.add_column(sa.Column("zone", sa.String(80), nullable=True))
         batch.add_column(sa.Column("access_expires_at", sa.DateTime(), nullable=True))
-        batch.drop_constraint("ck_users_role_allowed", type_="check")
-        batch.create_check_constraint(
-            "ck_users_role_allowed",
-            "role IN (" + ", ".join(f"'{role}'" for role in ALLOWED_ROLES) + ")",
-        )
+        if present:
+            batch.drop_constraint("ck_users_role_allowed", type_="check")
 
-    # Now the old names can be rewritten. The wide constraint keeps them allowed afterwards,
-    # so a half-migrated installation is refused by the capability table, not by an insert.
+    # Now the old names can be rewritten.
     for old, new in LEGACY_ROLES.items():
         bind.execute(
             sa.text("UPDATE users SET role = :new WHERE role = :old"),
             {"new": new, "old": old},
         )
+
+    # The constraint goes on last, and only when every row now holds a catalogue name. A row
+    # with a value nobody recognises (an 'operator' written before the column was constrained)
+    # is reported and left as it is: this migration rewrites what it knows and never blocks an
+    # upgrade over a value it does not.
+    unknown = sorted(
+        str(row[0])
+        for row in bind.execute(sa.text("SELECT DISTINCT role FROM users")).fetchall()
+        if row[0] not in ALLOWED_ROLES
+    )
+    if unknown:
+        logger.warning(
+            "Users table holds role value(s) outside the catalogue: %s. The role column is left "
+            "unconstrained; fix those accounts and re-run the upgrade. No row was changed.",
+            unknown,
+        )
+    else:
+        with op.batch_alter_table("users") as batch:
+            batch.create_check_constraint(
+                "ck_users_role_allowed",
+                "role IN (" + ", ".join(f"'{role}'" for role in ALLOWED_ROLES) + ")",
+            )
 
     op.create_table(
         "service_account_tokens",

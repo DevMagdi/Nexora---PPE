@@ -78,11 +78,14 @@ async def _validate_site(db: AsyncSession, site_id: int | None) -> None:
 
 def _user_response(user: User) -> UserResponse:
     from app.core.roles import level as role_level
+    from app.core.roles import normalise_role
 
     return UserResponse(
         id=user.id,
         username=user.username,
-        role=user.role,
+        # A row restored from an old dump can still carry a legacy name; the response model
+        # publishes the catalogue, so it is resolved on the way out.
+        role=normalise_role(user.role) or user.role,
         level=role_level(user.role),
         zone=user.zone,
         portfolio=user.portfolio,

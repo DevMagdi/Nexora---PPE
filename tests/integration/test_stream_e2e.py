@@ -128,7 +128,7 @@ async def seeded_db(engine):
             User(
                 username="admin",
                 password_hash=hash_password("admin123"),
-                role="admin",
+                role="platform_admin",
                 is_active=True,
                 must_change_password=False,
                 token_version=0,

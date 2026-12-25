@@ -58,7 +58,7 @@ async def test_a_read_only_account_gets_the_same_redacted_address(test_client, d
     hse = User(
         username="hse20",
         password_hash="x",
-        role="hse",
+        role="hse_officer",
         is_active=True,
         must_change_password=False,
         site_id=site.id,

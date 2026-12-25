@@ -56,8 +56,8 @@ async def estate(db_session):
     site_b = await _site(db_session, "Site B")
     camera_a = await _camera(db_session, "Gate A", site_a.id)
     camera_b = await _camera(db_session, "Gate B", site_b.id)
-    admin = await _account(db_session, "sound.admin", "admin")
-    supervisor_a = await _account(db_session, "sound.sup.a", "supervisor", site_a.id)
+    admin = await _account(db_session, "sound.admin", "platform_admin")
+    supervisor_a = await _account(db_session, "sound.sup.a", "site_supervisor", site_a.id)
     viewer = await _account(db_session, "sound.viewer", "viewer")
     return {
         "site_a": site_a,
@@ -373,7 +373,7 @@ async def test_only_an_administrator_touches_the_tenant_default(
     db_session.add(site)
     await db_session.commit()
     await db_session.refresh(site)
-    supervisor = await _account(db_session, "sound-super", "supervisor", site.id)
+    supervisor = await _account(db_session, "sound-super", "site_supervisor", site.id)
     response = await test_client.put(
         "/api/v1/alert-sounds",
         headers=await _bearer(db_session, supervisor),
@@ -386,7 +386,7 @@ async def test_only_an_administrator_touches_the_tenant_default(
 async def test_a_supervisor_can_change_a_sound_but_not_silence_it(
     test_client, estate, db_session
 ) -> None:
-    supervisor = await _account(db_session, "sound-super-2", "supervisor", estate["site_a"].id)
+    supervisor = await _account(db_session, "sound-super-2", "site_supervisor", estate["site_a"].id)
     headers = await _bearer(db_session, supervisor)
 
     changed = await test_client.put(
