@@ -12,10 +12,11 @@ them rather than from the site.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, timedelta
 
 from app.core.auth import hash_password
 from app.db.models import Camera, CameraZone, Site, User, Violation, utc_now
+from app.reports.shift import current_shift, site_zone
 from tests.support import auth_headers
 
 ZONE_A = "خط التعبئة"
@@ -52,7 +53,17 @@ async def _fixture(db):
             CameraZone(camera_id=outside.id, name=ZONE_B, kind="work", polygon=[[0, 0]]),
         ]
     )
+    # The violation goes in the shift it is reported under, and the request is derived from the
+    # same instant: this used to place it twenty minutes before "now" and always ask for the
+    # morning shift, which is the same shift only while the site's clock is between 08:20 and
+    # 16:20. Outside that band the report was correctly empty and the suite went red for the
+    # time of day. `current_shift` names the shift from the same table the route builds its
+    # window from, and the day is that instant's own day in the site's timezone, so the fixture
+    # and the request cannot disagree about which shift it belongs to.
     now = utc_now()
+    occurred = now - timedelta(minutes=20)
+    day = occurred.replace(tzinfo=UTC).astimezone(site_zone()).date()
+    shift = current_shift(occurred).key
     for camera, zone in ((inside, ZONE_A), (outside, ZONE_B)):
         db.add(
             Violation(
@@ -60,8 +71,8 @@ async def _fixture(db):
                 violation_type="NO-Hardhat",
                 zone=zone,
                 confidence=0.9,
-                timestamp=now - timedelta(minutes=20),
-                due_at=now + timedelta(minutes=100),
+                timestamp=occurred,
+                due_at=occurred + timedelta(minutes=100),
             )
         )
     officer = User(
@@ -85,15 +96,14 @@ async def _fixture(db):
     await db.commit()
     await db.refresh(officer)
     await db.refresh(manager)
-    return site, officer, manager
+    return site, officer, manager, day, shift
 
 
 async def test_the_shift_report_carries_only_the_accounts_zone(test_client, db_session):
-    site, officer, manager = await _fixture(db_session)
-    day = datetime.now(UTC).date()
+    site, officer, manager, day, shift = await _fixture(db_session)
 
     confined = await test_client.get(
-        f"/api/v1/reports/shift?site_id={site.id}&day={day}&shift=morning",
+        f"/api/v1/reports/shift?site_id={site.id}&day={day}&shift={shift}",
         headers=await auth_headers(db_session, officer),
     )
     assert confined.status_code == 200, confined.text
@@ -103,7 +113,7 @@ async def test_the_shift_report_carries_only_the_accounts_zone(test_client, db_s
 
     # The manager is not zone-confined and sees both, so the difference is the account.
     whole = await test_client.get(
-        f"/api/v1/reports/shift?site_id={site.id}&day={day}&shift=morning",
+        f"/api/v1/reports/shift?site_id={site.id}&day={day}&shift={shift}",
         headers=await auth_headers(db_session, manager),
     )
     assert whole.status_code == 200, whole.text
@@ -120,9 +130,8 @@ async def test_the_head_state_export_is_closed_to_the_zone_account_by_capability
     report, and the export is scoped here as well - not because it was open, but because a
     capability can be granted later and the rule should already be in place when it is.
     """
-    site, officer, manager = await _fixture(db_session)
-    day = datetime.now(UTC).date()
-    url = f"/api/v1/reports/head-states/export?site_id={site.id}&day={day}&shift=morning"
+    site, officer, manager, day, shift = await _fixture(db_session)
+    url = f"/api/v1/reports/head-states/export?site_id={site.id}&day={day}&shift={shift}"
 
     refused = await test_client.get(url, headers=await auth_headers(db_session, officer))
     assert refused.status_code == 403, refused.text
