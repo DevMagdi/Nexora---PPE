@@ -20,7 +20,7 @@ import pytest
 from sqlalchemy import func, select, text
 
 from app.core.auth import hash_password, reset_denial_throttle
-from app.core.roles import ROLES, can, requires_site, requires_zone
+from app.core.roles import ROLES, can, requires_portfolio, requires_site, requires_zone
 from app.db.models import (
     AuditLog,
     Camera,
@@ -60,8 +60,12 @@ SCENARIOS = [
         "camera_zone_create",
     ),
     Scenario(
+        # A contractor administrator administers contractors, so this scenario asks for the
+        # role it may hand out. The refusal of the client's own roles is proved on its own in
+        # tests/integration/test_roles_and_isolation.py.
         "user create", "POST", "/api/v1/auth/users", "manage_users", "users",
-        {"username": "role-made-user", "role": "viewer", "site_id": "{site}"}, "user.created",
+        {"username": "role-made-user", "role": "contractor_user", "site_id": "{site}",
+         "zone": "خط التعبئة"}, "user.created",
     ),
     Scenario(
         "alert sound", "PUT", "/api/v1/alert-sounds", "manage_alert_sounds",
@@ -96,8 +100,8 @@ async def _count(db, table: str) -> int:
 
 @pytest.fixture
 async def stage(db_session):
-    site = Site(name="Scenario plant", kind="factory")
-    other = Site(name="Other plant", kind="factory")
+    site = Site(name="Scenario plant", kind="factory", portfolio="scenario-portfolio")
+    other = Site(name="Other plant", kind="factory", portfolio="scenario-portfolio")
     db_session.add_all([site, other])
     await db_session.commit()
     await db_session.refresh(site)
@@ -133,6 +137,7 @@ async def stage(db_session):
             role=role,
             site_id=site.id if requires_site(role) else None,
             zone="خط التعبئة" if requires_zone(role) else None,
+            portfolio="scenario-portfolio" if requires_portfolio(role) else None,
             password_hash=hash_password("StrongPass!2026-Local"),
             is_active=True,
             must_change_password=False,
