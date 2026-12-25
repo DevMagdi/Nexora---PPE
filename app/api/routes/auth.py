@@ -79,15 +79,19 @@ async def _validate_site(db: AsyncSession, site_id: int | None) -> None:
 
 
 def _user_response(user: User) -> UserResponse:
+    from app.core.roles import ROLE_LABELS, normalise_role
     from app.core.roles import level as role_level
-    from app.core.roles import normalise_role
 
+    published = normalise_role(user.role) or user.role
     return UserResponse(
         id=user.id,
         username=user.username,
         # A row restored from an old dump can still carry a legacy name; the response model
         # publishes the catalogue, so it is resolved on the way out.
-        role=normalise_role(user.role) or user.role,
+        role=published,
+        # The same table the catalogue serves, so a screen can announce a role change without
+        # keeping its own Arabic for it.
+        role_label_ar=ROLE_LABELS.get(published, ""),
         level=role_level(user.role),
         zone=user.zone,
         portfolio=user.portfolio,
@@ -102,9 +106,14 @@ def _user_response(user: User) -> UserResponse:
 def _require_site_for_role(role: str | None, site_id: int | None) -> None:
     """A site role without a site would see every plant, which is the opposite of the point."""
     if role and requires_site(role) and site_id is None:
+        # Named after the role that was asked for: this said "contractor" for every site role,
+        # including a viewer or a service account.
+        from app.core.roles import ROLE_LABELS, normalise_role
+
+        label = ROLE_LABELS.get(normalise_role(role) or role, role)
         raise HTTPException(
             status_code=422,
-            detail="A contractor account must be confined to one site",
+            detail=f"A {label} account must be confined to one site",
         )
 
 

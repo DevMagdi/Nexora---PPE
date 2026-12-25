@@ -142,6 +142,10 @@ class UserResponse(BaseModel):
     id: int
     username: str
     role: UserRole
+    # The role's name in the language the screen shows. Without it a console announcing a
+    # change has a code to translate, and a second translation table is how the screen and the
+    # server start disagreeing about what a role is called.
+    role_label_ar: str = ""
     # The role's seniority from the one table, so a screen can compare accounts without
     # knowing any role by name.
     level: int = 0
