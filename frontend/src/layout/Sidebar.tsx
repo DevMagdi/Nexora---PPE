@@ -107,10 +107,15 @@ function Navigation({ tab, onNavigate, can, user, model }: Omit<Props, "open" | 
           <ShieldCheck className="size-3.5 shrink-0" strokeWidth={1.5} />
           وزن معتمد · استدلال محلي
         </div>
-        <div dir="ltr" className="latin mt-1.5 break-all text-[9px] text-muted-foreground">
-          {model?.model ?? "…"}
-          {model ? ` · ${Math.round(model.confidence * 100)}%` : ""}
-        </div>
+        {/* The file name and the confidence are engineering detail: named in Arabic so nobody
+            has to guess what the number means, and shown only to the roles that work on the
+            installation. */}
+        {can(user, "manage_cameras") && model ? (
+          <div className="mt-1.5 text-[9px] text-muted-foreground">
+            الوزن المعتمد <span className="latin" dir="ltr">{model.model}</span> · ثقة التدريب{" "}
+            {Math.round(model.confidence * 100)}%
+          </div>
+        ) : null}
         <p className="eyebrow mt-4 !text-[8px] !text-muted-foreground" dir="ltr">
           SAFETY IS AN OPERATING STANDARD.
         </p>

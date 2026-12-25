@@ -229,6 +229,7 @@ export default function App({ user }: { user: MeResponse }) {
       <ViolationsPage
         key={`${range}-${site}`}
         {...commonEvents}
+        canExport={canDo(user, "export_data")}
         from={stats.data?.from}
         to={stats.data?.to}
         siteId={site ? Number(site) : undefined}
