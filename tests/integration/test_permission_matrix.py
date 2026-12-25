@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from app.core.auth import hash_password
-from app.core.roles import ROLES, can, requires_site, requires_zone
+from app.core.roles import ROLES, can, requires_portfolio, requires_site, requires_zone
 from app.db.models import Camera, Site, User, Violation, utc_now
 from tests.conftest import CSRF_HEADERS
 from tests.support import session_token
@@ -51,7 +51,9 @@ BODIES = {
 
 @pytest.fixture
 async def matrix(db_session):
-    site = Site(name="Matrix plant", kind="factory")
+    # The site sits in the portfolio the portfolio_owner account below carries: an owner with
+    # no portfolio is refused, and an owner whose portfolio holds no site reads nothing.
+    site = Site(name="Matrix plant", kind="factory", portfolio="matrix-portfolio")
     db_session.add(site)
     await db_session.commit()
     await db_session.refresh(site)
@@ -82,6 +84,7 @@ async def matrix(db_session):
             role=role,
             site_id=site.id if requires_site(role) else None,
             zone="خط التعبئة" if requires_zone(role) else None,
+            portfolio="matrix-portfolio" if requires_portfolio(role) else None,
             password_hash=hash_password("StrongPass!2026-Local"),
             is_active=True,
             must_change_password=False,
