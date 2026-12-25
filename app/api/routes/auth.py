@@ -5,7 +5,7 @@ from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import totp
@@ -755,22 +755,35 @@ async def list_users(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_capability("manage_users")),
 ):
-    """The accounts this administrator may administer, and no others.
+    """The accounts this administrator administers, and no others.
 
     The list used to answer with every account on the installation, so an administrator confined
     to one plant read another plant's staff - the one screen that names people, on the one query
     that ignored the site boundary. Nexora is sold per plant, and some customers run several.
 
-    The boundary is `apply_site_scope` from `app.api.deps`, the same rule cameras, sites and
-    violations are confined by, and the same one `_refuse_foreign_site` applies to a single row
-    on the write paths - so the screen cannot list an account the API then refuses to change.
-    The level rule is deliberately not a filter here: a peer at or above the actor's level is
-    still its own site's account, and hiding it would also hide the target the level rule is
-    asserted against.
+    Two rules, each taken from the place that already owns it. The site boundary is
+    `apply_site_scope` from `app.api.deps`, the same rule cameras, sites and violations are
+    confined by and the same one `_refuse_foreign_site` applies to a single row on the write
+    paths. Where the catalogue says which roles this administrator may hand out
+    (`ASSIGNABLE_ROLES`), the list is limited to those roles plus the actor's own account: a
+    contractor's administrator is confined to a site but answers for its contractors only, and
+    without that second rule it read the client's site administrator and safety staff at the
+    plant it works in - every one of which the API refuses to change. The account has no firm
+    on it, so that rule is role and site, not firm: a peer contractor's own workers at the same
+    plant are in the list.
+
+    What it does not promise: a peer at the actor's own level is still listed where the
+    catalogue has no assignable set to narrow it (a site administrator, whose list stays every
+    account at its site). The level rule is a write rule that refuses that peer with 403, not a
+    reason to hide a row the screen has to render.
     """
     from app.api.deps import apply_site_scope
+    from app.core.roles import ASSIGNABLE_ROLES, normalise_role
 
     query = apply_site_scope(select(User), admin, User.site_id)
+    assignable = ASSIGNABLE_ROLES.get(normalise_role(admin.role))
+    if assignable:
+        query = query.where(or_(User.role.in_(assignable), User.id == admin.id))
     result = await db.execute(query.order_by(User.id))
     return [_user_response(user) for user in result.scalars().all()]
 
