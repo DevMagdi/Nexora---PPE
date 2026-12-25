@@ -350,7 +350,7 @@ async def test_it_does_not_touch_accounts(session_factory, frames):
     async with session_factory() as db:
         users = (await db.execute(select(User))).scalars().all()
     assert [user.username for user in users] == ["site.admin"]
-    assert users[0].role == "admin"
+    assert users[0].role == "platform_admin"
 
 
 async def test_the_batch_is_recorded_with_its_identity(session_factory, frames):

@@ -191,6 +191,19 @@ async def anon_client(db_session: AsyncSession):
 
 
 @pytest.fixture(autouse=True)
+def _no_alert_retry_backoff(monkeypatch):
+    """Retries stay on, the waiting between them does not.
+
+    A failure path that sleeps makes the suite slow, and the sleep exists for a real site (a
+    phone that was offline for a second), not for a test asserting the failure. The attempts
+    themselves are still exercised.
+    """
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "ALERT_SEND_BACKOFF_SECONDS", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def controlled_camera_allowlist(monkeypatch):
     from app.core.config import settings
 
