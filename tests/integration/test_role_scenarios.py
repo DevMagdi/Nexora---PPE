@@ -24,6 +24,7 @@ from app.core.roles import ROLES, can, requires_portfolio, requires_site, requir
 from app.db.models import (
     AuditLog,
     Camera,
+    CameraZone,
     ServiceAccountToken,
     Site,
     User,
@@ -167,6 +168,18 @@ async def stage(db_session):
     await db_session.commit()
     await db_session.refresh(camera)
     await db_session.refresh(other_camera)
+    # The zone the scenario accounts are confined to has to exist on the site, because the
+    # account routes refuse a zone no camera carries: a confined account scoped to a name that
+    # is not there sees nothing and says nothing.
+    db_session.add(
+        CameraZone(
+            camera_id=camera.id,
+            name="خط التعبئة",
+            kind="work",
+            polygon=[[0.1, 0.1], [0.6, 0.1], [0.6, 0.9], [0.1, 0.9]],
+        )
+    )
+    await db_session.commit()
 
     violation = Violation(
         camera_id=camera.id, violation_type="NO-Hardhat", confidence=0.9, timestamp=utc_now()

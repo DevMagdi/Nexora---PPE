@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from app.core.auth import hash_password
 from app.core.roles import requires_site, requires_zone
-from app.db.models import Camera, Site, User
+from app.db.models import Camera, CameraZone, Site, User
 from tests.support import auth_headers
 
 
@@ -222,6 +222,22 @@ async def test_a_contractor_administrator_cannot_create_the_clients_own_roles(
     await db_session.commit()
     await db_session.refresh(site)
 
+    # The zone the contractor's own staff are confined to has to exist on a camera at that
+    # site: the account routes refuse a zone no camera carries, because such an account sees
+    # nothing and says nothing.
+    camera = Camera(
+        name="Contractor gate",
+        source_type="rtsp",
+        source_uri="rtsp://192.168.10.90/live",
+        site_id=site.id,
+        enabled_classes=["helmet"],
+    )
+    db_session.add(camera)
+    await db_session.commit()
+    await db_session.refresh(camera)
+    db_session.add(CameraZone(camera_id=camera.id, name="A", kind="work", polygon=[[0, 0]]))
+    await db_session.commit()
+
     contractor = await _user(db_session, "contractor-admin", "contractor_admin")
     contractor.site_id = site.id
     await db_session.commit()
@@ -304,6 +320,20 @@ async def test_a_zone_confined_account_cannot_exist_without_a_zone(test_client, 
     )
     assert refused.status_code == 422, refused.text
     assert "zone" in refused.text.lower()
+
+    # The zone has to exist on a camera at the site, which is the second half of the same rule.
+    camera = Camera(
+        name="Zone gate",
+        source_type="rtsp",
+        source_uri="rtsp://192.168.10.91/live",
+        site_id=site.id,
+        enabled_classes=["helmet"],
+    )
+    db_session.add(camera)
+    await db_session.commit()
+    await db_session.refresh(camera)
+    db_session.add(CameraZone(camera_id=camera.id, name="A", kind="work", polygon=[[0, 0]]))
+    await db_session.commit()
 
     allowed = await test_client.post(
         "/api/v1/auth/users",

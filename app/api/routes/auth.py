@@ -119,6 +119,39 @@ def _require_portfolio_for_role(role: str | None, portfolio: str | None) -> None
         )
 
 
+async def _require_zone_exists(db, site_id: int | None, zone: str | None) -> None:
+    """The zone has to be a zone that exists, not a string that is not blank.
+
+    A non-blank check passes a name one letter away from the real one, and the account then sees
+    nothing while every rule reports it as correctly scoped - the same silent empty screen the
+    zone-requiring rule was written to end. The names come from the zones actually drawn on the
+    site's cameras, which is what the queries match against and what the seed already validates.
+    """
+    from app.db.models import Camera, CameraZone
+
+    wanted = (zone or "").strip()
+    if not wanted:
+        return
+    query = select(CameraZone.name).join(Camera, Camera.id == CameraZone.camera_id)
+    if site_id is not None:
+        query = query.where(Camera.site_id == site_id)
+    known = sorted({row[0] for row in (await db.execute(query.distinct())).all()})
+    if wanted in known:
+        return
+    if not known:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "No zone is drawn on this site's cameras yet; draw one before assigning a "
+                "zone-confined account"
+            ),
+        )
+    raise HTTPException(
+        status_code=422,
+        detail=f"Unknown zone {wanted!r}; this site's cameras carry: {', '.join(known)}",
+    )
+
+
 def _require_zone_for_role(role: str | None, zone: str | None) -> None:
     """A zone-requiring role without a zone is a misconfiguration, not an empty queue.
 
@@ -770,6 +803,7 @@ async def create_user(
     _require_site_for_role(body.role, body.site_id)
     _require_portfolio_for_role(body.role, body.portfolio)
     _require_zone_for_role(body.role, body.zone)
+    await _require_zone_exists(db, body.site_id, body.zone)
     password = _generate_user_password(username)
     user = User(
         username=username,
@@ -858,6 +892,7 @@ async def update_user(
     _require_site_for_role(user.role, user.site_id)
     _require_portfolio_for_role(user.role, user.portfolio)
     _require_zone_for_role(user.role, user.zone)
+    await _require_zone_exists(db, user.site_id, user.zone)
 
     if was_admin and (normalise_role(user.role) != PLATFORM_ADMIN or not user.is_active):
         admins = await db.execute(
