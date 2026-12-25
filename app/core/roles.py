@@ -189,9 +189,18 @@ CAPABILITIES: dict[str, frozenset[str]] = {
             VIEW_MODEL_IDENTITY,
         }
     ),
-    # The safety officer works the alerts in their own zone.
+    # The safety officer works the alerts in their own zone, including the ones that failed:
+    # an officer who cannot see that a channel is broken keeps working a shift nobody hears
+    # about.
     HSE_OFFICER: frozenset(
-        {VIEW_VIOLATIONS, RESOLVE_VIOLATIONS, VIEW_REPORTS, VIEW_LIVE, VIEW_RECORDING}
+        {
+            VIEW_VIOLATIONS,
+            RESOLVE_VIOLATIONS,
+            VIEW_REPORTS,
+            VIEW_ALERT_FAILURES,
+            VIEW_LIVE,
+            VIEW_RECORDING,
+        }
     ),
     # The supervisor acts on the floor, in their own site.
     SITE_SUPERVISOR: frozenset(

@@ -205,3 +205,22 @@ def test_the_alert_sound_write_roles_are_the_capability_holders():
         roles.SITE_ADMIN,
         roles.SITE_SUPERVISOR,
     }
+
+
+def test_the_officer_who_works_the_alerts_can_see_the_ones_that_failed():
+    """A safety officer on the floor is the person who needs the failed-alert screen.
+
+    The officer works the alerts in their zone; a channel that has been broken for a week is
+    exactly what they must be able to see, and it changes nothing else about the role: no live
+    controls, no accounts, no equipment.
+    """
+    assert roles.can(roles.HSE_OFFICER, roles.VIEW_ALERT_FAILURES)
+    assert not roles.can(roles.HSE_OFFICER, roles.MANAGE_CAMERAS)
+    assert not roles.can(roles.HSE_OFFICER, roles.MANAGE_USERS)
+    assert not roles.can(roles.HSE_OFFICER, roles.MANAGE_RETENTION)
+    # The auditor still reads the record and never the live stream.
+    assert not roles.can(roles.AUDITOR, roles.VIEW_LIVE)
+    assert roles.can(roles.AUDITOR, roles.VIEW_ALERT_FAILURES)
+    # The portfolio owner answers for every site in its portfolio, and its scope says so.
+    assert roles.can(roles.PORTFOLIO_OWNER, roles.VIEW_ALERT_FAILURES)
+    assert roles.ROLE_SCOPE[roles.PORTFOLIO_OWNER] == roles.SCOPE_PORTFOLIO
