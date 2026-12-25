@@ -755,7 +755,22 @@ async def list_users(
     db: AsyncSession = Depends(get_db),
     admin: User = Depends(require_capability("manage_users")),
 ):
-    query = select(User)
+    """The accounts this administrator may administer, and no others.
+
+    The list used to answer with every account on the installation, so an administrator confined
+    to one plant read another plant's staff - the one screen that names people, on the one query
+    that ignored the site boundary. Nexora is sold per plant, and some customers run several.
+
+    The boundary is `apply_site_scope` from `app.api.deps`, the same rule cameras, sites and
+    violations are confined by, and the same one `_refuse_foreign_site` applies to a single row
+    on the write paths - so the screen cannot list an account the API then refuses to change.
+    The level rule is deliberately not a filter here: a peer at or above the actor's level is
+    still its own site's account, and hiding it would also hide the target the level rule is
+    asserted against.
+    """
+    from app.api.deps import apply_site_scope
+
+    query = apply_site_scope(select(User), admin, User.site_id)
     result = await db.execute(query.order_by(User.id))
     return [_user_response(user) for user in result.scalars().all()]
 
@@ -785,10 +800,14 @@ def _refuse_foreign_site(actor: User, site_id: int | None) -> None:
     initial password in the response, and could sign in as it: one site's administrator reading
     another site's record. The site is the tenant boundary in this product, so it holds on the
     administrative paths too.
+
+    The comparison is not written here: `in_site_scope` is the object-level half of the rule
+    `list_users` applies as a query filter, so a read and a write cannot disagree about where
+    the boundary is.
     """
-    if actor.site_id is None:
-        return
-    if site_id != actor.site_id:
+    from app.api.deps import in_site_scope
+
+    if not in_site_scope(actor, site_id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="An account confined to a site administers that site only",
