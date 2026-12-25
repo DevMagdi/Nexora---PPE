@@ -60,7 +60,7 @@ async def _user(session, username: str) -> User | None:
 
 async def main() -> int:
     async with AsyncSessionLocal() as session:
-        await _site(session)
+        site = await _site(session)
 
         # The application creates the bootstrap administrator on first start with a forced
         # password change. The specs sign in and stay signed in, so that flag is cleared here.
@@ -92,8 +92,11 @@ async def main() -> int:
             session.add(supervisor)
         supervisor.password_hash = hash_password(SUPERVISOR_PASSWORD)
         supervisor.role = normalise_role("supervisor")
-        # The specs start from "a supervisor with no site scope" and then assign one.
-        supervisor.site_id = None
+        # A supervisor is a site role, and the API refuses to create one without a site - or to
+        # restore one once it holds the role. A seed that wrote the state the product refuses put
+        # the spec suite somewhere no person could get to, and a spec that scoped the account
+        # left it scoped for the rest of the run.
+        supervisor.site_id = site.id
         supervisor.is_active = True
         supervisor.must_change_password = False
         supervisor.totp_secret_enc = encrypt_text(SERVING_TOTP_SECRET)
