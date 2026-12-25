@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 from sqlalchemy import select
 
 from app.core.auth import hash_password
@@ -10,8 +12,17 @@ from app.core.violation_checker import ViolationEvent
 logger = get_logger(__name__)
 
 
-async def save_violation(violation: ViolationEvent) -> int | None:
+async def save_violation(
+    violation: ViolationEvent, *, alert_channels: Sequence[str] = ()
+) -> int | None:
+    """Record the violation, and the alerts it owes, in one transaction.
+
+    The alert rows are written here rather than after the fact so that the two cannot come
+    apart: a stored violation whose alert was never written is a person who was never told,
+    and an alert for a violation that was not stored is a message about nothing.
+    """
     try:
+        from app.alerts.outbox import write_outbox_rows
         from app.db.models import Violation
         from app.db.session import AsyncSessionLocal
 
@@ -24,6 +35,8 @@ async def save_violation(violation: ViolationEvent) -> int | None:
                 frame_path=violation.frame_path,
             )
             session.add(db_violation)
+            await session.flush()
+            await write_outbox_rows(session, db_violation.id, alert_channels)
             await session.commit()
             await session.refresh(db_violation)
             return db_violation.id

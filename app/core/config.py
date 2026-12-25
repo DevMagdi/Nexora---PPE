@@ -178,15 +178,22 @@ class Settings(BaseSettings):
     VIOLATION_PERSIST_SECONDS: int = 8
     VIOLATION_PERSIST_FLOOR_SECONDS: int = 8
     ALERT_DISPLAY_SECONDS: float = 3.0
-    # Alert dispatch runs off the frame loop through this bounded queue. When it is
-    # full the alert is dropped and logged instead of stalling the camera.
-    ALERT_QUEUE_MAX: int = Field(default=32, ge=1, le=1000)
-    # On shutdown, queued alerts get this long to finish before they are dropped.
+    # Alerts are owed, not queued: the violation and one alert row per channel are written in
+    # the same transaction, and a worker drains them. A slow channel costs time, never the
+    # alert.
+    ALERT_MAX_ATTEMPTS: int = Field(default=6, ge=1, le=50)
+    # The wait after a failed attempt doubles from here, up to the cap: a channel that is down
+    # for an hour is asked a few times, not every poll.
+    ALERT_RETRY_BACKOFF_SECONDS: float = Field(default=30.0, ge=0, le=3600)
+    ALERT_RETRY_BACKOFF_MAX_SECONDS: float = Field(default=3600.0, ge=0, le=86400)
+    # One pass takes at most this many owed alerts, and waits at most this long for a wake.
+    ALERT_OUTBOX_BATCH: int = Field(default=20, ge=1, le=500)
+    ALERT_OUTBOX_POLL_SECONDS: float = Field(default=2.0, ge=0.05, le=60)
+    # A row claimed by a worker that then died is owed again after this long.
+    ALERT_OUTBOX_CLAIM_LEASE_SECONDS: float = Field(default=300.0, ge=1, le=86400)
+    # On shutdown, owed alerts get this long to finish before the process stops; the rows stay
+    # in the database and the next start drains them.
     ALERT_SHUTDOWN_DRAIN_SECONDS: float = Field(default=5.0, ge=0, le=60)
-    # A handler that fails is tried again before the alert is recorded as failed: a phone that
-    # was briefly offline is not the same event as a channel that is broken.
-    ALERT_SEND_ATTEMPTS: int = Field(default=2, ge=1, le=10)
-    ALERT_SEND_BACKOFF_SECONDS: float = Field(default=0.2, ge=0, le=30)
     # One CSV export may not exceed this many rows; the API answers with a clear error
     # naming the limit so the caller narrows the range instead of exhausting memory.
     EXPORT_MAX_ROWS: int = Field(default=50_000, ge=1, le=1_000_000)

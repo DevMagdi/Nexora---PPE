@@ -14,7 +14,8 @@ import cv2
 from app.alerts.base import AlertHandler
 from app.alerts.dispatcher import AlertDispatcher
 from app.alerts.email_handler import EmailHandler
-from app.alerts.reasons import EVIDENCE_NOT_SAVED, PERSIST_FAILED, QUEUE_FULL
+from app.alerts.outbox import AlertOutboxWorker
+from app.alerts.reasons import EVIDENCE_NOT_SAVED, PERSIST_FAILED
 from app.alerts.telegram_handler import TelegramHandler, telegram_configured
 from app.alerts.webhook_handler import SlackWebhookHandler, WebhookHandler
 from app.alerts.whatsapp_handler import WhatsAppCloudHandler, whatsapp_configured
@@ -147,12 +148,11 @@ class CameraManager:
         )
 
         self._dispatcher = AlertDispatcher(self._build_alert_handlers())
-        # Alerts leave the frame loop through this bounded queue: a slow mail server
-        # must never hold up frame processing. When it is full the alert is dropped
-        # and recorded instead of growing without limit.
-        self._alert_queue: asyncio.Queue = asyncio.Queue(maxsize=settings.ALERT_QUEUE_MAX)
+        # Alerts leave the frame loop as rows in the database, written with the violation they
+        # belong to, and this worker drains them: a slow mail server must never hold up frame
+        # processing, and a full one must never cost the alert.
+        self._alert_outbox = AlertOutboxWorker(self._dispatcher)
         self._alert_task: asyncio.Task | None = None
-        self._accepting_alerts = True
         # Camera health has its own path out: a blind camera is announced even when there
         # are no violations to dispatch, so it cannot wait behind the alert queue.
         self._telegram: TelegramHandler | None = (
@@ -300,9 +300,8 @@ class CameraManager:
             await task
 
     async def stop(self) -> None:
-        # Nothing new may be queued from here on; whatever is already queued gets a
-        # bounded chance to finish, so a shutdown does not silently lose alerts.
-        self._accepting_alerts = False
+        # Whatever is already owed gets a bounded chance to go out before the worker stops.
+        # Anything left stays in the database, and the next start drains it.
         for task_attr in ("_cleanup_task", "_health_task"):
             task = getattr(self, task_attr)
             if task is not None:
@@ -842,7 +841,9 @@ class CameraManager:
             violation.frame_path = rel_path
             violation.reason = EVIDENCE_NOT_SAVED if evidence_failed else None
 
-            violation_id = await save_violation(violation)
+            violation_id = await save_violation(
+                violation, alert_channels=self._alert_outbox.channels()
+            )
             violation.violation_id = violation_id
             await record_alert_log(
                 violation_id=violation_id,
@@ -862,7 +863,8 @@ class CameraManager:
                     error_msg=EVIDENCE_NOT_SAVED,
                 )
 
-            await self._enqueue_alert(violation)
+            self._ensure_alert_worker()
+            self._alert_outbox.wake()
 
     # ------------------------------------------------------------------
     # Camera health: blind, moved, or lying about the time
@@ -1242,61 +1244,41 @@ class CameraManager:
             self._alert_task = asyncio.create_task(self._alert_worker(), name="alert-dispatch")
 
     async def _drain_alerts(self) -> None:
-        """Give queued alerts a bounded chance to be sent before the worker stops."""
-        if self._alert_task is None or self._alert_task.done():
-            return
-        if self._alert_queue.empty():
-            return
-        timeout = settings.ALERT_SHUTDOWN_DRAIN_SECONDS
-        pending = self._alert_queue.qsize()
-        if timeout <= 0:
-            logger.warning("Shutdown: dropping %d queued alert(s) (drain disabled)", pending)
-            return
-        try:
-            await asyncio.wait_for(self._alert_queue.join(), timeout=timeout)
-            logger.info("Shutdown: %d queued alert(s) finished sending", pending)
-        except TimeoutError:
-            logger.warning(
-                "Shutdown: %d queued alert(s) still pending after %.1fs; dropping them",
-                self._alert_queue.qsize(),
-                timeout,
-            )
+        """Give the alerts already owed a bounded chance to go out before the worker stops.
 
-    async def _enqueue_alert(self, violation) -> None:
-        if not self._accepting_alerts:
-            logger.warning(
-                "Shutting down; not queueing alert for violation %s",
-                getattr(violation, "violation_id", None),
-            )
+        Nothing is lost if this runs out of time: the rows are still in the database, and the
+        next start picks them up.
+        """
+        timeout = settings.ALERT_SHUTDOWN_DRAIN_SECONDS
+        if timeout <= 0:
+            logger.warning("Shutdown: not draining owed alerts (drain disabled)")
             return
-        self._ensure_alert_worker()
-        try:
-            self._alert_queue.put_nowait(violation)
-        except asyncio.QueueFull:
-            logger.warning(
-                "Alert queue is full (%d); dropping dispatch for violation %s",
-                self._alert_queue.maxsize,
-                getattr(violation, "violation_id", None),
-            )
-            await record_alert_log(
-                violation_id=getattr(violation, "violation_id", None),
-                handler_type="queue",
-                success=False,
-                error_msg=QUEUE_FULL,
-            )
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            try:
+                # Bounded inside the pass too: one wedged channel must not hold the process
+                # open past the window the operator allowed. The row stays claimed, and the
+                # next start takes it back once its lease runs out.
+                report = await asyncio.wait_for(
+                    self._alert_outbox.drain_once(), timeout=remaining
+                )
+            except TimeoutError:
+                break
+            except Exception as exc:
+                logger.warning("Shutdown: alert outbox drain failed (%s)", type(exc).__name__)
+                return
+            if not report["claimed"]:
+                return
+        logger.info(
+            "Shutdown: owed alerts still being sent when the %.1fs drain ran out", timeout
+        )
 
     async def _alert_worker(self) -> None:
-        """Send alerts off the frame loop, one at a time, until the manager stops."""
-        while True:
-            violation = await self._alert_queue.get()
-            try:
-                await self._dispatcher.dispatch(violation)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # a handler failure must not kill the worker
-                logger.warning("Alert dispatch failed (%s)", type(exc).__name__)
-            finally:
-                self._alert_queue.task_done()
+        """Send owed alerts off the frame loop, until the manager stops."""
+        await self._alert_outbox.run()
 
     def _on_frame_task_done(self, entry: _CameraEntry, task: asyncio.Task) -> None:
         """Record a frame task that failed, whether or not another frame ever arrives.
@@ -1843,7 +1825,7 @@ class CameraManager:
             "worker_tasks_alive": tasks_alive,
             "cameras_running": running,
             "alert_worker": self._alert_task is not None and not self._alert_task.done(),
-            "alert_queue_depth": self._alert_queue.qsize(),
+            "alert_queue_depth": self._alert_outbox.pending,
             "degraded": len(entries) > 0 and running == 0,
         }
 

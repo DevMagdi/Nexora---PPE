@@ -362,7 +362,9 @@ def test_every_handler_type_the_code_can_emit_has_an_arabic_name():
         text = path.read_text(encoding="utf-8")
         emitted.update(re.findall(r'handler_type\s*=\s*"([a-z_]+)"', text))
 
-    assert {"telegram", "whatsapp", "email", "webhook", "slack", "db", "queue"} <= emitted
+    # "queue" is not written any more: an alert is a row in alert_outbox now, not an item in a
+    # bounded queue. The name stays so the rows an installation already holds still render.
+    assert {"telegram", "whatsapp", "email", "webhook", "slack", "db"} <= emitted
     missing = sorted(name for name in emitted if name not in CHANNEL_LABELS)
     assert missing == [], f"handler types with no Arabic name: {missing}"
     assert len({CHANNEL_LABELS[name] for name in emitted}) == len(emitted)

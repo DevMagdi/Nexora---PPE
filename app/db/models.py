@@ -303,6 +303,46 @@ class AlertLog(Base):
     violation: Mapped[Violation | None] = relationship("Violation", back_populates="alert_logs")
 
 
+class AlertOutbox(Base):
+    """An alert that is owed, written in the transaction that records its violation.
+
+    One row per violation and channel: the same violation cannot owe the same channel twice,
+    which is what makes a retry safe. ``status`` moves pending -> sending -> sent, or back to
+    pending with a later ``next_attempt_at`` until ``attempts`` reaches ``max_attempts`` and the
+    row is marked failed for good. A row that reached ``sent`` is never selected again.
+    """
+
+    __tablename__ = "alert_outbox"
+    __table_args__ = (
+        UniqueConstraint("violation_id", "channel", name="uq_alert_outbox_violation_channel"),
+        CheckConstraint(
+            "status IN ('pending', 'sending', 'sent', 'failed')", name="ck_alert_outbox_status"
+        ),
+        Index("ix_alert_outbox_due", "status", "next_attempt_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    violation_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("violations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    channel: Mapped[str] = mapped_column(String(50), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), default="pending", nullable=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    max_attempts: Mapped[int] = mapped_column(Integer, default=6, nullable=False)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    # Set while a worker is sending this row. A claim older than the lease is taken back, so a
+    # process that died mid-send does not leave the alert owed forever.
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # A reason code the screen translates, and the handler's own sentence beside it.
+    last_error: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    last_error_detail: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    violation: Mapped[Violation] = relationship("Violation")
+
+
 class AlertSoundSetting(Base):
     """One alert-sound choice, at exactly one scope.
 

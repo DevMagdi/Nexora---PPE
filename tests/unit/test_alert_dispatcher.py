@@ -96,17 +96,20 @@ class FlakyHandler(AlertHandler):
         return self.calls > self.fail_times
 
 
-async def test_a_handler_that_fails_once_is_tried_again():
-    """A phone that was briefly offline is not a broken channel."""
+async def test_one_dispatch_is_one_attempt_per_channel():
+    """Trying again belongs to the outbox row, not to the send.
+
+    The dispatcher's job is to make the attempt and say what happened; how long to wait and
+    whether another attempt is still owed is the outbox's (tests/unit/test_alert_outbox.py).
+    """
     flaky = FlakyHandler(fail_times=1)
     dispatcher = AlertDispatcher([flaky])
     with patch("app.alerts.dispatcher.record_alert_log", new=AsyncMock()) as mock_log:
         await dispatcher.dispatch(make_violation())
 
-    assert flaky.calls == 2
-    # One row for the outcome, not one per attempt: the failure panel counts channels, not tries.
+    assert flaky.calls == 1
     assert mock_log.await_count == 1
-    assert mock_log.await_args.kwargs["success"] is True
+    assert mock_log.await_args.kwargs["success"] is False
 
 
 async def test_a_handler_that_never_delivers_is_recorded_as_failed():
@@ -115,7 +118,7 @@ async def test_a_handler_that_never_delivers_is_recorded_as_failed():
     with patch("app.alerts.dispatcher.record_alert_log", new=AsyncMock()) as mock_log:
         await dispatcher.dispatch(make_violation())
 
-    assert broken.calls > 1
+    assert broken.calls == 1
     assert mock_log.await_count == 1
     assert mock_log.await_args.kwargs["success"] is False
     assert mock_log.await_args.kwargs["error_msg"]
