@@ -1,0 +1,106 @@
+name: land-bundles-2
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: land-bundles
+  cancel-in-progress: false
+
+jobs:
+  land:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Land the three bundles
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags origin main
+          git checkout -B main origin/main
+
+          if git grep -q "20261233violqueue" -- migrations ; then
+            echo "queue fix already present on main; nothing to do"
+            exit 0
+          fi
+
+          BASE=7cdc7c2b9b3ceb8cf4151d77d641a787e86518be
+          if ! git merge-base --is-ancestor "$BASE" HEAD; then
+            echo "::error::$BASE is not an ancestor of $(git rev-parse HEAD); stopping"
+            exit 1
+          fi
+
+          curl -fsSL -o /tmp/bF.b64 https://gist.githubusercontent.com/DevMagdi/c80b2b0b10ac6f58b9a6139a929ecef4/raw/bF.b64
+          curl -fsSL -o /tmp/b.b64 https://gist.githubusercontent.com/DevMagdi/a2e79a648565e61dbee654d67d5b337d/raw/b.b64
+
+          base64 -d /tmp/bF.b64 > /tmp/lh.bundle
+          awk '/^===SPLIT===$/{f=1;next} f{print > "/tmp/p2.b64"} !f{print > "/tmp/p1.b64"}' /tmp/b.b64
+          base64 -d /tmp/p1.b64 > /tmp/mf.bundle
+          base64 -d /tmp/p2.b64 > /tmp/qf.bundle
+
+          echo "01fc0cab91eaad0790a02ab3d30e61835e128d6ca8af5e4a9eea5f833ee9a6fe  /tmp/lh.bundle" | sha256sum -c -
+          echo "207f401f6fd45d014b4262e5fa8bb433edd176528a0ccbca2101c00890bff5ad  /tmp/mf.bundle" | sha256sum -c -
+          echo "c57e82daeedbf1b1fb6ca24d5329a6f390f228b2106a3a61207dd38ac28c3cfa  /tmp/qf.bundle" | sha256sum -c -
+
+          git fetch /tmp/lh.bundle HEAD:refs/heads/lh
+          git cherry-pick $(git rev-list --reverse "$BASE"..lh)
+          echo "loading-hint landed -> $(git rev-parse HEAD)"
+
+          git fetch /tmp/mf.bundle HEAD:refs/heads/mf
+          git cherry-pick $(git rev-list --reverse "$BASE"..mf)
+          echo "memory landed -> $(git rev-parse HEAD)"
+
+          git fetch /tmp/qf.bundle HEAD:refs/heads/qf
+          git cherry-pick 102b50a
+          echo "queue landed -> $(git rev-parse HEAD)"
+
+          python3 - <<'PY'
+          import ast, os, re, sys
+          skip = {'.git', 'node_modules', 'site-packages', '.venv', 'venv', '__pycache__'}
+          revs, downs = {}, set()
+          for root, dirs, files in os.walk('.'):
+              dirs[:] = [d for d in dirs if d not in skip]
+              for name in files:
+                  if not name.endswith('.py'):
+                      continue
+                  path = os.path.join(root, name)
+                  try:
+                      src = open(path, encoding='utf-8', errors='replace').read()
+                  except OSError:
+                      continue
+                  m = re.search(r'^revision\s*(?::\s*\w+)?\s*=\s*(.+)$', src, re.M)
+                  if not m:
+                      continue
+                  try:
+                      rev = ast.literal_eval(m.group(1).strip())
+                  except Exception:
+                      continue
+                  revs[rev] = path
+                  d = re.search(r'^down_revision\s*(?::\s*[\w\[\]\.]+)?\s*=\s*(.+)$', src, re.M)
+                  if not d:
+                      continue
+                  try:
+                      val = ast.literal_eval(d.group(1).strip())
+                  except Exception:
+                      val = None
+                  if isinstance(val, (tuple, list)):
+                      downs.update(x for x in val if x)
+                  elif val:
+                      downs.add(val)
+          heads = sorted(r for r in revs if r not in downs)
+          print('alembic revisions:', len(revs), 'heads:', heads)
+          if len(heads) != 1:
+              print('::error::alembic heads is not a single head: %s' % heads)
+              sys.exit(1)
+          PY
+
+          git push origin HEAD:main
+          echo "final main -> $(git rev-parse HEAD)"
