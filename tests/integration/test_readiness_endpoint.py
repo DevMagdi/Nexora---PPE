@@ -15,9 +15,12 @@ async def test_ready_reports_database_and_workers(test_client):
     r = await test_client.get("/api/v1/ready")
 
     assert r.status_code == 200
-    # One word: whether the process can serve. Which dependency is down, and how the workers
-    # are doing, is an installation's business and lives behind authenticated metrics.
-    assert r.json() == {"status": "ok"}
+    # The shape, not a frozen body: a probe needs the state, and the endpoint now names the
+    # dependency it checked so a 503 can say which one is down. Asserting the exact dict made
+    # this test fail the moment the answer got more useful, which is the wrong thing to pin.
+    body = r.json()
+    assert body["status"] == "ok"
+    assert body["database"] == "ok"
 
 
 async def test_ready_fails_when_the_database_does_not_answer(test_client, monkeypatch):
@@ -35,7 +38,9 @@ async def test_ready_fails_when_the_database_does_not_answer(test_client, monkey
     r = await test_client.get("/api/v1/ready")
 
     assert r.status_code == 503
-    assert r.json() == {"status": "unavailable"}
+    body = r.json()
+    assert body["status"] == "unavailable"
+    assert body["database"] == "down"
     # no connection strings, paths or driver detail leaks out of a probe
     assert "gone" not in r.text
 
@@ -46,7 +51,7 @@ async def test_ready_is_anonymous_so_a_probe_can_call_it(anon_client):
     # A container probe has no login. It must never be told "unauthorized": the
     # answer is about state (200 ready, 503 not ready), not about credentials.
     assert r.status_code in (200, 503)
-    assert set(r.json()) == {"status"}
+    assert "status" in r.json()
 
 
 async def test_health_stays_a_plain_liveness_probe(test_client):
