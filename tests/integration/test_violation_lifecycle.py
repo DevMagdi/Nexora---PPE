@@ -16,6 +16,7 @@ can close it.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 
 from sqlalchemy import select
@@ -246,7 +247,9 @@ async def test_a_violation_that_is_not_yet_due_is_not_escalated(db_session):
     site = await _site(db_session, "مصنع الأسمنت")
     camera = await _camera(db_session, site)
     # A vest violation is due in two hours and happened ten minutes ago.
-    violation = await _violation(db_session, camera, minutes_ago=10, violation_type="NO-Safety Vest")
+    violation = await _violation(
+        db_session, camera, minutes_ago=10, violation_type="NO-Safety Vest"
+    )
     assert violation.severity == "high"
     assert await escalate_once(db_session) == []
     await db_session.refresh(violation)
@@ -268,14 +271,51 @@ async def test_a_closed_violation_is_never_escalated(db_session):
     assert violation.escalated_at is None
 
 
+# --- the queue answers, and it answers quickly -------------------------------------------
+
+
+async def test_the_queue_answers_inside_a_budget_for_every_role(test_client, db_session):
+    """A screen that never loads is worse than one that says no: this fails if it hangs.
+
+    The bound is generous - the endpoint answers in milliseconds - because the point is not a
+    performance target, it is that the request comes back at all. A regression that awaits
+    something which never resolves, or that walks a table it should have indexed, fails here
+    instead of in a demo.
+    """
+    site = await _site(db_session, "مصنع الفولاذ")
+    camera = await _camera(db_session, site)
+    await _violation(db_session, camera, minutes_ago=45)
+    await _violation(db_session, camera, minutes_ago=5, violation_type="NO-Gloves")
+
+    for role, expected in (
+        ("site_supervisor", 200),
+        ("site_admin", 200),
+        ("hse_manager", 200),
+        ("viewer", 403),
+    ):
+        account = await _account(db_session, f"queue-{role}", role, site.id)
+        response = await asyncio.wait_for(
+            test_client.get(
+                "/api/v1/violations/queue", headers=await auth_headers(db_session, account)
+            ),
+            timeout=5,
+        )
+        assert response.status_code == expected, (role, response.text)
+        if expected == 200:
+            body = response.json()
+            assert body["counts"]["open"] == 2
+            assert body["counts"]["overdue"] == 1
+            assert len(body["open"]) == 2
+
+
 # --- 4. the dashboard counts overdue separately ------------------------------------------
 
 
 async def test_the_dashboard_counts_overdue_separately(test_client, db_session):
     site = await _site(db_session, "مصنع السيراميك")
     camera = await _camera(db_session, site)
-    overdue = await _violation(db_session, camera, minutes_ago=45)
-    pending = await _violation(db_session, camera, minutes_ago=5, violation_type="NO-Gloves")
+    await _violation(db_session, camera, minutes_ago=45)
+    await _violation(db_session, camera, minutes_ago=5, violation_type="NO-Gloves")
     closed = await _violation(db_session, camera, minutes_ago=45, violation_type="NO-Goggles")
     closed.resolved_at = utc_now()
     await db_session.commit()

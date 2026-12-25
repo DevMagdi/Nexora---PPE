@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import csv
 import io
+import time
 from datetime import UTC, datetime
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -19,6 +21,7 @@ from app.api.deps import (
 from app.core.alert_sounds import EXTRA_ALERT_TYPES
 from app.core.auth import require_capability
 from app.core.config import settings
+from app.core.logging import get_logger
 from app.core.ppe import PPE_CLASSES
 from app.core.rate_limit import enforce_heavy_limit, get_client_ip
 from app.core.roles import ROLE_LABELS, ROLES, level
@@ -41,11 +44,76 @@ from app.schemas.violation import (
     ViolationResponse,
 )
 
+logger = get_logger(__name__)
+
 router = APIRouter(prefix="/violations", tags=["violations"])
 
 # How many examples a supervisor's screen gets beside each exact count. The counts are the
 # answer; the lists are the first page of it.
 QUEUE_LIST_LIMIT = 50
+
+# How long this one read may take in the database before PostgreSQL cancels it. A screen that
+# hangs is the worst answer the product can give: the client times out, nothing is written to
+# the access log, and whoever looks next has no evidence at all. Five seconds is far above the
+# 0.7 s this answers in on a table of 200,000 violations and far below anyone's patience.
+QUEUE_STATEMENT_TIMEOUT_MS = 5_000
+QUEUE_LOCK_TIMEOUT_MS = 2_000
+# A stage slower than this is logged as a warning with its own name, so the next occurrence
+# says which query stalled instead of "the screen is slow".
+QUEUE_SLOW_STAGE_MS = 1_000
+
+
+class _StageTimer:
+    """Where a slow queue answer stopped, in the log, stage by stage.
+
+    The entry line matters as much as the rest: a request that never completes leaves exactly
+    one trace, and it has to name the last stage that finished.
+    """
+
+    def __init__(self, name: str, **fields) -> None:
+        self.name = name
+        self.fields = fields
+        self.started = time.monotonic()
+        self.last = self.started
+        logger.info("%s entered %s", name, fields)
+
+    async def done(self, stage: str) -> None:
+        moment = time.monotonic()
+        took_ms = int((moment - self.last) * 1000)
+        total_ms = int((moment - self.started) * 1000)
+        self.last = moment
+        if took_ms >= QUEUE_SLOW_STAGE_MS:
+            logger.warning(
+                "%s stage %s took %d ms (total %d ms)", self.name, stage, took_ms, total_ms
+            )
+        else:
+            logger.info("%s stage %s %d ms (total %d ms)", self.name, stage, took_ms, total_ms)
+
+
+async def _bound_this_request(db: AsyncSession) -> None:
+    """Put a ceiling on this request's database work, on the server that can enforce it.
+
+    A read waiting on a lock, or a plan that degrades on a table nobody expected, has to come
+    back as a reason rather than as silence. PostgreSQL cancels the statement from its own
+    side; SQLite is a single file with no lock waits worth bounding.
+    """
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    try:
+        await db.execute(text(f"SET LOCAL statement_timeout = {QUEUE_STATEMENT_TIMEOUT_MS}"))
+        await db.execute(text(f"SET LOCAL lock_timeout = {QUEUE_LOCK_TIMEOUT_MS}"))
+    except Exception as exc:  # a guard that cannot be set must not fail the read
+        logger.warning("queue: could not set the statement timeout (%s)", type(exc).__name__)
+
+
+def _is_statement_timeout(exc: DBAPIError) -> bool:
+    original = getattr(exc, "orig", None)
+    name = type(original).__name__ if original is not None else ""
+    return (
+        name in {"QueryCanceledError", "LockNotAvailableError"}
+        or "statement timeout" in str(exc).lower()
+        or "canceling statement" in str(exc).lower()
+    )
 
 
 def _to_naive_utc(dt: datetime | None) -> datetime | None:
@@ -229,8 +297,35 @@ async def violation_queue(
     me" is not "assigned to me": it is everything whose current owner role this account can
     close - their own queue plus everything below them - because a supervisor who can close an
     unowned open event is the person it is waiting on, whether or not anybody pressed assign.
+
+    Every read here is bounded and every stage is logged. A screen that spins for ever is the
+    worst answer this endpoint can give, so the database is told how long it may take and the
+    log names the stage that finished last if it ever does.
     """
+    try:
+        return await _queue_payload(db, user, site_id)
+    except HTTPException:
+        raise
+    except DBAPIError as exc:
+        if _is_statement_timeout(exc):
+            logger.warning(
+                "violations.queue: the database cancelled the read after %d ms",
+                QUEUE_STATEMENT_TIMEOUT_MS,
+            )
+            raise HTTPException(
+                status_code=503,
+                detail="The database did not answer this read in time; try again",
+            ) from exc
+        raise
+
+
+async def _queue_payload(
+    db: AsyncSession, user: User, site_id: int | None
+) -> ViolationQueueResponse:
     now = utc_now()
+    await _bound_this_request(db)
+    stage = _StageTimer("violations.queue", user_id=user.id, site_id=site_id)
+
     base = select(Violation).join(Camera, Camera.id == Violation.camera_id)
     base = base.where(Violation.resolved_at.is_(None))
     base = apply_site_scope(base, user)
@@ -248,20 +343,41 @@ async def violation_queue(
         and_(Violation.owner_user_id.is_(None), Violation.responsible_role.in_(closeable)),
     )
 
-    async def count(*filters) -> int:
-        # The subquery carries the scope and the extra filters, so every count answers over
-        # exactly the rows this account may see.
-        return (
-            await db.execute(select(func.count()).select_from(base.where(*filters).subquery()))
-        ).scalar_one()
+    # One aggregate query, not five. Five counts is five round trips to a database that may be
+    # on the far side of a container network, and every one of them is a chance to stall. All
+    # the counts are sums over the same rows, so they cannot disagree with each other either.
+    # The conditions are written against the subquery's own columns: an expression on the ORM
+    # entity would put the table beside the subquery instead of inside it, and a cartesian
+    # product is exactly the kind of plan that takes minutes without saying why.
+    scoped = base.subquery()
+    overdue_in_scope = and_(scoped.c.due_at.is_not(None), scoped.c.due_at < now)
+    mine_in_scope = or_(
+        scoped.c.owner_user_id == user.id,
+        and_(
+            scoped.c.owner_user_id.is_(None),
+            scoped.c.responsible_role.in_(closeable),
+        ),
+    )
 
+    def _count_of(condition):
+        return func.sum(case((condition, 1), else_=0))
+
+    aggregate = select(
+        func.count(scoped.c.id),
+        _count_of(overdue_in_scope),
+        _count_of(scoped.c.acknowledged_at.is_(None)),
+        _count_of(scoped.c.escalated_at.is_not(None)),
+        _count_of(mine_in_scope),
+    ).select_from(scoped)
+    row = (await db.execute(aggregate)).one()
     counts = {
-        "open": await count(),
-        "overdue": await count(overdue_filter),
-        "unacknowledged": await count(Violation.acknowledged_at.is_(None)),
-        "escalated": await count(Violation.escalated_at.is_not(None)),
-        "waiting_on_me": await count(mine),
+        "open": int(row[0] or 0),
+        "overdue": int(row[1] or 0),
+        "unacknowledged": int(row[2] or 0),
+        "escalated": int(row[3] or 0),
+        "waiting_on_me": int(row[4] or 0),
     }
+    await stage.done("counts")
 
     def page(*filters):
         return (
@@ -273,9 +389,13 @@ async def violation_queue(
         )
 
     overdue_rows = list((await db.execute(page(overdue_filter))).scalars().all())
+    await stage.done("overdue")
     mine_rows = list((await db.execute(page(mine))).scalars().all())
+    await stage.done("mine")
     open_rows = list((await db.execute(page())).scalars().all())
+    await stage.done("open")
     names = await _names_for(db, [*overdue_rows, *mine_rows, *open_rows])
+    await stage.done("names")
     return ViolationQueueResponse(
         now=now,
         counts=counts,

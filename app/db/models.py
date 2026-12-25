@@ -300,7 +300,9 @@ class Violation(Base):
     timestamp: Mapped[datetime] = mapped_column(DateTime, default=utc_now, index=True)
     # Indexed: the frame cleanup asks whether a file on disk still has a row, in chunks.
     frame_path: Mapped[str | None] = mapped_column(String(500), nullable=True, index=True)
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Indexed: every queue and dashboard count asks for the rows nobody has closed, and the
+    # answer grows with the work outstanding rather than with the site's whole history.
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
 
     # --- the closure lifecycle -----------------------------------------------------------
     # How serious the rule is, decided when the violation happened and kept: a site that

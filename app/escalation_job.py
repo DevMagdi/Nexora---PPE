@@ -21,6 +21,7 @@ Three rules hold it up.
 from __future__ import annotations
 
 import asyncio
+import time
 from datetime import datetime
 
 from sqlalchemy import select, update
@@ -41,9 +42,17 @@ from app.db.models import Violation, utc_now
 
 logger = get_logger(__name__)
 
-# One pass is one transaction: small enough that a crash repeats a few rows rather than a
+# One pass reads at most this many rows: small enough that a crash repeats a few rather than a
 # shift's worth, large enough that a busy plant is not a round trip per violation.
 BATCH_SIZE = 200
+# How many escalations go into one transaction. This number is a lock budget, not a taste:
+# every audit row appended takes a row lock on the chain head, and the lock is held until the
+# commit. Committing per pass would hold it for the whole pass - long enough, on a slow
+# database, to stall every other writer in the product behind a sweep nobody is watching.
+COMMIT_EVERY = 25
+# A pass slower than this is reported. The sweep is not allowed to be quiet about taking
+# seconds, because everything that writes waits behind its audit lock while it runs.
+SLOW_PASS_MS = 1_000
 
 
 async def _fill_missing_due_times(session) -> int:
@@ -177,18 +186,26 @@ async def _sweep(session, *, moment: datetime) -> list[dict]:
         .scalars()
         .all()
     )
+    started = time.monotonic()
     report: list[dict] = []
     for violation in rows:
         moved = await _escalate_row(session, violation, moment)
-        if moved is not None:
-            report.append(moved)
+        if moved is None:
+            continue
+        report.append(moved)
+        if len(report) % COMMIT_EVERY == 0:
+            await session.commit()
     if report:
         await session.commit()
-        logger.info(
-            "Escalation pass: %d violation(s) moved up the site's chain (oldest overdue %d min)",
-            len(report),
-            max(item["minutes_overdue"] for item in report),
+        took_ms = int((time.monotonic() - started) * 1000)
+        message = (
+            "Escalation pass: %d violation(s) moved up the site's chain (oldest overdue %d min)"
         )
+        arguments = (len(report), max(item["minutes_overdue"] for item in report))
+        if took_ms >= SLOW_PASS_MS:
+            logger.warning(message + " in %d ms", *arguments, took_ms)
+        else:
+            logger.info(message + " in %d ms", *arguments, took_ms)
     return report
 
 
