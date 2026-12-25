@@ -15,6 +15,11 @@ engine = create_async_engine(
     # لو محتاج تشخّص استعلامات SQL.
     echo=settings.DB_SQL_ECHO,
     future=True,
+    # Sized for the smallest box we ship to, not for a workstation. SQLite ignores both.
+    pool_size=settings.DB_POOL_SIZE,
+    max_overflow=settings.DB_MAX_OVERFLOW,
+    pool_recycle=1800,
+    pool_pre_ping=True,
 )
 
 # ✅ SQLite بيتجاهل الـ Foreign Key constraints تمامًا افتراضيًا (لازم تتفعل

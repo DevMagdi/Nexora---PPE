@@ -89,6 +89,41 @@ def system_meta(
     }
 
 
+@router.get("/process")
+def process_footprint(request: Request, user: User = Depends(require_roles("admin"))):
+    """What this process is costing, in megabytes.
+
+    A free instance has 512 MB and the platform kills the process when it goes over, which
+    looks to everyone else like the service "just going down". This answers the question the
+    kill raises - how much is the process using, and is the model loaded - without shell
+    access, on any deployment, including a customer's on-prem box.
+    """
+    import os
+    import resource
+    import threading
+
+    rss_mb = None
+    try:
+        with open("/proc/self/status", encoding="ascii") as status:
+            for line in status:
+                if line.startswith("VmRSS:"):
+                    rss_mb = round(int(line.split()[1]) / 1024, 1)
+                    break
+    except OSError:
+        rss_mb = None
+    peak_mb = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+    detector = getattr(request.app.state, "detector", None)
+    return {
+        "pid": os.getpid(),
+        "rss_mb": rss_mb,
+        "peak_rss_mb": peak_mb,
+        "threads": threading.active_count(),
+        "detector_loaded": bool(getattr(detector, "loaded", detector is not None)),
+        "pool_size": settings.DB_POOL_SIZE,
+        "max_overflow": settings.DB_MAX_OVERFLOW,
+    }
+
+
 @router.get("/permissions")
 async def permissions(user: User = Depends(get_current_user)):
     """The permission table the console renders from.

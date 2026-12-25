@@ -112,6 +112,10 @@ class Settings(BaseSettings):
     MEDIA_TOKEN_EXPIRE_MINUTES: int = 10
     ACCESS_COOKIE_NAME: str = "nexora_access"
     MEDIA_COOKIE_NAME: str = "nexora_media"
+    # A small box gets a small pool: every idle connection is memory the request handlers
+    # cannot use, and fifteen of them on a 512 MB instance is a real share of the ceiling.
+    DB_POOL_SIZE: int = 5
+    DB_MAX_OVERFLOW: int = 2
     BOOTSTRAP_USERNAME: str = "admin"
     BOOTSTRAP_PASSWORD: str = Field(default_factory=generate_password)
     BACKUP_ENCRYPTION_KEY: str = ""
