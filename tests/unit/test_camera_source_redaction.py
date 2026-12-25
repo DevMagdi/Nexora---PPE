@@ -62,6 +62,10 @@ async def test_a_read_only_account_gets_the_same_redacted_address(test_client, d
         is_active=True,
         must_change_password=False,
         site_id=site.id,
+        # "hse" resolves to hse_officer, whose scope is a site and a zone: an account without
+        # the zone its role requires is refused before it reaches the camera list, so the
+        # fixture carries one and this test measures redaction rather than a missing scope.
+        zone="خط التعبئة",
     )
     db_session.add(hse)
     await db_session.commit()
