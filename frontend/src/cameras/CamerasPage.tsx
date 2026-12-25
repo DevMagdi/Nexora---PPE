@@ -1,6 +1,17 @@
 import { useState } from "react"
 import { useMutation } from "@tanstack/react-query"
-import { Cctv, Loader2, Map, Pencil, Play, Plus, Search, Square, Trash2 } from "lucide-react"
+import {
+  Cctv,
+  Loader2,
+  Map,
+  Pencil,
+  Play,
+  Plus,
+  Search,
+  Square,
+  Trash2,
+  TriangleAlert,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Empty, InlineError } from "@/components/Feedback"
 import Modal from "@/components/Modal"
@@ -234,6 +245,40 @@ export default function CamerasPage({
                   confirming={confirmView.isPending}
                   onConfirmView={(id) => confirmView.mutate(id)}
                 />
+                {camera.zone_missing && (
+                  // The companion of an account with no zone: the server says this camera has
+                  // none drawn, so every detection from it lands outside every zone. A
+                  // configuration error the site administrator fixes, said where the camera is.
+                  <div role="alert" className="notice notice-error mb-5 flex items-start gap-3">
+                    <TriangleAlert
+                      className="mt-0.5 size-4 shrink-0 text-destructive"
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-destructive">
+                        خطأ إعداد: الكاميرا بلا مناطق
+                      </p>
+                      <p className="mt-1 text-[11px] leading-relaxed">
+                        لم تُرسم منطقة واحدة على «{camera.name}»، فكل رصد منها يُسجَّل «خارج
+                        المناطق» ولا يُنسب إلى منطقة عمل ولا إلى مسؤولها.
+                        {canManageZones
+                          ? " ارسم منطقة واحدة على الأقل من زر المناطق في بطاقة الكاميرا."
+                          : " رسم المناطق يحتاج صلاحية إدارة المناطق؛ أبلغ مسؤول السلامة في موقعك."}
+                      </p>
+                      {canManageZones && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="mt-3"
+                          onClick={() => setZonesFor(camera)}
+                        >
+                          <Map />
+                          رسم المناطق
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {camera.source_type === "usb" && (
                   <p className="source-help mb-5">
                     USB محلي — تطوير وتجربة فقط، غير مسموح للإنتاج.

@@ -2,9 +2,11 @@ import { useRef, useState } from "react"
 import { useMutation } from "@tanstack/react-query"
 import { ArrowUpLeft, Image, Loader2, ScanLine, Upload, Video } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import DetectionNotice from "@/components/DetectionNotice"
 import { InlineError } from "@/components/Feedback"
 import RulePicker from "@/components/RulePicker"
 import { inferImage, uploadVideo } from "@/lib/api"
+import { gateAllows, type DetectionGate } from "@/lib/detection"
 import { classLabel, num } from "@/lib/formatters"
 import type { Camera, ImageResult, RuleKey, Site, SystemMeta } from "@/types"
 
@@ -13,12 +15,20 @@ export default function UploadsPage({
   meta,
   refresh,
   onLive,
+  detection,
+  onRetryDetection,
 }: {
   sites: Site[]
   meta?: SystemMeta
   refresh: () => Promise<void>
   onLive: (id: number) => void
+  // Whether this deployment can detect at all, and why not. The controls are offered only when
+  // the answer is yes: an upload that answers 503 after the file is picked is the defect this
+  // replaces, and a control that says why it is off reads as honesty.
+  detection: DetectionGate
+  onRetryDetection: () => void
 }) {
+  const detectionReady = gateAllows(detection)
   const alertConfidence = meta?.effective_negative_confidence ?? meta?.negative_confidence
   const [mode, setMode] = useState<"image" | "video">("image")
   const [file, setFile] = useState<File | null>(null)
@@ -48,6 +58,9 @@ export default function UploadsPage({
     },
   })
   function choose(file: File | null) {
+    // A file picked while detection is off is a file that cannot be analysed: refusing it here
+    // is the same statement the disabled control makes, in case the dialog was already open.
+    if (!detectionReady) return
     setValidation(null)
     setImage(null)
     setCamera(null)
@@ -99,6 +112,7 @@ export default function UploadsPage({
             mutation.mutate()
           }}
         >
+          <DetectionNotice gate={detection} action="analyse" onRetry={onRetryDetection} />
           <div className="rounded-lg border border-dashed border-border bg-muted p-6 text-center">
             <Upload className="mx-auto mb-4 size-8 text-muted-foreground" strokeWidth={1.3} />
             <label htmlFor="industrial-upload" className="mb-3 block text-sm text-foreground">
@@ -113,17 +127,29 @@ export default function UploadsPage({
               className="sr-only"
               type="file"
               required
-              disabled={mutation.isPending}
+              disabled={mutation.isPending || !detectionReady}
               accept={mode === "image" ? "image/jpeg,image/png" : ".mp4,.avi"}
               onChange={(event) => choose(event.target.files?.[0] ?? null)}
             />
-            <label
-              htmlFor="industrial-upload"
-              className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm text-foreground"
-            >
-              <Upload className="size-4" strokeWidth={1.4} />
-              اختيار ملف
-            </label>
+            {detectionReady ? (
+              <label
+                htmlFor="industrial-upload"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm text-foreground"
+              >
+                <Upload className="size-4" strokeWidth={1.4} />
+                اختيار ملف
+              </label>
+            ) : (
+              // Not a hidden control and not a live one: the same button, visibly off, with the
+              // reason printed above it.
+              <span
+                aria-disabled="true"
+                className="inline-flex cursor-not-allowed items-center gap-2 rounded-lg border border-border bg-card px-4 py-2 text-sm text-muted-foreground opacity-60"
+              >
+                <Upload className="size-4" strokeWidth={1.4} />
+                اختيار ملف
+              </span>
+            )}
             <p className="mt-2 truncate text-[11px] text-muted-foreground">
               {file ? file.name : "لم يُختر ملف بعد"}
             </p>
@@ -173,21 +199,25 @@ export default function UploadsPage({
           <RulePicker
             value={rules}
             onChange={setRules}
-            disabled={mutation.isPending}
+            disabled={mutation.isPending || !detectionReady}
             supportedNegativeRules={meta?.supported_negative_rules}
           />
           <InlineError error={validation || mutation.error} />
           <Button
             className="w-full"
             type="submit"
-            disabled={!file || !rules.length || mutation.isPending}
+            disabled={!file || !rules.length || mutation.isPending || !detectionReady}
           >
             {mutation.isPending ? <Loader2 /> : <ScanLine />}
             {mutation.isPending
               ? "جارٍ المعالجة…"
-              : mode === "image"
-                ? "تحليل الصورة"
-                : "رفع الفيديو وإعداد المصدر"}
+              : detection.state === "checking"
+                ? "جارٍ التحقق من محرك الرصد…"
+                : !detectionReady
+                  ? "التحليل غير متاح"
+                  : mode === "image"
+                    ? "تحليل الصورة"
+                    : "رفع الفيديو وإعداد المصدر"}
           </Button>
           <p className="text-[10px] leading-[1.9] text-muted-foreground">
             {mode === "image"

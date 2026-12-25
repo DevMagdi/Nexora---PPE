@@ -32,6 +32,29 @@ export interface RoleOption {
   level?: number
   /** The server's own answer to "is this role meaningless without a portfolio". */
   requires_portfolio?: boolean
+  /**
+   * The server's own answer to "is this role meaningless without a zone". Absent on an older
+   * API; the permission table's scope column answers the same question when it is.
+   */
+  requires_zone?: boolean
+}
+/**
+ * One role as the server's permission table publishes it. `scope` is the server's own name for
+ * what the role needs: an installation, a portfolio, a site, or a site and a zone.
+ */
+export interface PermissionRole {
+  role: string
+  label: string
+  scope: string
+  level: number
+  capabilities: string[]
+  two_factor?: boolean
+  requires_expiry?: boolean
+}
+export interface PermissionTable {
+  roles: PermissionRole[]
+  scopes?: string[]
+  capabilities?: string[]
 }
 export type RangeKey = "24h" | "7d"
 export type TabKey =
@@ -141,6 +164,12 @@ export interface Camera {
   // Enabled rules the loaded checkpoint can never raise. Accepted, not refused: the rule
   // is kept for a later checkpoint, but the screen must not let it read as a quiet site.
   rules_the_checkpoint_cannot_raise?: RuleKey[]
+  /**
+   * The server's own answer that this camera has no zones drawn on it. A configuration error
+   * the site administrator fixes, not an empty screen: every detection from it is recorded
+   * outside every zone. Absent on an older API.
+   */
+  zone_missing?: boolean
 }
 
 export type ZoneKind = "work" | "ignore" | "restricted"
@@ -262,6 +291,12 @@ export interface Violation {
   closed_by_name?: string | null
   action_taken?: string | null
   closure_evidence?: string | null
+  /**
+   * The server's own answer that this detection happened outside every drawn zone, or on a
+   * camera with none. A real state, not missing data: the row is shown as «خارج المناطق»
+   * rather than as a blank cell. Absent on an older API, and then the screen claims nothing.
+   */
+  outside_zones?: boolean
 }
 
 /** What closing a violation requires: the action, in words, and optionally what was checked. */
@@ -408,6 +443,9 @@ export interface DashboardData {
 export interface UserAccount extends MeResponse {
   is_active: boolean
   created_at: string
+  /** The zone inside the site this account works in; NULL is a misconfiguration for a
+   * zone-requiring role, and the account then sees nothing at all. */
+  zone?: string | null
   /** NULL means every site; a value confines the account to that site. */
   site_id?: number | null
   /** The portfolio a portfolio owner answers for; NULL reads no site through that rule. */

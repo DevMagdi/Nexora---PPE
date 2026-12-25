@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { CheckCircle2, X } from "lucide-react"
 import Sidebar from "@/layout/Sidebar"
@@ -16,21 +16,31 @@ import ReportsPage from "@/reports/ReportsPage"
 import AlertSoundPage from "@/alerts/AlertSoundPage"
 import AlertSoundWatcher from "@/alerts/AlertSoundWatcher"
 import Modal from "@/components/Modal"
+import ScreenBoundary from "@/components/ScreenBoundary"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import { Button } from "@/components/ui/button"
 import {
   useCameras,
   useDashboard,
+  useDetection,
   useHealth,
   useRefresh,
   useSites,
   useSystem,
 } from "@/hooks/useNexora"
+import { useRoleLevels } from "@/hooks/useRoleLevels"
 import { acknowledgeViolation, closeViolation, logout, resolveFrameUrl } from "@/lib/api"
 import { TAB_TITLES, formatDate, formatTime, tabLabel } from "@/lib/formatters"
 import { canDo } from "@/lib/capabilities"
-import { levelOf } from "@/violations/lifecycle"
 import { getErrorMessage } from "@/lib/utils"
+import { detectionGate } from "@/lib/detection"
+import {
+  READ_LABEL,
+  blockingRead,
+  degradedReads,
+  type SharedReadName,
+  type SharedReadState,
+} from "@/lib/sharedReads"
 import type { MeResponse, RangeKey, TabKey, Violation, ViolationClosePayload } from "@/types"
 
 const DESCRIPTIONS: Record<TabKey, string> = {
@@ -84,6 +94,11 @@ export default function App({ user }: { user: MeResponse }) {
   const cameras = useCameras(canViewLive)
   const sites = useSites()
   const system = useSystem(canDo(user, "view_model_identity"))
+  // Whether this deployment can detect at all. Fetched by the shell for every account, because
+  // the two screens that offer detection work are read by roles without `view_model_identity`.
+  const detector = useDetection()
+  // Role seniority as the server publishes it: the console keeps no level table of its own.
+  const ranks = useRoleLevels()
   const health = useHealth()
   const stats = useDashboard(range, site ? Number(site) : undefined, canViewRecord)
   const refresh = useRefresh()
@@ -165,16 +180,39 @@ export default function App({ user }: { user: MeResponse }) {
     onEvidence: setEvidence,
   }
   const frameUrl = resolveFrameUrl(evidence?.frame_url ?? null)
-  let content
-  // A query that is switched off for this role is not "loading": waiting on it would leave a
-  // live-only viewer staring at a spinner forever.
-  const camerasPending = canViewLive && cameras.isPending
-  const camerasFailed = canViewLive && cameras.isError
-  if (camerasPending || sites.isPending) content = <Loading />
-  else if (camerasFailed || sites.isError)
+  // The shell's two shared reads, with what each one is worth to the tab being shown. A read a
+  // role never asks for is not "loading" and cannot block anything.
+  const reads: Record<SharedReadName, SharedReadState> = {
+    cameras: {
+      asked: canViewLive,
+      pending: canViewLive && cameras.isPending,
+      failed: canViewLive && cameras.isError,
+      error: cameras.error,
+      retry: () => void cameras.refetch(),
+    },
+    sites: {
+      asked: true,
+      pending: sites.isPending,
+      failed: sites.isError,
+      error: sites.error,
+      retry: () => void sites.refetch(),
+    },
+  }
+  // A shared read that leaves this tab with nothing to render takes this tab down and only this
+  // tab; one the tab merely uses is named above it, and the tab keeps its own data.
+  const blocking = blockingRead(tab, reads)
+  const degraded = degradedReads(tab, reads)
+  const detection = detectionGate(detector.data, detector.isPending, detector.isError)
+  let content: ReactNode
+  if (blocking?.read.pending) content = <Loading />
+  else if (blocking)
     content = (
       <div className="panel">
-        <ErrorPanel error={cameras.error || sites.error} retry={() => void refreshAll()} />
+        <ErrorPanel
+          error={blocking.read.error}
+          retry={blocking.read.retry}
+          description={`هذه الشاشة مبنية على ${READ_LABEL[blocking.name]}، وبقية الشاشات تعمل ببياناتها الفعلية.`}
+        />
       </div>
     )
   else if (tab === "overview")
@@ -202,6 +240,8 @@ export default function App({ user }: { user: MeResponse }) {
         canOperate={canResolve}
         refresh={refresh}
         rulesThatCannotAlert={system.data?.rules_that_cannot_alert}
+        detection={detection}
+        onRetryDetection={() => void detector.refetch()}
       />
     )
   else if (tab === "cameras")
@@ -218,7 +258,16 @@ export default function App({ user }: { user: MeResponse }) {
       />
     )
   else if (tab === "uploads")
-    content = <UploadsPage sites={siteList} meta={system.data} refresh={refresh} onLive={live} />
+    content = (
+      <UploadsPage
+        sites={siteList}
+        meta={system.data}
+        refresh={refresh}
+        onLive={live}
+        detection={detection}
+        onRetryDetection={() => void detector.refetch()}
+      />
+    )
   else if (tab === "sites")
     content = (
       <SitesPage
@@ -234,7 +283,8 @@ export default function App({ user }: { user: MeResponse }) {
         cameras={cameraList}
         siteId={site ? Number(site) : undefined}
         canClose={canResolve}
-        myLevel={levelOf(user.role)}
+        myLevel={ranks.levelOf(user.role)}
+        levels={ranks.levels}
         onClose={setClosing}
         onEvidence={setEvidence}
       />
@@ -349,7 +399,31 @@ export default function App({ user }: { user: MeResponse }) {
             )}
           </div>
           <div className="page-enter" key={tab}>
-            {content}
+            {degraded.length > 0 && (
+              // The tab's own data loaded, so it renders. What it borrows from the shell did not,
+              // so the missing part is named above it, with the retry, instead of a blank page.
+              <p
+                role="status"
+                className="notice notice-error mb-5 flex flex-wrap items-center gap-3"
+              >
+                <span className="flex-1">
+                  تعذّر تحميل {degraded.map((name) => READ_LABEL[name]).join(" و")}، فما يعتمد عليها
+                  في هذه الشاشة ناقص أو معروض بالاسم الافتراضي. بقية الشاشة تعمل ببياناتها الفعلية.
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    for (const name of degraded) reads[name].retry()
+                  }}
+                >
+                  إعادة المحاولة
+                </Button>
+              </p>
+            )}
+            <ScreenBoundary key={tab} name={tab}>
+              {content}
+            </ScreenBoundary>
           </div>
           <footer className="mt-10 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-6 text-[9px] text-muted-foreground">
             <span>مصانع · مواقع إنشاء · ورش صناعية · مستودعات</span>

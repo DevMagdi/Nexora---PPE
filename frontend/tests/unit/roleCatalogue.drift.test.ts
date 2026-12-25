@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from "node:fs"
+import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import catalogue from "../fixtures/role-catalogue.json"
 import { ROLE_CAPABILITIES } from "@/lib/capabilities"
@@ -27,5 +30,38 @@ describe("the console's copies of the role catalogue", () => {
   it("keeps no capability fallback for a role the server does not have", () => {
     const known = catalogue.roles.map((role) => role.key).sort()
     expect(Object.keys(ROLE_CAPABILITIES).sort()).toEqual(known)
+  })
+})
+
+/**
+ * The console ranked roles with its own copy of the level table until this was fixed, so a
+ * level changed in `app/core/roles.py` left it offering a close button the API refused. The
+ * catalogue is the only place the numbers come from now, and these two checks keep it that way.
+ */
+function sourceFiles(directory: string): string[] {
+  const found: string[] = []
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name)
+    if (entry.isDirectory()) found.push(...sourceFiles(path))
+    else if (/\.(ts|tsx)$/.test(entry.name)) found.push(path)
+  }
+  return found
+}
+
+describe("the levels the console ranks with", () => {
+  it("come from the server, one per role", () => {
+    for (const role of catalogue.roles) {
+      expect(typeof role.level, role.key).toBe("number")
+    }
+    const levels = catalogue.roles.map((role) => role.level)
+    expect(new Set(levels).size, "two roles share a level").toBe(levels.length)
+  })
+
+  it("are never kept in a second table inside the console", () => {
+    const root = fileURLToPath(new URL("../../src", import.meta.url))
+    const offenders = sourceFiles(root).filter((file) =>
+      /ROLE_LEVELS/.test(readFileSync(file, "utf8")),
+    )
+    expect(offenders).toEqual([])
   })
 })

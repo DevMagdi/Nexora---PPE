@@ -1,6 +1,6 @@
 import axios from "axios"
 import { getErrorMessage } from "@/lib/utils"
-import type { RoleOption, Site } from "@/types"
+import type { PermissionTable, RoleOption, Site } from "@/types"
 
 /**
  * Whether the catalogue answered with something that is not a list of roles at all. The route
@@ -40,6 +40,9 @@ export function normaliseRoles(raw: unknown): RoleOption[] {
       level: typeof entry.level === "number" ? entry.level : undefined,
       requires_portfolio:
         typeof entry.requires_portfolio === "boolean" ? entry.requires_portfolio : undefined,
+      // Carried as sent: a catalogue that predates the field stays silent, and the permission
+      // table answers the same question instead of the screen inventing a list of roles.
+      requires_zone: typeof entry.requires_zone === "boolean" ? entry.requires_zone : undefined,
     })
   }
   return list
@@ -224,4 +227,72 @@ export function canEditAccount(
     return me.level > user.level
   }
   return true
+}
+
+/**
+ * Whether this role cannot mean anything without a zone, answered by the server and never by a
+ * list kept here.
+ *
+ * Two routes publish it. The catalogue carries `requires_zone` when the build serves it; the
+ * permission table has always carried the same fact as the role's `scope`, which is `site_zone`
+ * for a role that needs a site and a zone inside it. A role named by neither source is one this
+ * screen has no answer for, and the screen says so instead of assuming either way.
+ */
+export function roleNeedsZone(
+  role: string,
+  catalogue: RoleOption[],
+  table?: PermissionTable,
+): boolean | null {
+  const option = catalogue.find((entry) => entry.key === role)
+  if (typeof option?.requires_zone === "boolean") return option.requires_zone
+  const scoped = table?.roles?.find((entry) => entry.role === role)
+  if (scoped && typeof scoped.scope === "string") return scoped.scope === "site_zone"
+  return null
+}
+
+/** True only when the server said this role needs a zone and the account has none. */
+export function missingZone(
+  user: { role: string; zone?: string | null },
+  catalogue: RoleOption[],
+  table?: PermissionTable,
+): boolean {
+  if (roleNeedsZone(user.role, catalogue, table) !== true) return false
+  return !(user.zone ?? "").trim()
+}
+
+/** Whether any account on this screen could be checked at all. */
+export function zoneRequirementKnown(catalogue: RoleOption[], table?: PermissionTable): boolean {
+  if (catalogue.some((entry) => typeof entry.requires_zone === "boolean")) return true
+  return Array.isArray(table?.roles) && table.roles.length > 0
+}
+
+/**
+ * The configuration error itself. Not a badge and not a hint: a site administrator scanning the
+ * list has to see that this account is locked out of everything it was hired to watch, and why
+ * the empty queue it produces is not an empty queue.
+ */
+export function zoneConfigError(username: string, roleLabelAr: string): string {
+  return `«${username}» بدور «${roleLabelAr}» يحتاج منطقة داخل موقعه، ولم تُعيَّن له منطقة. حتى تُعيَّن، لا يرى هذا الحساب أي مخالفة ولا أي كاميرا، ويظهر طابوره فارغًا كأنه لا عمل عليه. عيّن المنطقة من عمود «النطاق» في هذا الصف.`
+}
+
+export function zoneSentence(username: string, zone: string): string {
+  return `سيرى «${username}» مخالفات وكاميرات المنطقة «${zone}» داخل موقعه فقط.`
+}
+
+/**
+ * Whether the role needs a site at all, from the same server scope. A zone-requiring role needs
+ * a site too: the zone is a zone inside it. The create form asks for a site exactly when the
+ * role cannot exist without one, instead of letting the API refuse the account afterwards.
+ */
+export function roleNeedsSite(
+  role: string,
+  catalogue: RoleOption[],
+  table?: PermissionTable,
+): boolean {
+  const option = catalogue.find((entry) => entry.key === role)
+  if (typeof option?.requires_zone === "boolean" && option.requires_zone) return true
+  const scoped = table?.roles?.find((entry) => entry.role === role)
+  if (scoped && typeof scoped.scope === "string")
+    return scoped.scope === "site" || scoped.scope === "site_zone"
+  return false
 }

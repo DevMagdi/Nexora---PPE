@@ -62,6 +62,23 @@ export function severityLabel(violation: Violation): string | null {
   return SEVERITY_LABELS[violation.severity] ?? violation.severity
 }
 
+/**
+ * Where the detection happened, in the words a supervisor reads.
+ *
+ * A row with no zone is not a row with missing data: the server says whether it happened
+ * outside every drawn zone, and that is a real state worth its own words. When the server has
+ * not said, the screen stays silent rather than guessing either way.
+ */
+export function zoneText(violation: Violation): string {
+  if (violation.zone) return violation.zone
+  return violation.outside_zones ? "خارج المناطق" : ""
+}
+
+/** Whether the row's zone line is the outside-every-zone state, which is not a place name. */
+export function zoneIsOutside(violation: Violation): boolean {
+  return !violation.zone && Boolean(violation.outside_zones)
+}
+
 /** Who the row is waiting on: a named owner first, then the role whose queue holds it. */
 export function ownerLabel(violation: Violation): string {
   return violation.owner_name || violation.responsible_role_label || "غير مُسند"
@@ -74,48 +91,26 @@ export function ownerLabel(violation: Violation): string {
  * now". Both are needed, and the second is why an escalated row is not closable by the role it
  * left. The server enforces the same rule; this only stops the screen offering a button that
  * would be refused.
+ *
+ * The ranks come from the server's own catalogue (`useRoleLevels`), not from a table kept here:
+ * a level changed in `app/core/roles.py` used to leave the console ranking roles by an older
+ * copy of the same numbers. When the catalogue has not answered, `myLevel` is null and the
+ * action is not offered - a screen that cannot verify a rank does not guess one.
  */
 export function mayClose(
   violation: Violation,
   canCloseAnything: boolean,
-  myLevel: number,
+  myLevel: number | null,
+  levels: Record<string, number>,
 ): boolean {
   if (!canCloseAnything) return false
   if (statusOf(violation) === "closed") return false
+  if (myLevel === null) return false
   const role = violation.responsible_role
+  // A row nobody owns is the starting queue's work, which any closing role may take.
   if (!role) return true
-  const ownerLevel = ROLE_LEVELS[role]
-  if (ownerLevel === undefined) return true
-  // An account whose role key this table has never met (a cached session from before the role
-  // model was widened, or a legacy name) is not silently stripped of the action: the server
-  // still enforces the rule, and hiding a permitted button is its own failure.
-  if (myLevel <= 0) return true
+  const ownerLevel = levels[role]
+  // A role the catalogue does not list cannot be ranked, so the action is not offered for it.
+  if (ownerLevel === undefined) return false
   return myLevel >= ownerLevel
-}
-
-/** Seniority, mirroring the server's table. Used only to grey out a button, never to decide. */
-export const ROLE_LEVELS: Record<string, number> = {
-  // The names the product used before the model was widened, resolved the way the server
-  // resolves them (app/core/roles.py), so a cached legacy session is not read as level 0.
-  admin: 100,
-  site_manager: 80,
-  supervisor: 40,
-  hse: 50,
-  contractor: 10,
-  platform_admin: 100,
-  portfolio_owner: 80,
-  site_admin: 70,
-  hse_manager: 60,
-  auditor: 55,
-  hse_officer: 50,
-  site_supervisor: 40,
-  contractor_admin: 30,
-  viewer: 20,
-  contractor_user: 10,
-  service_account: 5,
-}
-
-export function levelOf(role: string | undefined): number {
-  if (!role) return 0
-  return ROLE_LEVELS[role] ?? 0
 }

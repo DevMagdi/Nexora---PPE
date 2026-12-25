@@ -9,6 +9,7 @@ import {
   statusLabel,
   statusOf,
   statusTone,
+  zoneText,
 } from "@/violations/lifecycle"
 import type { Camera, Violation } from "@/types"
 
@@ -70,9 +71,9 @@ export default function EventTable({
               <td>
                 {cameras.find((camera) => camera.id === item.camera_id)?.name ??
                   `كاميرا ${item.camera_id}`}
-                {item.zone && (
+                {zoneText(item) && (
                   <span className="mt-1 block text-[10px] text-muted-foreground">
-                    المنطقة: {item.zone}
+                    المنطقة: {zoneText(item)}
                   </span>
                 )}
               </td>

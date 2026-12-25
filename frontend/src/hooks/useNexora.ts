@@ -2,8 +2,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   getAlertSoundSettings,
   getCameras,
+  getCapabilityReport,
   getDashboard,
   getHealth,
+  getPermissionTable,
   getSites,
   getSystemMeta,
   getUsers,
@@ -33,6 +35,30 @@ export function useSystem(enabled = true) {
   // otherwise every screen load made a request the server answers with 403, twice, in the
   // network panel of a role that was never going to read the answer.
   return useQuery({ queryKey: ["system"], queryFn: getSystemMeta, staleTime: 60_000, enabled })
+}
+/**
+ * Whether this deployment can detect at all.
+ *
+ * Read from the capability report rather than the system meta because every signed-in account
+ * may read it: the two screens that offer detection work are seen by roles that do not hold
+ * `view_model_identity`, and a control gated on an answer its own reader cannot fetch stays
+ * offered and then fails.
+ */
+export function useDetection() {
+  return useQuery({
+    queryKey: ["capability-report"],
+    queryFn: getCapabilityReport,
+    staleTime: 60_000,
+  })
+}
+/** The server's permission table: the scope each role needs, published by the server itself. */
+export function usePermissionTable() {
+  return useQuery({
+    queryKey: ["permissions"],
+    queryFn: getPermissionTable,
+    staleTime: 300_000,
+    retry: false,
+  })
 }
 export function useHealth() {
   return useQuery({

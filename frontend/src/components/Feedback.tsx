@@ -47,18 +47,66 @@ export function Empty({
     </div>
   )
 }
-export function ErrorPanel({ error, retry }: { error: unknown; retry?: () => void }) {
+export function ErrorPanel({
+  error,
+  retry,
+  title = "تعذّر تحميل البيانات",
+  description,
+}: {
+  error: unknown
+  retry?: () => void
+  /** What failed, in the operator's words. A render that threw is not a failed request. */
+  title?: string
+  /** Said under the reason when the screen can say what is still working. */
+  description?: string
+}) {
   return (
     <div role="alert" className="empty-state">
       <span className="empty-state-icon" aria-hidden="true">
         <AlertTriangle className="!text-destructive" />
       </span>
-      <h3>تعذّر تحميل البيانات</h3>
+      <h3>{title}</h3>
       <p>{getErrorMessage(error)}</p>
+      {description && (
+        <p className="mt-1 max-w-md text-[10px] leading-relaxed text-muted-foreground">
+          {description}
+        </p>
+      )}
       {retry && (
         <Button variant="outline" size="sm" onClick={retry}>
           <RefreshCw />
           إعادة المحاولة
+        </Button>
+      )}
+    </div>
+  )
+}
+/**
+ * A failed read that belongs to one block of a working screen.
+ *
+ * The distinction from `ErrorPanel` is the whole point: a section that failed says so where it
+ * stood, and the sections beside it keep their data. A screen that threw its neighbours away
+ * over one dead endpoint is how a supervisor's queue disappeared behind a camera-list error.
+ */
+export function SectionError({
+  title,
+  error,
+  retry,
+  retryLabel = "إعادة المحاولة",
+}: {
+  title: string
+  error?: unknown
+  retry?: () => void
+  retryLabel?: string
+}) {
+  return (
+    <div role="alert" className="notice notice-error">
+      <p className="text-xs font-medium text-foreground">{title}</p>
+      {error ? <p className="mt-1 text-[10px] leading-relaxed">{getErrorMessage(error)}</p> : null}
+      {retry && (
+        <Button variant="outline" size="sm" className="mt-3" onClick={retry}>
+          <RefreshCw />
+          {retryLabel}
         </Button>
       )}
     </div>

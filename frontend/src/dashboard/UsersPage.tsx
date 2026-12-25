@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import {
   Check,
@@ -8,12 +8,13 @@ import {
   Loader2,
   Plus,
   ShieldCheck,
+  TriangleAlert,
   UserRound,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Empty, ErrorPanel, InlineError, Loading } from "@/components/Feedback"
 import Modal from "@/components/Modal"
-import { useMe, useSites, useUsers } from "@/hooks/useNexora"
+import { useMe, usePermissionTable, useSites, useUsers } from "@/hooks/useNexora"
 import { createUser, getRoles, resetUserPassword, updateUser } from "@/lib/api"
 import { formatDate } from "@/lib/formatters"
 import {
@@ -31,8 +32,14 @@ import {
   roleLabel,
   scopeLabel,
   scopeSentence,
+  missingZone,
+  roleNeedsSite,
+  roleNeedsZone,
   userCountLabel,
   userErrorMessage,
+  zoneConfigError,
+  zoneRequirementKnown,
+  zoneSentence,
 } from "./userRoles"
 import type { IssuedAccount, RoleOption, Site, UserAccount } from "@/types"
 
@@ -42,12 +49,14 @@ type Pending =
   | { kind: "scope"; user: UserAccount; next: number | null }
   | { kind: "status"; user: UserAccount; next: boolean }
   | { kind: "portfolio"; user: UserAccount; next: string }
+  | { kind: "zone"; user: UserAccount; next: string }
   | { kind: "reset"; user: UserAccount }
 
 function pendingTitle(pending: Pending): string {
   if (pending.kind === "role") return "تغيير دور المستخدم"
   if (pending.kind === "scope") return "تغيير نطاق الحساب"
   if (pending.kind === "portfolio") return "تغيير محفظة الحساب"
+  if (pending.kind === "zone") return "تعيين منطقة الحساب"
   if (pending.kind === "reset") return "إعادة تعيين كلمة المرور"
   return pending.next ? "تفعيل الحساب" : "تعطيل الحساب"
 }
@@ -58,6 +67,7 @@ function pendingSentence(pending: Pending, roles: RoleOption[], sites: Site[]): 
   if (pending.kind === "scope") return scopeSentence(pending.user.username, pending.next, sites)
   if (pending.kind === "portfolio")
     return `سيقرأ «${pending.user.username}» مواقع المحفظة «${pending.next}» وحدها بعد الحفظ، ولا يرى غيرها.`
+  if (pending.kind === "zone") return zoneSentence(pending.user.username, pending.next)
   if (pending.kind === "reset") return resetSentence(pending.user.username)
   return pending.next
     ? activationSentence(pending.user.username)
@@ -68,6 +78,7 @@ function pendingConfirmLabel(pending: Pending): string {
   if (pending.kind === "role") return "تأكيد تغيير الدور"
   if (pending.kind === "scope") return "تأكيد تغيير النطاق"
   if (pending.kind === "portfolio") return "تأكيد تغيير المحفظة"
+  if (pending.kind === "zone") return "تأكيد تعيين المنطقة"
   if (pending.kind === "reset") return "تأكيد إعادة التعيين"
   return pending.next ? "تفعيل الحساب" : "تعطيل الحساب"
 }
@@ -135,6 +146,96 @@ function PortfolioField({
   )
 }
 
+/**
+ * The zone an officer or a contractor works in, edited where the account is.
+ *
+ * It sits under the scope because that is what it is: the second half of the account's scope.
+ * Shown only for a role the server says needs one, and shown even when it is empty - an empty
+ * field that says "لا منطقة" is how the administrator sees the fault and fixes it in place.
+ */
+function ZoneField({
+  user,
+  disabled,
+  onSave,
+  compact = false,
+}: {
+  user: UserAccount
+  disabled: boolean
+  onSave: (next: string) => void
+  /** In a table cell the label is carried by the field above it. */
+  compact?: boolean
+}) {
+  // The saved value is the initial value, and the caller keys this field by it, so a saved
+  // zone replaces the draft without an effect that writes state on every render pass.
+  const [draft, setDraft] = useState(user.zone ?? "")
+  const saved = user.zone ?? ""
+  const changed = draft.trim() !== saved.trim() && draft.trim().length > 0
+  return (
+    <div className={compact ? "mt-2" : ""}>
+      {!compact && (
+        <label className="field-label" htmlFor={`zone-${user.id}`}>
+          المنطقة
+        </label>
+      )}
+      <div className="flex items-center gap-2">
+        <input
+          id={`zone-${user.id}`}
+          aria-label={compact ? `منطقة ${user.username}` : undefined}
+          className={compact ? "field w-40" : "field"}
+          maxLength={80}
+          value={draft}
+          disabled={disabled}
+          spellCheck={false}
+          autoComplete="off"
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder="المنطقة داخل الموقع"
+        />
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!changed || disabled}
+          onClick={() => onSave(draft.trim())}
+        >
+          حفظ
+        </Button>
+      </div>
+      {!compact && (
+        <p className="mt-1 text-[10px] leading-relaxed text-muted-foreground">
+          {saved.trim()
+            ? "الحساب يرى مخالفات وكاميرات هذه المنطقة داخل موقعه فقط."
+            : "لا منطقة لهذا الحساب: لا يرى أي مخالفة ولا أي كاميرا حتى تُعيَّن."}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * A zone-requiring account with no zone, said as what it is.
+ *
+ * Fail-closed visibility is right and stays: the account sees nothing. What was wrong is that
+ * it happened silently, so the administrator read an empty queue as "nothing to do". This is a
+ * configuration error on the account, in the administrator's own list, with the field that
+ * fixes it directly under it.
+ */
+function ZoneConfigurationError({
+  username,
+  roleLabelAr,
+}: {
+  username: string
+  roleLabelAr: string
+}) {
+  return (
+    <div role="alert" className="notice notice-error flex items-start gap-3 text-start">
+      <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+      <div className="min-w-0">
+        <p className="text-xs font-semibold text-destructive">خطأ إعداد: حساب بلا منطقة</p>
+        <p className="mt-1 text-[11px] leading-relaxed">{zoneConfigError(username, roleLabelAr)}</p>
+      </div>
+    </div>
+  )
+}
+
 /** Below a tablet the table cannot show a role name without scrolling it out of view. */
 function useWideLayout(): boolean {
   const [wide, setWide] = useState(() => window.matchMedia("(min-width: 768px)").matches)
@@ -197,9 +298,21 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
     retry: false,
   })
   const catalogue = useMemo(() => normaliseRoles(roles.data), [roles.data])
+  // Which roles cannot exist without a zone is the server's answer, from the catalogue when it
+  // carries it and from the permission table's scope column when it does not. No list here.
+  const permissions = usePermissionTable()
   const assignable = useMemo(() => assignableRoles(catalogue), [catalogue])
   const createOptions = useMemo(() => createRoleOptions(catalogue), [catalogue])
   const siteList = sites.data ?? []
+  // The accounts a site administrator has to fix: their role needs a zone, they have none, and
+  // everything they were hired to see is invisible to them.
+  const misconfigured = useMemo(
+    () =>
+      Array.isArray(query.data)
+        ? query.data.filter((account) => missingZone(account, catalogue, permissions.data))
+        : [],
+    [query.data, catalogue, permissions.data],
+  )
   const [open, setOpen] = useState(false)
   const [username, setUsername] = useState("")
   const [role, setRole] = useState("")
@@ -208,6 +321,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   const ownSite = me.data?.site_id ?? null
   const [siteId, setSiteId] = useState<number | null>(ownSite)
   const [portfolio, setPortfolio] = useState("")
+  const [zone, setZone] = useState("")
   const [issued, setIssued] = useState<IssuedAccount | null>(null)
   const [pending, setPending] = useState<Pending | null>(null)
   const [notice, setNotice] = useState("")
@@ -222,18 +336,39 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
   const chosenRoleNeedsPortfolio = Boolean(
     catalogue.find((option) => option.key === chosenRole)?.requires_portfolio,
   )
+  // A zone is the second half of the scope, so the form asks for it exactly when the role needs
+  // one, and asks for a site when the role cannot exist without one.
+  const chosenRoleNeedsZone = roleNeedsZone(chosenRole, catalogue, permissions.data) === true
+  const chosenRoleNeedsSite = roleNeedsSite(chosenRole, catalogue, permissions.data)
+  // A role that needs a site cannot be created without one, so the form shows the first site
+  // rather than a scope the API refuses. Derived, not written into state: the value the form
+  // sends is the value on screen.
+  const effectiveSiteId =
+    siteId ?? (chosenRoleNeedsSite && ownSite === null ? (siteList[0]?.id ?? null) : null)
+  const zoneKnown = zoneRequirementKnown(catalogue, permissions.data)
+  /** Whether the server says this account's role needs a zone. */
+  const needsZone = (user: UserAccount) =>
+    roleNeedsZone(user.role, catalogue, permissions.data) === true
   const catalogueIssue = catalogueFallbackReason(roles.error)
   // A 200 whose body is not a list of roles is a broken answer, not a missing route.
   const catalogueBroken = catalogueIsBroken(roles.data)
 
   const create = useMutation({
-    mutationFn: () => createUser(username.trim(), chosenRole, siteId, portfolio.trim() || null),
+    mutationFn: () =>
+      createUser(
+        username.trim(),
+        chosenRole,
+        effectiveSiteId,
+        portfolio.trim() || null,
+        chosenRoleNeedsZone ? zone.trim() || null : null,
+      ),
     onSuccess: async (data) => {
       setOpen(false)
       setUsername("")
       setRole("")
       setSiteId(ownSite)
       setPortfolio("")
+      setZone("")
       setIssued(data)
       setNotice(`أُنشئ حساب «${data.username}» بدور «${roleLabel(catalogue, data.role)}».`)
       await refresh()
@@ -244,6 +379,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
       if (action.kind === "role") return updateUser(action.user.id, { role: action.next })
       if (action.kind === "scope") return updateUser(action.user.id, { site_id: action.next })
       if (action.kind === "portfolio") return updateUser(action.user.id, { portfolio: action.next })
+      if (action.kind === "zone") return updateUser(action.user.id, { zone: action.next || null })
       return updateUser(action.user.id, { is_active: action.next })
     },
     onSuccess: async (_data, action) => {
@@ -258,6 +394,8 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
         )
       else if (action.kind === "portfolio")
         setNotice(`تم تحديث محفظة «${action.user.username}» إلى «${action.next}».`)
+      else if (action.kind === "zone")
+        setNotice(`تم تعيين منطقة «${action.user.username}» إلى «${action.next}».`)
       else
         setNotice(
           action.next
@@ -427,6 +565,12 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                     {user.is_active ? "نشط" : "معطّل"}
                   </span>
                 </div>
+                {missingZone(user, catalogue, permissions.data) && (
+                  <ZoneConfigurationError
+                    username={user.username}
+                    roleLabelAr={roleLabel(catalogue, user.role)}
+                  />
+                )}
                 <div>
                   <label className="field-label" htmlFor={`role-${user.id}`}>
                     الدور
@@ -483,6 +627,27 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
                     </Choice>
                   )}
                 </div>
+                {needsZone(user) && (
+                  <div>
+                    {canEditAccount(me.data, user) ? (
+                      <ZoneField
+                        key={`zone-${user.id}-${user.zone ?? ""}`}
+                        user={user}
+                        disabled={actionPending}
+                        onSave={(next) => {
+                          if (next === (user.zone ?? "")) return
+                          change.reset()
+                          setPending({ kind: "zone", user, next })
+                        }}
+                      />
+                    ) : (
+                      <>
+                        <span className="field-label">المنطقة</span>
+                        <p className="text-xs text-foreground">{user.zone?.trim() || "لا منطقة"}</p>
+                      </>
+                    )}
+                  </div>
+                )}
                 {Boolean(
                   catalogue.find((option) => option.key === user.role)?.requires_portfolio,
                 ) && (
@@ -535,110 +700,141 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
             {query.data.map((user) => {
               const isSelf = me.data?.id === user.id
               return (
-                <tr key={user.id}>
-                  <td className="whitespace-normal">
-                    <div className="flex items-center gap-3">
-                      <span className="metric-icon !size-8">
-                        <ShieldCheck />
-                      </span>
-                      <span className="flex max-w-44 flex-col">
-                        <span dir="ltr" className="latin break-all text-xs text-foreground">
-                          {user.username}
+                <Fragment key={user.id}>
+                  <tr>
+                    <td className="whitespace-normal">
+                      <div className="flex items-center gap-3">
+                        <span className="metric-icon !size-8">
+                          <ShieldCheck />
                         </span>
-                        {isSelf && <span className="text-[10px] text-muted-foreground">حسابك</span>}
-                      </span>
-                    </div>
-                  </td>
-                  <td>
-                    {!canEditAccount(me.data, user) ? (
-                      <div className="flex flex-col gap-1">
-                        <span className="badge w-fit">{roleLabel(catalogue, user.role)}</span>
-                        <span className="max-w-44 whitespace-normal text-[10px] leading-relaxed text-muted-foreground">
-                          {isSelf
-                            ? "دور حسابك لا يُغيَّر من هنا"
-                            : "دور المدير يُدار من أداة الخادم"}
+                        <span className="flex max-w-44 flex-col">
+                          <span dir="ltr" className="latin break-all text-xs text-foreground">
+                            {user.username}
+                          </span>
+                          {isSelf && (
+                            <span className="text-[10px] text-muted-foreground">حسابك</span>
+                          )}
                         </span>
                       </div>
-                    ) : (
-                      <Choice
-                        label={`دور ${user.username}`}
-                        value={user.role}
-                        disabled={actionPending || !catalogueReady}
-                        className="w-48"
-                        onChange={(next) => {
-                          if (next === user.role) return
-                          change.reset()
-                          setPending({ kind: "role", user, next })
-                        }}
-                      >
-                        {roleOptionsFor(user.role)}
-                      </Choice>
-                    )}
-                  </td>
-                  <td>
-                    {!canEditAccount(me.data, user) ? (
-                      <span className="inline-block max-w-44 whitespace-normal text-xs leading-relaxed text-muted-foreground">
-                        {scopeLabel(user.site_id, siteList)}
-                      </span>
-                    ) : (
-                      <Choice
-                        label={`نطاق ${user.username}`}
-                        value={
-                          user.site_id === null || user.site_id === undefined ? "" : user.site_id
-                        }
-                        disabled={actionPending || sites.isPending || sites.isError}
-                        className="w-64"
-                        onChange={(value) => {
-                          const next = value === "" ? null : Number(value)
-                          const current =
-                            user.site_id === null || user.site_id === undefined
-                              ? null
-                              : user.site_id
-                          if (next === current) return
-                          change.reset()
-                          setPending({ kind: "scope", user, next })
-                        }}
-                      >
-                        {scopeOptions(user)}
-                      </Choice>
-                    )}
-                  </td>
-                  <td>
-                    {catalogue.find((option) => option.key === user.role)?.requires_portfolio ? (
-                      canEditAccount(me.data, user) ? (
-                        <PortfolioField
-                          compact
-                          user={user}
-                          disabled={actionPending}
-                          onSave={(next) => {
-                            if (next === (user.portfolio ?? "")) return
-                            change.reset()
-                            setPending({ kind: "portfolio", user, next })
-                          }}
-                        />
+                    </td>
+                    <td>
+                      {!canEditAccount(me.data, user) ? (
+                        <div className="flex flex-col gap-1">
+                          <span className="badge w-fit">{roleLabel(catalogue, user.role)}</span>
+                          <span className="max-w-44 whitespace-normal text-[10px] leading-relaxed text-muted-foreground">
+                            {isSelf
+                              ? "دور حسابك لا يُغيَّر من هنا"
+                              : "دور المدير يُدار من أداة الخادم"}
+                          </span>
+                        </div>
                       ) : (
-                        <span dir="ltr" className="latin text-xs text-foreground">
-                          {user.portfolio || "غير محددة"}
+                        <Choice
+                          label={`دور ${user.username}`}
+                          value={user.role}
+                          disabled={actionPending || !catalogueReady}
+                          className="w-48"
+                          onChange={(next) => {
+                            if (next === user.role) return
+                            change.reset()
+                            setPending({ kind: "role", user, next })
+                          }}
+                        >
+                          {roleOptionsFor(user.role)}
+                        </Choice>
+                      )}
+                    </td>
+                    <td>
+                      {!canEditAccount(me.data, user) ? (
+                        <span className="inline-block max-w-44 whitespace-normal text-xs leading-relaxed text-muted-foreground">
+                          {scopeLabel(user.site_id, siteList)}
                         </span>
-                      )
-                    ) : (
-                      <span className="text-xs text-muted-foreground">—</span>
-                    )}
-                  </td>
-                  <td>
-                    <span className={`badge ${user.is_active ? "badge-success" : ""}`}>
-                      <span className="status-dot" />
-                      {user.is_active ? "نشط" : "معطّل"}
-                    </span>
-                    {user.must_change_password && (
-                      <p className="mt-2 text-[10px] text-muted-foreground">
-                        تغيير كلمة المرور مطلوب
-                      </p>
-                    )}
-                  </td>
-                  <td className="text-muted-foreground">{formatDate(user.created_at)}</td>
-                  <td className="whitespace-normal">{rowActions(user)}</td>
-                </tr>
+                      ) : (
+                        <Choice
+                          label={`نطاق ${user.username}`}
+                          value={
+                            user.site_id === null || user.site_id === undefined ? "" : user.site_id
+                          }
+                          disabled={actionPending || sites.isPending || sites.isError}
+                          className="w-64"
+                          onChange={(value) => {
+                            const next = value === "" ? null : Number(value)
+                            const current =
+                              user.site_id === null || user.site_id === undefined
+                                ? null
+                                : user.site_id
+                            if (next === current) return
+                            change.reset()
+                            setPending({ kind: "scope", user, next })
+                          }}
+                        >
+                          {scopeOptions(user)}
+                        </Choice>
+                      )}
+                      {needsZone(user) &&
+                        (canEditAccount(me.data, user) ? (
+                          <ZoneField
+                            compact
+                            user={user}
+                            disabled={actionPending}
+                            onSave={(next) => {
+                              if (next === (user.zone ?? "")) return
+                              change.reset()
+                              setPending({ kind: "zone", user, next })
+                            }}
+                          />
+                        ) : (
+                          <p className="mt-2 text-[10px] text-muted-foreground">
+                            المنطقة: {user.zone?.trim() || "لا منطقة"}
+                          </p>
+                        ))}
+                    </td>
+                    <td>
+                      {catalogue.find((option) => option.key === user.role)?.requires_portfolio ? (
+                        canEditAccount(me.data, user) ? (
+                          <PortfolioField
+                            compact
+                            user={user}
+                            disabled={actionPending}
+                            onSave={(next) => {
+                              if (next === (user.portfolio ?? "")) return
+                              change.reset()
+                              setPending({ kind: "portfolio", user, next })
+                            }}
+                          />
+                        ) : (
+                          <span dir="ltr" className="latin text-xs text-foreground">
+                            {user.portfolio || "غير محددة"}
+                          </span>
+                        )
+                      ) : (
+                        <span className="text-xs text-muted-foreground">—</span>
+                      )}
+                    </td>
+                    <td>
+                      <span className={`badge ${user.is_active ? "badge-success" : ""}`}>
+                        <span className="status-dot" />
+                        {user.is_active ? "نشط" : "معطّل"}
+                      </span>
+                      {user.must_change_password && (
+                        <p className="mt-2 text-[10px] text-muted-foreground">
+                          تغيير كلمة المرور مطلوب
+                        </p>
+                      )}
+                    </td>
+                    <td className="text-muted-foreground">{formatDate(user.created_at)}</td>
+                    <td className="whitespace-normal">{rowActions(user)}</td>
+                  </tr>
+                  {missingZone(user, catalogue, permissions.data) && (
+                    <tr>
+                      <td colSpan={7} className="whitespace-normal">
+                        <ZoneConfigurationError
+                          username={user.username}
+                          roleLabelAr={roleLabel(catalogue, user.role)}
+                        />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
               )
             })}
           </tbody>
@@ -712,6 +908,25 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
         <p role="alert" className="notice notice-error">
           تعذّر تحميل قائمة المواقع، فلا يمكن تغيير نطاق أي حساب الآن. النطاق المعروض لكل حساب هو ما
           يقرؤه الخادم.
+        </p>
+      )}
+
+      {misconfigured.length > 0 && (
+        // A site administrator scanning the list has to meet this before the table, not by
+        // reading each row: these accounts are invisible to themselves until someone fixes them.
+        <p role="alert" className="notice notice-error">
+          <strong className="text-foreground">
+            خطأ إعداد في {userCountLabel(misconfigured.length)}:
+          </strong>{" "}
+          {misconfigured.map((account) => `«${account.username}»`).join("، ")} — الدور يحتاج منطقة
+          ولم تُعيَّن له منطقة، فلا يرى الحساب أي مخالفة ولا أي كاميرا، وطابوره يظهر فارغًا كأنه لا
+          عمل عليه. عيّن المنطقة لكل حساب منهم من عمود «النطاق» في صفه.
+        </p>
+      )}
+      {!zoneKnown && (
+        <p role="status" className="notice">
+          تعذّر التحقق من متطلبات المنطقة من الخادم، فلا يُعرض خطأ إعداد لأي حساب الآن. أعد تحميل
+          الصفحة بعد لحظات.
         </p>
       )}
 
@@ -811,6 +1026,32 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
               </p>
             </div>
           )}
+          {chosenRoleNeedsZone && (
+            <div>
+              <label className="field-label" htmlFor="new-zone">
+                المنطقة
+              </label>
+              <input
+                id="new-zone"
+                className="field"
+                required
+                maxLength={80}
+                value={zone}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => setZone(event.target.value)}
+                placeholder="المنطقة داخل الموقع"
+                aria-describedby="new-zone-hint"
+              />
+              <p
+                id="new-zone-hint"
+                className="mt-2 text-[10px] leading-relaxed text-muted-foreground"
+              >
+                الدور يحتاج منطقة داخل موقعه: بلا منطقة لا يرى الحساب أي مخالفة ولا أي كاميرا،
+                وطابوره يظهر فارغًا.
+              </p>
+            </div>
+          )}
           <div>
             <label className="field-label" htmlFor="new-scope">
               نطاق الحساب
@@ -818,7 +1059,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
             <select
               id="new-scope"
               className="field"
-              value={siteId === null ? "" : siteId}
+              value={effectiveSiteId === null ? "" : effectiveSiteId}
               disabled={ownSite !== null}
               onChange={(event) =>
                 setSiteId(event.target.value === "" ? null : Number(event.target.value))
@@ -826,7 +1067,7 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
             >
               {/* An account confined to one site cannot widen anyone else: the only scope it
                   can hand out is its own, so that is the only one the form shows. */}
-              {ownSite === null && <option value="">كل المواقع</option>}
+              {ownSite === null && !chosenRoleNeedsSite && <option value="">كل المواقع</option>}
               {siteList
                 .filter((site) => ownSite === null || site.id === ownSite)
                 .map((site) => (
@@ -840,7 +1081,16 @@ export default function UsersPage({ refresh }: { refresh: () => Promise<void> })
             </p>
           </div>
           <InlineError error={create.error ? userErrorMessage(create.error) : null} />
-          <Button className="w-full" type="submit" disabled={create.isPending || !catalogueReady}>
+          <Button
+            className="w-full"
+            type="submit"
+            disabled={
+              create.isPending ||
+              !catalogueReady ||
+              (chosenRoleNeedsSite && effectiveSiteId === null) ||
+              (chosenRoleNeedsZone && !zone.trim())
+            }
+          >
             {create.isPending && <Loader2 />}إصدار الحساب
           </Button>
         </form>

@@ -2,10 +2,12 @@ import { useState } from "react"
 import { useMutation } from "@tanstack/react-query"
 import { Cctv, HardHat, Loader2, Play, RefreshCw, ShieldAlert, Square } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import DetectionNotice from "@/components/DetectionNotice"
 import { Empty, InlineError } from "@/components/Feedback"
 import { CONNECTION_LABEL, sourceIsBusy } from "@/cameras/sources"
 import useLiveCamera from "@/hooks/useLiveCamera"
 import { getMjpegStreamUrl, startCamera, stopCamera } from "@/lib/api"
+import { gateAllows, type DetectionGate } from "@/lib/detection"
 import { RULE_LABEL, num } from "@/lib/formatters"
 import type { Camera, RuleKey, Site } from "@/types"
 
@@ -17,6 +19,8 @@ export default function LivePage({
   canOperate,
   refresh,
   rulesThatCannotAlert,
+  detection,
+  onRetryDetection,
 }: {
   cameras: Camera[]
   sites: Site[]
@@ -27,7 +31,12 @@ export default function LivePage({
   // Rules the loaded checkpoint cannot raise, from the server's own capability report.
   // A permanent zero here means two different things and the screen must say which.
   rulesThatCannotAlert?: RuleKey[] | null
+  // Whether this deployment can detect at all. Starting a source without a detector loads
+  // nothing and then reports a source error, so the control says that before the click.
+  detection: DetectionGate
+  onRetryDetection: () => void
 }) {
+  const detectionReady = gateAllows(detection)
   const [attempt, setAttempt] = useState(0)
   const [imageError, setImageError] = useState(false)
   const camera = cameras.find((item) => item.id === selectedId) ?? cameras[0]
@@ -130,10 +139,28 @@ export default function LivePage({
                   </Button>
                 ) : (
                   canOperate && (
-                    <Button disabled={toggle.isPending} onClick={() => toggle.mutate()}>
-                      {toggle.isPending ? <Loader2 /> : <Play />}
-                      {sourceIsBusy(camera) ? "إيقاف المحاولة" : "تشغيل المصدر"}
-                    </Button>
+                    <>
+                      <Button
+                        disabled={toggle.isPending || (!sourceIsBusy(camera) && !detectionReady)}
+                        onClick={() => toggle.mutate()}
+                      >
+                        {toggle.isPending ? <Loader2 /> : <Play />}
+                        {sourceIsBusy(camera)
+                          ? "إيقاف المحاولة"
+                          : detection.state === "checking"
+                            ? "جارٍ التحقق من محرك الرصد…"
+                            : "تشغيل المصدر"}
+                      </Button>
+                      {!sourceIsBusy(camera) && (
+                        <div className="mt-4 w-full max-w-md text-start">
+                          <DetectionNotice
+                            gate={detection}
+                            action="start"
+                            onRetry={onRetryDetection}
+                          />
+                        </div>
+                      )}
+                    </>
                   )
                 )}
               </div>
@@ -145,15 +172,24 @@ export default function LivePage({
             مراقبة صناعية · معدات الوقاية المفعّلة فقط
           </span>
           {canOperate && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={toggle.isPending}
-              onClick={() => toggle.mutate()}
-            >
-              {toggle.isPending ? <Loader2 /> : sourceIsBusy(camera) ? <Square /> : <Play />}
-              {sourceIsBusy(camera) ? "إيقاف البث" : "بدء البث"}
-            </Button>
+            <div className="flex flex-wrap items-center justify-end gap-3">
+              {!sourceIsBusy(camera) && (
+                <DetectionNotice gate={detection} action="start" onRetry={onRetryDetection} />
+              )}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={toggle.isPending || (!sourceIsBusy(camera) && !detectionReady)}
+                onClick={() => toggle.mutate()}
+              >
+                {toggle.isPending ? <Loader2 /> : sourceIsBusy(camera) ? <Square /> : <Play />}
+                {sourceIsBusy(camera)
+                  ? "إيقاف البث"
+                  : detection.state === "checking"
+                    ? "جارٍ التحقق من محرك الرصد…"
+                    : "بدء البث"}
+              </Button>
+            </div>
           )}
         </div>
         {toggle.error && (

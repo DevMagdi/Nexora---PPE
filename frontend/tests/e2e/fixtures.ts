@@ -21,6 +21,8 @@ export async function mockApi(
     // Rules the loaded checkpoint cannot raise, as /meta/system reports them. Defaults to
     // the shipped 25-class export, which has no negative class for these three.
     checkpointRules?: string[]
+    // A deployment with no detector: the analysis and the source start are off, with a reason.
+    detectionOff?: boolean
     conflictResolvedPreview?: boolean
   } = {},
 ) {
@@ -210,15 +212,27 @@ export async function mockApi(
     // route; every other spec gets the six roles the server actually has, so a screen that
     // reads the catalogue is exercised the way production runs it.
     if (path === "/auth/roles" && method === "GET")
+      // The levels are part of the catalogue the server serves, and the console ranks roles
+      // with nothing else: a fixture without them leaves every close button off.
       return json({
         roles: [
-          { key: "admin", label_ar: "مدير النظام", assignable: false },
-          { key: "supervisor", label_ar: "مشرف الموقع", assignable: true },
-          { key: "hse", label_ar: "مسؤول السلامة (HSE)", assignable: true },
-          { key: "site_manager", label_ar: "مدير المصنع", assignable: true },
-          { key: "contractor", label_ar: "مقاول", assignable: true },
-          { key: "viewer", label_ar: "مشاهد", assignable: true },
+          { key: "admin", label_ar: "مدير النظام", assignable: false, level: 100 },
+          { key: "supervisor", label_ar: "مشرف الموقع", assignable: true, level: 40 },
+          { key: "hse", label_ar: "مسؤول السلامة (HSE)", assignable: true, level: 50 },
+          { key: "site_manager", label_ar: "مدير المصنع", assignable: true, level: 80 },
+          { key: "contractor", label_ar: "مقاول", assignable: true, level: 10 },
+          { key: "viewer", label_ar: "مشاهد", assignable: true, level: 20 },
         ],
+      })
+    // Whether this deployment can detect at all. The console gates the analysis and the source
+    // start on it, so a fixture that omits it leaves those controls waiting for an answer.
+    if (path === "/meta/ppe-classes")
+      return json({
+        detection: options.detectionOff
+          ? { enabled: false, reason: "no model runtime installed" }
+          : { enabled: true, reason: null },
+        checkpoint_filename: "ppe.pt",
+        rules_that_cannot_alert: blockedRules,
       })
     if (path === "/sites" && method === "GET") return json(sites)
     if (path === "/sites" && method === "POST") {

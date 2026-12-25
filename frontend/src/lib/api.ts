@@ -9,11 +9,14 @@ import type {
   CameraCreatePayload,
   CameraUpdatePayload,
   DashboardData,
+  DetectionState,
   ImageResult,
   IssuedAccount,
   LoginResponse,
   MeResponse,
+  PermissionTable,
   RangeKey,
+  RuleKey,
   Site,
   SitePayload,
   SystemMeta,
@@ -95,6 +98,26 @@ export async function getHealth(): Promise<{ status: string }> {
 }
 export async function getSystemMeta(): Promise<SystemMeta> {
   return (await api.get("/meta/system")).data
+}
+/**
+ * Whether this deployment can detect at all.
+ *
+ * `/meta/ppe-classes` answers every signed-in account, unlike `/meta/system`, which is gated on
+ * one capability. The screens that offer detection work - the analysis screen and live
+ * monitoring - are read by roles that do not hold it, and a control gated on an answer the
+ * account cannot fetch is a control that never turns itself off.
+ */
+export interface CapabilityReport {
+  detection?: DetectionState
+  rules_that_cannot_alert?: RuleKey[] | null
+  checkpoint_filename?: string | null
+}
+export async function getCapabilityReport(): Promise<CapabilityReport> {
+  return (await api.get("/meta/ppe-classes")).data
+}
+/** The server's permission table: the roles, and the scope each one needs. */
+export async function getPermissionTable(): Promise<PermissionTable> {
+  return (await api.get("/meta/permissions")).data
 }
 export async function getCameras(): Promise<Camera[]> {
   return (await api.get("/cameras")).data
@@ -263,8 +286,9 @@ export async function createUser(
   role: string,
   siteId: number | null = null,
   portfolio: string | null = null,
+  zone: string | null = null,
 ): Promise<IssuedAccount> {
-  return (await api.post("/auth/users", { username, role, site_id: siteId, portfolio })).data
+  return (await api.post("/auth/users", { username, role, site_id: siteId, portfolio, zone })).data
 }
 export async function updateUser(
   id: number,
@@ -273,6 +297,7 @@ export async function updateUser(
     is_active?: boolean
     site_id?: number | null
     portfolio?: string | null
+    zone?: string | null
   },
 ): Promise<UserAccount> {
   return (await api.patch(`/auth/users/${id}`, payload)).data
