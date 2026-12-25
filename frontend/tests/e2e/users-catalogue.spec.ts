@@ -47,6 +47,20 @@ test("the server serves the catalogue, and the screen shows the names it serves"
   expect(offered.length).toBeGreaterThan(0)
   for (const key of offered) expect(keys).toContain(key)
 
+  // The stored role is one of them, and the row shows it: the screen's value is the server's.
+  const listed = (await (await page.request.get("/api/v1/auth/users")).json()) as {
+    username: string
+    role: string
+  }[]
+  const stored = listed.find((user) => user.username === "line.supervisor")
+  expect(keys).toContain(stored?.role)
+  await expect(row).toHaveValue(stored?.role ?? "")
+})
+
+test("a role the catalogue serves can be assigned through the screen", async ({ page }) => {
+  const roles = ((await (await page.request.get("/api/v1/auth/roles")).json()) as { roles: Role[] })
+    .roles
+
   // This spec brings its own account: a seeded one is shared with every other spec, and the API
   // cannot give back a site once one is set (the role needs it), so a spec that scopes a seeded
   // account changes the fixture for the rest of the run.
@@ -108,11 +122,11 @@ test("the server serves the catalogue, and the screen shows the names it serves"
   }
 
   await page.goto("/#users")
-  const row = page.getByLabel(`دور ${username}`)
-  await expect(row, `the users table offers no role control for ${username}`).toBeVisible({
+  const roleControl = page.getByLabel(`دور ${username}`)
+  await expect(roleControl, `the users table offers no role control for ${username}`).toBeVisible({
     timeout: 15000,
   })
-  await row.selectOption(target?.key as string)
+  await roleControl.selectOption(target?.key as string)
   const dialog = page.getByRole("dialog")
   await expect(dialog).toContainText(target?.label_ar as string)
   await dialog.getByRole("button", { name: "تأكيد تغيير الدور" }).click()
