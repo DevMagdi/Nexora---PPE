@@ -199,15 +199,28 @@ test("an administrator cannot touch an account at or above its own level", async
   // the rule untested and unmentioned.
   const me = (await (await page.request.get("/api/v1/auth/me")).json()) as {
     id: number
-    level?: number
+    role: string
   }
   const rows = (await (await page.request.get("/api/v1/auth/users")).json()) as {
     id: number
     username: string
+    role: string
     level?: number
   }[]
+  // `/auth/me` does not publish the level, so it comes from the actor's own row, and from the
+  // catalogue's number for its role when that row is not in the list it can read.
   const mine = rows.find((row) => row.id === me.id)
-  const above = rows.find((row) => row.id !== mine?.id && (row.level ?? 0) >= (mine?.level ?? 0))
+  const catalogue = (
+    (await (await page.request.get("/api/v1/auth/roles")).json()) as {
+      roles: { key: string; level?: number }[]
+    }
+  ).roles
+  const myLevel = mine?.level ?? catalogue.find((role) => role.key === me.role)?.level
+  expect(
+    myLevel,
+    "the acting account's level is published by the users list or the catalogue",
+  ).toBeTypeOf("number")
+  const above = rows.find((row) => row.id !== me.id && (row.level ?? 0) >= (myLevel as number))
   test.skip(
     !above,
     "the seed has no account at or above the acting administrator's level; one is provisioned by the CLI, not the API",
