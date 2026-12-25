@@ -75,8 +75,12 @@ the output's class columns at startup and refuses to start when they disagree, n
 both numbers: a 13-column export listed with 7 names used to drop every box from column
 7 onward with no log line and no error, so a `no-gloves` violation simply never
 happened. Measured throughput for this path is in
-[`docs/THROUGHPUT.md`](../docs/THROUGHPUT.md); note that int8 measured slower than fp32
-on the reference CPU, so measure the export you intend to serve.
+[`docs/THROUGHPUT.md`](../docs/THROUGHPUT.md), which also carries the export and
+quantization recipe. On the reference box the shipped checkpoint does 3.9 frames per
+second through torch and 8.77 through an int8 ONNX export of the same weights, so the
+int8 export is the path to install; an fp32 ONNX export of these weights measured
+*slower* than torch (2.57 fps), so exporting without quantizing is a downgrade. Measure
+the export you intend to serve.
 
 The full contract is in [`docs/PPE_WEIGHT_POLICY.md`](../docs/PPE_WEIGHT_POLICY.md).
 Run `python -m app.model_check` before starting the pilot. The command validates the
