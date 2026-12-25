@@ -2,6 +2,8 @@ import { useRef, useState } from "react"
 import { useMutation } from "@tanstack/react-query"
 import { ArrowUpLeft, Image, Loader2, ScanLine, Upload, Video } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { replayEstimate, type ReplayEstimate } from "./replayProgress"
+import { readVideoMeta } from "@/lib/videoEstimate"
 import DetectionNotice from "@/components/DetectionNotice"
 import { InlineError } from "@/components/Feedback"
 import RulePicker from "@/components/RulePicker"
@@ -32,6 +34,9 @@ export default function UploadsPage({
   const alertConfidence = meta?.effective_negative_confidence ?? meta?.negative_confidence
   const [mode, setMode] = useState<"image" | "video">("image")
   const [file, setFile] = useState<File | null>(null)
+  // What the clip will cost, read from the clip itself before anything is posted: an estimate,
+  // and the line says so, because the server may sample it differently.
+  const [estimate, setEstimate] = useState<ReplayEstimate | null>(null)
   const [name, setName] = useState("")
   const [site, setSite] = useState("")
   const [rules, setRules] = useState<RuleKey[]>(["helmet", "vest"])
@@ -72,6 +77,11 @@ export default function UploadsPage({
       return
     }
     setFile(file)
+    setEstimate(null)
+    if (file && mode === "video")
+      void readVideoMeta(file).then((meta) =>
+        setEstimate(replayEstimate(meta.durationSeconds, meta.frameRate)),
+      )
   }
   return (
     <div className="grid items-start gap-7 lg:grid-cols-[390px_1fr]">
@@ -153,6 +163,11 @@ export default function UploadsPage({
             <p className="mt-2 truncate text-[11px] text-muted-foreground">
               {file ? file.name : "لم يُختر ملف بعد"}
             </p>
+            {mode === "video" && estimate && (
+              <p role="status" className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
+                {estimate.sentence}
+              </p>
+            )}
             <p className="latin mt-3 text-[9px] text-muted-foreground">
               {mode === "image" ? "JPEG / PNG" : "MP4 / AVI"}
               {meta ? ` · MAX ${meta.max_upload_mb} MB` : ""}

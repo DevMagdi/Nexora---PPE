@@ -74,3 +74,33 @@ describe("live monitoring when this deployment cannot detect", () => {
     expect(markup).not.toContain("لن يبدأ أي بث")
   })
 })
+
+describe("a file replay reports how far it got", () => {
+  const fileCamera = (overrides: Partial<Camera> = {}) =>
+    camera({
+      source_type: "file",
+      source_uri: "clip.mp4",
+      is_running: false,
+      connection_status: "stopped",
+      ...overrides,
+    })
+
+  it("shows k of N and says the clip did not finish", () => {
+    const markup = render({ state: "on" }, fileCamera({ frames_analysed: 12, frames_total: 480 }))
+    expect(markup).toContain("12")
+    expect(markup).toContain("480")
+    expect(markup).toContain("لم يكتمل")
+    expect(markup).toContain("progressbar")
+    expect(markup).not.toContain("اكتمل تحليل المقطع")
+  })
+
+  it("says it completed only when every frame was analysed", () => {
+    const markup = render({ state: "on" }, fileCamera({ frames_analysed: 480, frames_total: 480 }))
+    expect(markup).toContain("اكتمل تحليل المقطع")
+  })
+
+  it("shows no progress at all for a live camera", () => {
+    const markup = render({ state: "on" }, camera({ frames_analysed: null, frames_total: null }))
+    expect(markup).not.toContain("progressbar")
+  })
+})

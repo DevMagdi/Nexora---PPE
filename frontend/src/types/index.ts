@@ -170,6 +170,14 @@ export interface Camera {
    * outside every zone. Absent on an older API.
    */
   zone_missing?: boolean
+  /**
+   * A file replay's own progress, from the worker: how many frames of the clip it has analysed
+   * and how many the clip holds. Both are null for a live camera, which has no last frame - and
+   * absent on an API that does not report them, which is not the same as zero. A replay stopped
+   * before the end keeps its counts, so the screen can say "k of N" instead of "done".
+   */
+  frames_analysed?: number | null
+  frames_total?: number | null
 }
 
 export type ZoneKind = "work" | "ignore" | "restricted"

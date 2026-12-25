@@ -9,6 +9,7 @@ import useLiveCamera from "@/hooks/useLiveCamera"
 import { getMjpegStreamUrl, startCamera, stopCamera } from "@/lib/api"
 import { gateAllows, type DetectionGate } from "@/lib/detection"
 import { RULE_LABEL, num } from "@/lib/formatters"
+import { replayProgress } from "./replayProgress"
 import type { Camera, RuleKey, Site } from "@/types"
 
 export default function LivePage({
@@ -66,6 +67,8 @@ export default function LivePage({
         />
       </div>
     )
+  // A file replay has an end and the worker reports how far it got; a live camera has neither.
+  const replay = replayProgress(camera)
   const negatives: { key: RuleKey; label: string; value?: number }[] = [
     { key: "helmet", label: "بدون خوذة", value: live.counts?.no_hardhat },
     { key: "vest", label: "بدون سترة", value: live.counts?.no_vest },
@@ -195,6 +198,29 @@ export default function LivePage({
         {toggle.error && (
           <div className="p-4 pt-0">
             <InlineError error={toggle.error} />
+          </div>
+        )}
+        {replay && (
+          // Stated, not inferred from the bar: a stopped clip keeps its counts, and "12 of 480"
+          // is the difference between a partial analysis and a finished one.
+          <div role="status" className="border-t border-border px-5 py-4">
+            <div className="flex items-baseline justify-between gap-3">
+              <p className="text-[11px] leading-relaxed">{replay.sentence}</p>
+              <span className="text-[11px] text-muted-foreground latin">{replay.percent}%</span>
+            </div>
+            <div
+              className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted"
+              role="progressbar"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={replay.percent}
+              aria-label={`تحليل المقطع: ${replay.percent}%`}
+            >
+              <div
+                className={`h-full ${replay.complete ? "bg-success" : "bg-primary"}`}
+                style={{ width: `${replay.percent}%` }}
+              />
+            </div>
           </div>
         )}
         <div className="quiet-strip">
