@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, case, func, select, text
+from sqlalchemy import and_, case, false, func, or_, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,13 +24,14 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.ppe import PPE_CLASSES
 from app.core.rate_limit import enforce_heavy_limit, get_client_ip
-from app.core.roles import ROLE_LABELS, ROLES, can, level, requires_portfolio
+from app.core.roles import ROLE_LABELS, can, requires_portfolio
 from app.core.violation_lifecycle import (
     STARTING_ROLE,
     due_at_for,
     is_overdue,
     may_close,
     minutes_overdue,
+    role_names,
     severity_for,
     status_of,
     stranded_role_names,
@@ -354,14 +355,20 @@ async def _queue_payload(
         base = base.where(Camera.site_id == site_id)
 
     overdue_filter = and_(Violation.due_at.is_not(None), Violation.due_at < now)
-    # The roles whose queue this account may close, worked out from the same level table the
-    # closure itself is checked against: the screen must not offer a row the route refuses.
-    closeable = [role for role in ROLES if level(role) <= level(user.role)]
-    # "Waiting on me" is exactly what this account can close: every open row sitting with a role
-    # at or below its own level. Ownership does not enter into it, and that is deliberate - the
-    # row an escalation moved up keeps the previous owner's name on the record, and a list built
-    # from ownership would keep showing it to somebody the close route now refuses.
-    mine = Violation.responsible_role.in_(closeable)
+    # "Waiting on me" is the rows assigned to my role, plus the ones assigned to nobody.
+    #
+    # It used to be "every open row at or below my level", which reads as a summons for the most
+    # senior role: a site administrator was told two violations were waiting on them when both
+    # sat with the officer who could act on them. Being able to close a row is not the same as
+    # being the person it is waiting on. The unowned rows are the exception, because a row with
+    # no responsible role is genuinely nobody's - it is the row that needs somebody to pick it up.
+    # An account that cannot close anything has nothing waiting on it, whatever its level: the
+    # auditor reads the queue and is told nothing is theirs, which is the truth.
+    can_close = can(user.role, "resolve_violations")
+    mine_names = role_names(user.role) if can_close else ()
+    unowned = func.trim(func.coalesce(Violation.responsible_role, "")) == ""
+    stored_role = func.lower(func.trim(func.coalesce(Violation.responsible_role, "")))
+    mine = or_(stored_role.in_(mine_names), unowned) if can_close else false()
 
     # One aggregate query, not five. Five counts is five round trips to a database that may be
     # on the far side of a container network, and every one of them is a chance to stall. All
@@ -371,7 +378,14 @@ async def _queue_payload(
     # product is exactly the kind of plan that takes minutes without saying why.
     scoped = base.subquery()
     overdue_in_scope = and_(scoped.c.due_at.is_not(None), scoped.c.due_at < now)
-    mine_in_scope = scoped.c.responsible_role.in_(closeable)
+    unowned_in_scope = func.trim(func.coalesce(scoped.c.responsible_role, "")) == ""
+    if can_close:
+        mine_in_scope = or_(
+            func.lower(func.trim(func.coalesce(scoped.c.responsible_role, ""))).in_(mine_names),
+            unowned_in_scope,
+        )
+    else:
+        mine_in_scope = false()
     # Past due, still open, and already at the top of the site chain: nobody above can take
     # these, so they are late with the site administrator and with nobody else. The role list
     # comes from the chain, not from a column, so this cannot disagree with the escalation.

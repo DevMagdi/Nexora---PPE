@@ -202,6 +202,21 @@ def may_close(role: str | None, responsible_role: str | None) -> bool:
     return level(role) >= level(owner)
 
 
+def role_names(role: str | None) -> tuple[str, ...]:
+    """Every spelling the database may hold for this role: the catalogue name and its aliases.
+
+    "Waiting on me" is an equality against the account's own role, so the comparison has to know
+    that a row written before the rename says ``supervisor`` where the catalogue now says
+    ``site_supervisor``. Derived from the alias table rather than written out, for the same
+    reason everything else here is.
+    """
+    canonical = normalise_role(role)
+    if not canonical:
+        return ()
+    aliases = {alias for alias, target in LEGACY_ROLE_ALIASES.items() if target == canonical}
+    return tuple(sorted({canonical, *aliases}))
+
+
 def at_top_of_chain(responsible_role: str | None) -> bool:
     """Whether nobody above this role can take the row: it is the site administrator's own.
 

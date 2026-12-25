@@ -637,8 +637,23 @@ async def test_escalation_keeps_the_owner_and_widens_who_can_close(test_client, 
         "/api/v1/violations/queue", headers=supervisor_headers
     )
     assert mine_for_supervisor.json()["counts"]["waiting_on_me"] == 0, mine_for_supervisor.text
+
+    # "Waiting on me" names the person it is waiting on, which is the role the row now sits
+    # with - not everyone senior enough to close it. The manager can still close it, and their
+    # queue still shows it; they are simply not the one it is waiting on.
+    officer = (
+        await db_session.execute(select(User).where(User.username == "officer-owner"))
+    ).scalar_one()
+    mine_for_officer = await test_client.get(
+        "/api/v1/violations/queue", headers=await auth_headers(db_session, officer)
+    )
+    assert mine_for_officer.json()["counts"]["waiting_on_me"] == 1, mine_for_officer.text
+
     mine_for_manager = await test_client.get("/api/v1/violations/queue", headers=manager_headers)
-    assert mine_for_manager.json()["counts"]["waiting_on_me"] >= 1, mine_for_manager.text
+    body = mine_for_manager.json()
+    assert body["counts"]["waiting_on_me"] == 0, mine_for_manager.text
+    shown = [row for row in body["open"] if row["id"] == violation_id]
+    assert shown and shown[0]["closeable"] is True, mine_for_manager.text
 
 
 async def test_closeable_is_per_account_not_per_row(test_client, db_session):
