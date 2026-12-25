@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.api.deps import (
     apply_portfolio_scope,
@@ -89,6 +90,7 @@ def _to_response(cam: Camera, manager: CameraManager, detector=None) -> CameraRe
             "port",
             "health",
             "zones_stale",
+            "zone_missing",
             "rules_the_checkpoint_cannot_raise",
             # Filled from zone_gate_drops by the route that has a session, not from the row.
             "zone_gate_dropped_last_hour",
@@ -105,6 +107,10 @@ def _to_response(cam: Camera, manager: CameraManager, detector=None) -> CameraRe
     # worker answers None, and the response says "no live health" rather than inventing one.
     values["health"] = health if isinstance(health, dict) else None
     values["zones_stale"] = getattr(cam, "zones_stale_at", None) is not None
+    # Only answered when the caller loaded the zones: a route that did not must say "not asked"
+    # rather than trigger a lazy load or claim a camera has none.
+    if "zones" in getattr(cam, "__dict__", {}):
+        values["zone_missing"] = not list(cam.__dict__.get("zones") or [])
     values["source_uri"] = _redact_source_uri(cam.source_type, cam.source_uri)
     status = manager.get_connection_status(cam.id)
     error = manager.get_last_error(cam.id)
@@ -333,6 +339,10 @@ async def list_cameras(
 ):
     q = apply_site_scope(select(Camera), user)
     q = apply_portfolio_scope(q, user, Camera.site_id)
+    # The zones come with the cameras in one query: the response has to say whether a camera has
+    # a work zone drawn, and asking that per camera would be a query per camera, while touching
+    # the relationship lazily inside a sync response builder is how MissingGreenlet happens.
+    q = q.options(selectinload(Camera.zones))
     result = await db.execute(q)
     cameras = result.scalars().all()
     manager: CameraManager = get_camera_manager(request)

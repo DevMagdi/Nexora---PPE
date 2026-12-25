@@ -24,7 +24,7 @@ from app.core.config import settings
 from app.core.logging import get_logger
 from app.core.ppe import PPE_CLASSES
 from app.core.rate_limit import enforce_heavy_limit, get_client_ip
-from app.core.roles import ROLE_LABELS, ROLES, level, requires_portfolio
+from app.core.roles import ROLE_LABELS, ROLES, can, level, requires_portfolio
 from app.core.violation_lifecycle import (
     STARTING_ROLE,
     due_at_for,
@@ -161,7 +161,11 @@ def _effective_due_at(v: Violation) -> datetime | None:
 
 
 def _to_response(
-    v: Violation, names: dict[int, str] | None = None, *, now: datetime | None = None
+    v: Violation,
+    names: dict[int, str] | None = None,
+    *,
+    now: datetime | None = None,
+    viewer_role: str | None = None,
 ) -> ViolationResponse:
     names = names or {}
     moment = now or utc_now()
@@ -176,6 +180,17 @@ def _to_response(
         # The console needs to tell "no zone" from "zone not shown": one is a row outside the
         # polygons, the other is a field it failed to render.
         outside_zones=not (v.zone or "").strip(),
+        # The same function the close route uses, so the button and the API cannot disagree. The
+        # console used to compare the catalogue's levels in TypeScript against responsible_role,
+        # which is the close rule written a second time in another language.
+        closeable=(
+            # Both halves of the same question, and both from the server: the capability the route
+            # checks first, then the ownership rule it checks second. An auditor reads everything
+            # and closes nothing; a supervisor closes what has not climbed past them.
+            can(viewer_role, "resolve_violations") and may_close(viewer_role, responsible_role)
+            if viewer_role is not None
+            else None
+        ),
         confidence=v.confidence,
         timestamp=v.timestamp,
         resolved_at=v.resolved_at,
@@ -284,7 +299,7 @@ async def list_violations(
         total=total,
         page=page,
         page_size=page_size,
-        items=[_to_response(v, names, now=moment) for v in items],
+        items=[_to_response(v, names, now=moment, viewer_role=user.role) for v in items],
     )
 
 
@@ -397,9 +412,9 @@ async def _queue_payload(
     return ViolationQueueResponse(
         now=now,
         counts=counts,
-        overdue=[_to_response(v, names, now=now) for v in overdue_rows],
-        waiting_on_me=[_to_response(v, names, now=now) for v in mine_rows],
-        open=[_to_response(v, names, now=now) for v in open_rows],
+        overdue=[_to_response(v, names, now=now, viewer_role=user.role) for v in overdue_rows],
+        waiting_on_me=[_to_response(v, names, now=now, viewer_role=user.role) for v in mine_rows],
+        open=[_to_response(v, names, now=now, viewer_role=user.role) for v in open_rows],
     )
 
 
@@ -558,7 +573,7 @@ async def get_violation(
     user: User = Depends(require_capability("view_violations")),
 ):
     violation = await _get_scoped_violation(violation_id, db, user)
-    return _to_response(violation, await _names_for(db, [violation]))
+    return _to_response(violation, await _names_for(db, [violation]), viewer_role=user.role)
 
 
 @router.post("/{violation_id}/acknowledge", response_model=ViolationResponse)
@@ -582,7 +597,7 @@ async def acknowledge_violation(
         raise HTTPException(status_code=403, detail=_ownership_refusal(violation))
     if violation.acknowledged_at is not None:
         if violation.acknowledged_by == user.id:
-            return _to_response(violation, await _names_for(db, [violation]))
+            return _to_response(violation, await _names_for(db, [violation]), viewer_role=user.role)
         raise HTTPException(
             status_code=409,
             detail="Another account has already acknowledged this violation",
@@ -607,7 +622,7 @@ async def acknowledge_violation(
     )
     await db.commit()
     await db.refresh(violation)
-    return _to_response(violation, await _names_for(db, [violation]))
+    return _to_response(violation, await _names_for(db, [violation]), viewer_role=user.role)
 
 
 def _ownership_refusal(violation: Violation) -> str:
@@ -638,7 +653,7 @@ async def close_violation(
     if violation.resolved_at is not None:
         # Idempotent on purpose: a retried request, or two supervisors pressing at once, must
         # not move the moment the incident was closed or rewrite what the first one said.
-        return _to_response(violation, await _names_for(db, [violation]))
+        return _to_response(violation, await _names_for(db, [violation]), viewer_role=user.role)
     if not may_close(user.role, violation.responsible_role):
         raise HTTPException(status_code=403, detail=_ownership_refusal(violation))
 
@@ -671,4 +686,4 @@ async def close_violation(
     )
     await db.commit()
     await db.refresh(violation)
-    return _to_response(violation, await _names_for(db, [violation]))
+    return _to_response(violation, await _names_for(db, [violation]), viewer_role=user.role)

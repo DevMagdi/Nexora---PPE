@@ -639,3 +639,39 @@ async def test_escalation_keeps_the_owner_and_widens_who_can_close(test_client, 
     assert mine_for_supervisor.json()["counts"]["waiting_on_me"] == 0, mine_for_supervisor.text
     mine_for_manager = await test_client.get("/api/v1/violations/queue", headers=manager_headers)
     assert mine_for_manager.json()["counts"]["waiting_on_me"] >= 1, mine_for_manager.text
+
+
+async def test_closeable_is_per_account_not_per_row(test_client, db_session):
+    """The console draws the close button from this flag, so it has to differ by viewer.
+
+    Same row, two accounts: the manager it belongs to can close it, the auditor who may read
+    everything cannot. Computed with the same function the close route uses, so the button and
+    the API cannot disagree.
+    """
+    site = await _site(db_session, "مصنع الإغلاق")
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera, minutes_ago=5)
+    violation_id = violation.id
+    manager = await _account(db_session, "mgr-closeable", "hse_manager", site.id)
+    auditor = await _account(db_session, "aud-closeable", "auditor", site.id)
+    manager_headers = await auth_headers(db_session, manager)
+    auditor_headers = await auth_headers(db_session, auditor)
+
+    as_manager = await test_client.get(
+        f"/api/v1/violations/{violation_id}", headers=manager_headers
+    )
+    as_auditor = await test_client.get(
+        f"/api/v1/violations/{violation_id}", headers=auditor_headers
+    )
+    assert as_manager.status_code == 200, as_manager.text
+    assert as_auditor.status_code == 200, as_auditor.text
+
+    assert as_manager.json()["closeable"] is True
+    assert as_auditor.json()["closeable"] is False
+
+    refused = await test_client.post(
+        f"/api/v1/violations/{violation_id}/close",
+        json={"action": "أغلقتها بلا صلاحية"},
+        headers=auditor_headers,
+    )
+    assert refused.status_code == 403, refused.text

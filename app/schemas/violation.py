@@ -15,6 +15,9 @@ class ViolationResponse(BaseModel):
     # there sees it, so the console labels it "outside the zones" instead of leaving a blank cell
     # that reads as missing data.
     outside_zones: bool = False
+    # Whether the account that asked may close this row, from the server's own close rule. None
+    # means the route did not ask on the caller's behalf.
+    closeable: bool | None = None
     confidence: float
     timestamp: datetime
     resolved_at: datetime | None = None

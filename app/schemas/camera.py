@@ -132,6 +132,11 @@ class CameraResponse(BaseModel):
     health: dict | None = None
     # True while a detected view change means the drawn zones need a person to confirm
     # them before violations count again.
+    # True when no work zone is drawn on this camera: its detections land outside every polygon,
+    # so the violations it raises carry no zone. They are visible at the site now, but the camera
+    # is still misconfigured and the site administrator has to see it as that rather than as a
+    # camera that quietly finds nothing. None means the caller did not load the zones.
+    zone_missing: bool | None = None
     zones_stale: bool = False
     # PPE detections this camera's work-zone gate discarded in the last hour and the last
     # day. A camera that sees a worker and drops every alert because the drawn zone does
