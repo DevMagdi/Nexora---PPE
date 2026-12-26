@@ -22,6 +22,7 @@ from scripts import ppe_pixel_budget as budget
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
 SYSTEMD = ROOT / "deploy" / "systemd"
+DOCKERFILE = ROOT / "docker" / "Dockerfile"
 PLACEMENT_EN = DOCS / "CAMERA_PLACEMENT.md"
 PLACEMENT_AR = DOCS / "CAMERA_PLACEMENT_AR.md"
 INSTALL_KIT = DOCS / "INSTALL_KIT_AR.md"
@@ -164,6 +165,79 @@ def test_the_compose_stack_anchors_the_trail_without_a_host_timer():
     assert "MIGRATION_DATABASE_URL" in compose.split("\n  checkpoint:\n", 1)[1].split(
         "\n  db:\n", 1
     )[0], "the checkpoint service must migrate as the migration role, like the app"
+
+
+def _paths_the_image_copies(dockerfile: Path) -> set[str]:
+    """Which files a build of this Dockerfile leaves in the image, read from its COPY lines.
+
+    Only the final stage matters: a COPY with --from takes its content out of a builder stage,
+    and the kit never addresses those paths. Everything else is resolved against the build
+    context, which is the repository root.
+    """
+    copied: set[str] = set()
+    lines = dockerfile.read_text(encoding="utf-8").splitlines()
+    # Only the final stage survives into the image; a builder stage's COPY lines describe files
+    # that are thrown away with it.
+    last_from = max(
+        index
+        for index, line in enumerate(lines)
+        if line.strip().upper().startswith("FROM ")
+    )
+    for raw in lines[last_from:]:
+        line = raw.strip()
+        if not line.upper().startswith(("COPY ", "ADD ")):
+            continue
+        parts = [part for part in line.split()[1:] if not part.startswith("--")]
+        if any(part.startswith("--from") for part in line.split()[1:]):
+            continue
+        if len(parts) < 2:
+            continue
+        for source in parts[:-1]:
+            path = ROOT / source
+            if not path.exists():
+                continue
+            if path.is_dir():
+                copied.update(
+                    str(item.relative_to(ROOT)) for item in path.rglob("*") if item.is_file()
+                )
+            else:
+                copied.add(source)
+    return copied
+
+
+def _commands_the_kit_runs_inside_the_container(kit: str) -> list[str]:
+    """Every `python ...` the kit tells an operator to run with `docker compose exec`."""
+    targets: list[str] = []
+    for line in kit.splitlines():
+        if "docker compose exec" not in line:
+            continue
+        for module in re.findall(r"python -m ([A-Za-z_][\w.]*)", line):
+            targets.append(module.replace(".", "/") + ".py")
+        for path in re.findall(r"python (\S+\.py)", line):
+            targets.append(path.lstrip("./") if path.startswith("./") else path)
+    return targets
+
+
+def test_every_command_the_kit_runs_inside_the_image_resolves_in_the_image():
+    """A container command the image cannot run is a call-out with the operator's name on it.
+
+    The kit's path B tells an operator to run `python -m scripts.commission_site` inside the app
+    container, and the image copied app/, migrations/ and alembic.ini but not scripts/, so that
+    command answered "No module named scripts". This test reads the COPY lines of the Dockerfile
+    and the commands of the kit and fails when the two disagree - which is the check that would
+    have caught it before an operator did.
+    """
+    kit = INSTALL_KIT.read_text(encoding="utf-8")
+    image = _paths_the_image_copies(DOCKERFILE)
+    targets = _commands_the_kit_runs_inside_the_container(kit)
+    assert targets, "the kit no longer runs anything inside the container; check the parser"
+    for target in targets:
+        if target in image:
+            continue
+        # A package copied as a directory is importable through its __init__.py.
+        assert f"{target.rsplit('.py', 1)[0]}/__init__.py" in image, (
+            f"the kit runs {target} inside the container, but docker/Dockerfile does not copy it"
+        )
 
 
 def test_the_dry_run_record_does_not_claim_the_compose_path_was_executed():

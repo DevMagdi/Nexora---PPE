@@ -27,6 +27,10 @@ RUN pip install --no-cache-dir -r requirements/prod.txt
 
 # Copy backend and migrations. The approved checkpoint is mounted read-only at deploy time.
 COPY app/ app/
+# scripts/ is part of the image because the install kit runs its commands from inside the
+# container (`docker compose exec app python -m scripts.commission_site ...`, docs/INSTALL_KIT_AR.md
+# path B). An image without it answers "No module named scripts" to a command the kit prints.
+COPY scripts/ scripts/
 COPY migrations/ migrations/
 COPY alembic.ini ./
 RUN mkdir -p Model

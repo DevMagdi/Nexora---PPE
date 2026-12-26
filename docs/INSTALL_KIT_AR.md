@@ -361,28 +361,13 @@ sudo docker compose exec app python -m scripts.commission_site --base-url https:
 
 ```bash
 sudo docker compose logs checkpoint --tail 20      # سطر الحفظ: Audit checkpoint N: M sealed rows
+sudo docker compose exec app python scripts/verify_audit_chain.py
 ```
 
-ولو عايز الحكم الكامل من الفيريفاير جوه نفس الصورة (مجلد `scripts/` مش جوه صورة النشر، فالملف
-بيتقرا من الاستدعاء ده):
-
-```bash
-sudo docker compose exec -T app python - <<'PY'
-import asyncio
-from app.db.audit import verify_audit_chain
-from app.db.session import AsyncSessionLocal
-
-async def main():
-    async with AsyncSessionLocal() as db:
-        ok, bad, reason, unsealed = await verify_audit_chain(db)
-        print(reason)
-
-asyncio.run(main())
-PY
-```
-
-المتوقع `the trail is intact; checkpoint N anchors M row(s)`، وأول ما الـtimer يشتغل مرة تانية
-الرقم `M` بيكبر. لو الـtimer واقف، السطر بيقول `no checkpoint: the tail is unanchored`.
+`scripts/` بقت جوه صورة النشر (كانت مش موجودة، فأي أمر في الحزمة بيتشغل جوه الحاوية كان بيرجع
+`No module named scripts`). المتوقع من الأمر التاني `the trail is intact; checkpoint N anchors M row(s)`،
+وأول ما الـtimer يشتغل مرة تانية الرقم `M` بيكبر. لو الـtimer واقف، السطر بيقول
+`no checkpoint: the tail is unanchored`.
 
 الخدمة دي بتقرأ نفس `.env`، وبتستخدم `DATABASE_URL` و`MIGRATION_DATABASE_URL` زي التطبيق. لو
 سطر `checkpoint` في اللوج بيقول `audit checkpoint failed`، يبقى السجل مش متحقق أو القاعدة مش
