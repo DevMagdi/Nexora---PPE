@@ -978,6 +978,13 @@ async def reopen_violation(
     violation.acknowledged_at = None
     violation.acknowledged_by = None
     violation.owner_user_id = None
+    # The escalation goes with the closure. The sweep only takes rows whose `escalated_at` is
+    # null, so a reopened row that carried its old escalation would sit past its due time for
+    # ever without ever climbing again - the ownership move would be a one-way door. Both
+    # columns are cleared together: an escalated_to_role with no escalated_at is a pair that
+    # contradicts itself, and the sweep recomputes the target from the chain anyway.
+    violation.escalated_at = None
+    violation.escalated_to_role = None
     camera = await db.get(Camera, violation.camera_id)
     await add_audit_event(
         db,

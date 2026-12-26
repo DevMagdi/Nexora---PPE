@@ -477,19 +477,22 @@ DEFAULT_VERIFY_MAX_ROWS = 20_000
 async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY_MAX_ROWS) -> dict:
     """The trail's verdict, with the check bounded and the bound stated.
 
-    The full walk in ``verify_audit_chain`` is what proves the whole trail, and it costs one
-    HMAC per row. This answers the same question with a ceiling: it reads at most ``max_rows``
-    rows, the newest ones, and it says so.
+    The full walk in ``verify_audit_chain`` proves the whole trail at the cost of one HMAC per
+    row. This answers the same question with a ceiling: it reads at most ``max_rows`` rows, the
+    newest ones, and it says what it actually established.
 
-    A bounded check can honestly claim three things: every row it read matches its own seal,
-    the ``prev_hash`` links inside the segment are continuous, and the trail has not become
-    shorter than its anchor. It cannot claim anything about the rows before the segment, so
-    ``complete`` is False and ``reason`` names the oldest row it read. An answer that said "ok"
-    without that sentence would be a wider claim than the work behind it.
+    Three claims are possible from a bounded segment, and no more:
 
-    ``tail_anchored`` is the checkpoint question: whether an anchor exists that covers the tail
-    this check read. A checkpoint older than the segment cannot be compared with it, and that is
-    reported rather than counted as anchored.
+    * every sealed row it read matches its own seal,
+    * the ``prev_hash`` links inside the segment are continuous,
+    * the anchor still matches - which means comparing the seal at the checkpoint's position,
+      not merely noticing that a checkpoint exists. The checkpoint usually sits *inside* the
+      window on a running install, so that comparison is the normal case, not the exception.
+
+    ``ok`` is False when no sealed row was read at all: a window of pre-chain rows is not a
+    verified window, and a green verdict over a trail with no seal in it is the one answer this
+    function must never give. ``sealed_checked`` is how many sealed rows were actually hashed,
+    and ``complete`` says whether that was the whole trail.
     """
     from sqlalchemy import func, select
 
@@ -516,15 +519,46 @@ async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY
 
     if total_rows <= max_rows:
         ok, first_bad_id, reason, unsealed = await verify_audit_chain(db)
+        sealed_checked = total_rows - unsealed
+        if not ok:
+            code = "broken"
+        elif unsealed:
+            code = "intact_legacy_prefix"
+        else:
+            code = "intact"
         return {
             "ok": ok,
+            "code": code,
             "first_bad_id": first_bad_id,
             "reason": reason,
             "unsealed": unsealed,
+            "sealed_checked": sealed_checked,
             "checked_rows": total_rows,
             "total_rows": total_rows,
             "complete": True,
-            "tail_anchored": checkpoint is not None,
+            "tail_anchored": checkpoint is not None and ok,
+            "checkpoint": anchor,
+        }
+
+    def failed(
+        code: str,
+        reason: str,
+        *,
+        bad_id: int | None = None,
+        unsealed: int = 0,
+        sealed_checked: int = 0,
+    ) -> dict:
+        return {
+            "ok": False,
+            "code": code,
+            "first_bad_id": bad_id,
+            "reason": reason,
+            "unsealed": unsealed,
+            "sealed_checked": sealed_checked,
+            "checked_rows": len(rows),
+            "total_rows": total_rows,
+            "complete": False,
+            "tail_anchored": False,
             "checkpoint": anchor,
         }
 
@@ -548,41 +582,43 @@ async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY
             .limit(1)
         )
     ).scalar_one_or_none()
+    # Where this segment starts in the trail's own count of sealed rows, so a checkpoint that
+    # falls inside the window can be matched to the row it anchored.
+    sealed_before = (
+        await db.execute(
+            select(func.count(AuditLog.id)).where(
+                AuditLog.id < oldest_id, AuditLog.entry_hash.is_not(None)
+            )
+        )
+    ).scalar_one()
 
     unsealed = 0
     sealed_started = False
+    sealed_checked = 0
+    seal_at_checkpoint: str | None = None
     for row in rows:
         if row.entry_hash is None:
             if sealed_started:
-                return {
-                    "ok": False,
-                    "first_bad_id": row.id,
-                    "reason": (
-                        "an unsealed row follows a sealed one in the newest "
-                        f"{max_rows} rows; its seal was removed"
-                    ),
-                    "unsealed": unsealed,
-                    "checked_rows": len(rows),
-                    "total_rows": total_rows,
-                    "complete": False,
-                    "tail_anchored": False,
-                    "checkpoint": anchor,
-                }
+                return failed(
+                    "unsealed_after_sealed",
+                    f"an unsealed row follows a sealed one in the newest {max_rows} rows; its "
+                    "seal was removed",
+                    bad_id=row.id,
+                    unsealed=unsealed,
+                    sealed_checked=sealed_checked,
+                )
             unsealed += 1
             continue
         sealed_started = True
+        sealed_checked += 1
         if row.prev_hash != previous:
-            return {
-                "ok": False,
-                "first_bad_id": row.id,
-                "reason": "prev_hash does not match the seal of the row before it",
-                "unsealed": unsealed,
-                "checked_rows": len(rows),
-                "total_rows": total_rows,
-                "complete": False,
-                "tail_anchored": False,
-                "checkpoint": anchor,
-            }
+            return failed(
+                "link_mismatch",
+                "prev_hash does not match the seal of the row before it",
+                bad_id=row.id,
+                unsealed=unsealed,
+                sealed_checked=sealed_checked,
+            )
         expected = _entry_hash(
             prev_hash=row.prev_hash,
             action=row.action,
@@ -594,27 +630,41 @@ async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY
             site_id=row.site_id,
         )
         if not hmac.compare_digest(expected, row.entry_hash):
-            return {
-                "ok": False,
-                "first_bad_id": row.id,
-                "reason": (
-                    "the row's contents do not match its seal; a changed chain key since it "
-                    "was written (check AUDIT_CHAIN_KEY) looks the same from here"
-                ),
-                "unsealed": unsealed,
-                "checked_rows": len(rows),
-                "total_rows": total_rows,
-                "complete": False,
-                "tail_anchored": False,
-                "checkpoint": anchor,
-            }
+            return failed(
+                "seal_mismatch",
+                "the row's contents do not match its seal; a changed chain key since it was "
+                "written (check AUDIT_CHAIN_KEY) looks the same from here",
+                bad_id=row.id,
+                unsealed=unsealed,
+                sealed_checked=sealed_checked,
+            )
         previous = row.entry_hash
+        if checkpoint is not None and sealed_before + sealed_checked == checkpoint.row_count:
+            seal_at_checkpoint = row.entry_hash
 
-    # The segment is intact. What the anchor can still say about it:
     checked = len(rows)
+    if sealed_checked == 0:
+        return {
+            "ok": False,
+            "code": "nothing_verified",
+            "first_bad_id": None,
+            "reason": (
+                f"the newest {checked} of {total_rows} rows carry no seal; this check hashed "
+                "nothing, so it can say only that those rows are unsealed, not that the trail "
+                "is intact"
+            ),
+            "unsealed": unsealed,
+            "sealed_checked": 0,
+            "checked_rows": checked,
+            "total_rows": total_rows,
+            "complete": False,
+            "tail_anchored": False,
+            "checkpoint": anchor,
+        }
+
     reason = (
-        f"the newest {checked} of {total_rows} rows verified; rows before id {oldest_id} "
-        "were not read in this check"
+        f"the newest {checked} of {total_rows} rows verified ({sealed_checked} sealed); rows "
+        f"before id {oldest_id} were not read in this check"
     )
     tail_anchored = False
     if checkpoint is None:
@@ -623,56 +673,43 @@ async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY
             "(run python -m app.cli audit-checkpoint)"
         )
     elif sealed_total < checkpoint.row_count:
-        return {
-            "ok": False,
-            "first_bad_id": None,
-            "reason": (
-                f"{checkpoint.row_count - sealed_total} sealed row(s) are missing since "
-                f"checkpoint {checkpoint.id}"
-            ),
-            "unsealed": unsealed,
-            "checked_rows": checked,
-            "total_rows": total_rows,
-            "complete": False,
-            "tail_anchored": False,
-            "checkpoint": anchor,
-        }
-    elif sealed_total == checkpoint.row_count:
-        newest_seal = rows[-1].entry_hash
-        if newest_seal != checkpoint.last_hash:
-            return {
-                "ok": False,
-                "first_bad_id": None,
-                "reason": (
-                    f"the seal at checkpoint {checkpoint.id} does not match; rows were removed "
-                    "or the key changed"
-                ),
-                "unsealed": unsealed,
-                "checked_rows": checked,
-                "total_rows": total_rows,
-                "complete": False,
-                "tail_anchored": False,
-                "checkpoint": anchor,
-            }
-        tail_anchored = True
-        reason += (
-            f"; checkpoint {checkpoint.id} anchors {checkpoint.row_count} row(s), and the "
-            "newest seal matches it"
+        return failed(
+            "rows_missing",
+            f"{checkpoint.row_count - sealed_total} sealed row(s) are missing since checkpoint "
+            f"{checkpoint.id}",
+            unsealed=unsealed,
+            sealed_checked=sealed_checked,
         )
-    else:
-        # The anchor sits before this segment, so it says nothing about the rows read here.
+    elif seal_at_checkpoint is None:
+        # The anchor's row is older than this segment, so it says nothing about the rows read.
         reason += (
             f"; checkpoint {checkpoint.id} anchors {checkpoint.row_count} row(s), which is "
             "older than the rows this check read, so it could not be compared with them"
+        )
+    elif seal_at_checkpoint != checkpoint.last_hash:
+        return failed(
+            "anchor_mismatch",
+            f"the seal at checkpoint {checkpoint.id} does not match; rows were removed or the "
+            "key changed",
+            unsealed=unsealed,
+            sealed_checked=sealed_checked,
+        )
+    else:
+        tail_anchored = True
+        reason += (
+            f"; checkpoint {checkpoint.id} anchors {checkpoint.row_count} row(s) and the seal "
+            "at that position matches"
         )
 
     if unsealed:
         reason += f"; {unsealed} unsealed row(s) at the start of the segment"
     return {
         "ok": True,
+        "code": "tail_intact",
         "first_bad_id": None,
         "reason": reason,
         "unsealed": unsealed,
+        "sealed_checked": sealed_checked,
         "checked_rows": checked,
         "total_rows": total_rows,
         "complete": False,

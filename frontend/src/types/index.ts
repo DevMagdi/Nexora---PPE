@@ -718,9 +718,14 @@ export interface AuditCheckpointSummary {
  */
 export interface AuditChainVerdict {
   ok: boolean
+  /** What the verifier established, as a value the screen translates into Arabic. */
+  code: string
   first_bad_id: number | null
+  /** The verifier's own sentence, shown as the technical detail under the Arabic verdict. */
   reason: string
   unsealed: number
+  /** Sealed rows actually hashed. Zero means nothing was verified, whatever was read. */
+  sealed_checked: number
   checkpoint: AuditCheckpointSummary | null
   tail_anchored: boolean
   checked_rows: number

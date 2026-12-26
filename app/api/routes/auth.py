@@ -1140,7 +1140,17 @@ async def get_audit_log(
 # row of its own: a row per check would change that key on every call, and the cache would never
 # hit. Reading the trail is already recorded by the list route the same screen calls.
 _VERDICT_TTL = timedelta(seconds=60)
-_verdict_cache: dict[str, object] = {"key": None, "verdict": None, "computed_at": None}
+# The floor between two walks, whatever the caller asks for. `?deep=true` exists so a retry is
+# not answered by the same cached verdict; it is not a licence to walk 20,000 rows and hash each
+# one per request, which would let one account spend the server's time in the request loop. A
+# deep request inside the floor gets the last verdict, marked cached, and the next walk after it.
+_WALK_MIN_INTERVAL = timedelta(seconds=10)
+_verdict_cache: dict[str, object] = {
+    "key": None,
+    "verdict": None,
+    "computed_at": None,
+    "walked_at": None,
+}
 _verdict_lock = asyncio.Lock()
 
 
@@ -1150,9 +1160,11 @@ def _verdict_response(
     checkpoint = verdict.get("checkpoint")
     return AuditChainVerdictResponse(
         ok=verdict["ok"],
+        code=verdict["code"],
         first_bad_id=verdict["first_bad_id"],
         reason=verdict["reason"],
         unsealed=verdict["unsealed"],
+        sealed_checked=verdict["sealed_checked"],
         checkpoint=AuditCheckpointResponse(**checkpoint) if checkpoint else None,
         tail_anchored=verdict["tail_anchored"],
         checked_rows=verdict["checked_rows"],
@@ -1179,8 +1191,10 @@ async def verify_audit_log(
 
     The walk is bounded (see ``verify_audit_trail``): it reads at most the newest 20,000 rows,
     and when the trail is longer than that the answer says how many rows it read rather than
-    reporting a bare "ok". The answer carries ``computed_at`` so a cached verdict is never read
-    as one computed now.
+    reporting a bare "ok". At most one walk runs per 10 seconds per process, and ``?deep=true``
+    asks for a fresh one rather than the cached verdict; inside that floor it is answered with
+    the last verdict and ``cached: true``. The answer carries ``computed_at`` so a reused verdict
+    is never read as one computed now.
     """
     newest_id = (await db.execute(select(func.max(AuditLog.id)))).scalar_one_or_none()
     key = str(newest_id)
@@ -1204,9 +1218,19 @@ async def verify_audit_log(
             answer = cached_answer()
             if answer is not None:
                 return answer
+        walked_at = _verdict_cache["walked_at"]
+        if isinstance(walked_at, datetime) and utc_now() - walked_at < _WALK_MIN_INTERVAL:
+            # The floor applies to deep requests too: a walk that just ran is the freshest
+            # answer there is, and the field says it was reused.
+            verdict = _verdict_cache["verdict"]
+            computed_at = _verdict_cache["computed_at"]
+            if isinstance(verdict, dict) and isinstance(computed_at, datetime):
+                return _verdict_response(verdict, computed_at, cached=True)
         moment = utc_now()
         verdict = await verify_audit_trail(db)
-        _verdict_cache.update(key=key, verdict=verdict, computed_at=moment)
+        _verdict_cache.update(
+            key=key, verdict=verdict, computed_at=moment, walked_at=moment
+        )
     logger.info(
         "audit.verify total_rows=%s checked_rows=%s complete=%s ok=%s deep=%s",
         verdict["total_rows"],

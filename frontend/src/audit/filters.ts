@@ -1,3 +1,4 @@
+import { parseTs } from "@/lib/formatters"
 import type { AuditLogEntry } from "@/types"
 
 /**
@@ -27,9 +28,13 @@ export const EMPTY_FILTERS: AuditFilters = { actor: "", action: "", from: "", to
  *
  * Local, not UTC: an operator filtering "24 October" means their own day, and the trail is read
  * next to a paper log. Comparing day strings works because the format sorts lexically.
+ *
+ * Parsed through `parseTs`, which the rest of the console uses for exactly this reason: the API
+ * sends naive UTC timestamps, and `new Date("2026-10-24T23:30:00")` reads them as local time -
+ * so a row near midnight landed on the wrong day and a filter for today missed it.
  */
 export function dayOf(instant: string): string {
-  const date = new Date(instant)
+  const date = parseTs(instant)
   if (Number.isNaN(date.getTime())) return ""
   const month = String(date.getMonth() + 1).padStart(2, "0")
   const day = String(date.getDate()).padStart(2, "0")

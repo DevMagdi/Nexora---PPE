@@ -20,9 +20,11 @@ function entry(overrides: Partial<AuditLogEntry> = {}): AuditLogEntry {
 
 const verdict: AuditChainVerdict = {
   ok: true,
+  code: "intact",
   first_bad_id: null,
   reason: "the trail is intact; checkpoint 3 anchors 25 row(s)",
   unsealed: 0,
+  sealed_checked: 25,
   checkpoint: { id: 3, row_count: 25, at: "2026-10-24T11:00:00" },
   tail_anchored: true,
   checked_rows: 25,
@@ -178,6 +180,58 @@ describe("the verifier's verdict", () => {
     )
     expect(markup).toContain("السلسلة مكسورة")
     expect(markup).toContain("the contents do not match the seal")
+  })
+
+  it("does not print an anchored tail when the server says the anchor does not cover it", () => {
+    // The panel used to print «الذيل مُثبَّت بمرساة» whenever a checkpoint row existed, whatever
+    // the verifier had actually established - including next to "chain broken".
+    const markup = text(
+      render([entry()], {
+        verdict: {
+          ...verdict,
+          ok: false,
+          code: "seal_mismatch",
+          first_bad_id: 41,
+          tail_anchored: false,
+          complete: false,
+          reason: "the row's contents do not match its seal",
+        },
+      }),
+    )
+    expect(markup).not.toContain("الذيل مُثبَّت")
+    expect(markup).toContain("لا تُثبت الصفوف التي قرأها هذا الفحص")
+    // And the broken verdict is not labelled as a statement about the whole chain.
+    expect(markup).toContain("الحكم على الجزء المفحوص")
+    expect(markup).not.toContain("الحكم على السلسلة كاملة")
+  })
+
+  it("refuses to call a window with no sealed row verified", () => {
+    const markup = text(
+      render([entry()], {
+        verdict: {
+          ...verdict,
+          ok: false,
+          code: "nothing_verified",
+          checkpoint: null,
+          tail_anchored: false,
+          complete: false,
+          checked_rows: 3,
+          total_rows: 6,
+          sealed_checked: 0,
+          reason: "the newest 3 of 6 rows carry no seal; this check hashed nothing",
+        },
+      }),
+    )
+    expect(markup).toContain("لم يُتحقق من شيء")
+    expect(markup).toContain("لم يُفحص أي صف مختوم")
+    expect(markup).not.toContain("السلسلة سليمة")
+    expect(markup).not.toContain("السلسلة مكسورة")
+  })
+
+  it("says the verdict covers the installation, not this reader's site", () => {
+    expect(text(render([entry()], { scope: "site" }))).toContain(
+      "هذا الحكم على سجل التركيب كله، لا على صفوف موقعك وحدها",
+    )
   })
 
   it("says plainly when there is no anchor at all", () => {

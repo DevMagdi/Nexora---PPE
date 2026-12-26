@@ -216,9 +216,15 @@ class AuditChainVerdictResponse(BaseModel):
     """
 
     ok: bool
+    # What the verifier established, as a value the console can translate. ``reason`` stays the
+    # verifier's own English sentence, shown as the technical detail rather than as the verdict.
+    code: str
     first_bad_id: int | None
     reason: str
     unsealed: int
+    # How many sealed rows were actually hashed. Zero means nothing was verified, whatever
+    # ``checked_rows`` says about rows that were merely read.
+    sealed_checked: int
     checkpoint: AuditCheckpointResponse | None
     tail_anchored: bool
     checked_rows: int

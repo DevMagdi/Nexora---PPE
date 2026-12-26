@@ -278,41 +278,81 @@ export default function AuditLogView({
 }
 
 /**
- * The verifier's own words, plus the three facts that keep them from being read too widely:
- * how many rows were read, whether that was the whole trail, and when the answer was computed.
+ * What the verifier established, in Arabic, from the code it sent.
+ *
+ * The English `reason` is the verifier's own sentence and stays on the panel as the technical
+ * detail; it is not the verdict. A sentence of English in the middle of this panel is what an
+ * operator notices first, and a translated headline that quietly widened the claim would be
+ * worse than the English was.
+ */
+const VERDICT_SENTENCES: Record<string, string> = {
+  intact: "كل صف مختوم يطابق ختمه، وروابط السلسلة متصلة من أول ختم.",
+  intact_legacy_prefix:
+    "السلسلة سليمة. الصفوف التي قبل أول ختم ليست مختومة، وهي فترة ما قبل السلسلة.",
+  broken: "الفحص وجد انقطاعًا في السلسلة عند الصف المذكور أدناه.",
+  tail_intact: "الصفوف المقروءة مختومة ومطابقة، والروابط بينها متصلة.",
+  nothing_verified: "لم يُفحص أي صف مختوم: كل ما قرأه الفحص بلا ختم، فلا شيء يثبت سلامة السجل.",
+  seal_mismatch: "محتوى صف لا يطابق ختمه.",
+  link_mismatch: "ختم الصف لا يطابق ختم الصف الذي قبله: صف أُزيل أو أُدخل.",
+  unsealed_after_sealed: "صف بلا ختم بعد صف مختوم: الختم أُزيل.",
+  rows_missing: "السجل أقصر من مرساته: صفوف مختومة اختفت.",
+  anchor_mismatch: "ختم الموضع الذي تُثبته المرساة لا يطابقها: صفوف أُزيلت أو تغيّر المفتاح.",
+}
+
+/**
+ * The verifier's verdict, with the three things that keep it from being read too widely: what it
+ * established, how many sealed rows it actually hashed, and whether that was the whole trail.
+ *
+ * `tail_anchored` is read, not assumed: a checkpoint can exist and still say nothing about the
+ * rows this check read, and a panel that printed "the tail is anchored" whenever a checkpoint
+ * row existed claimed an anchor the verifier had just declined to confirm.
  */
 function Verdict({ verdict }: { verdict: AuditChainVerdict }) {
-  const intact = verdict.ok
+  const unverified = verdict.code === "nothing_verified"
+  const tone = verdict.ok ? "text-success" : unverified ? "text-foreground" : "text-destructive"
+  const headline = verdict.ok ? "السلسلة سليمة" : unverified ? "لم يُتحقق من شيء" : "السلسلة مكسورة"
+  const anchorLine = verdict.tail_anchored
+    ? `الذيل مُثبَّت بمرساة #${verdict.checkpoint?.id ?? ""}: ${num(verdict.checkpoint?.row_count ?? 0)} صفًا مختومًا، ${formatDate(verdict.checkpoint?.at ?? "")} ${formatTime(verdict.checkpoint?.at ?? "")}.`
+    : verdict.checkpoint
+      ? `المرساة #${verdict.checkpoint.id} تغطي ${num(verdict.checkpoint.row_count)} صفًا، لكنها لا تُثبت الصفوف التي قرأها هذا الفحص: هي أقدم منها.`
+      : "لا توجد مرساة: ذيل السلسلة غير مُثبَّت، وحذف أحدث الصفوف لا يُرى."
   return (
     <div className="space-y-2">
-      <p
-        className={`flex items-center gap-2 text-sm font-semibold ${intact ? "text-success" : "text-destructive"}`}
-      >
-        {intact ? <ShieldCheck className="size-5" /> : <ShieldX className="size-5" />}
-        {intact ? "السلسلة سليمة" : "السلسلة مكسورة"}
+      <p className={`flex items-center gap-2 text-sm font-semibold ${tone}`}>
+        {verdict.ok ? (
+          <ShieldCheck className="size-5" />
+        ) : unverified ? (
+          <AlertTriangle className="size-5" />
+        ) : (
+          <ShieldX className="size-5" />
+        )}
+        {headline}
       </p>
-      <p className="text-[11px] leading-relaxed text-muted-foreground" dir="ltr">
-        {verdict.reason}
+      <p className="text-[11px] leading-relaxed text-foreground">
+        {VERDICT_SENTENCES[verdict.code] ?? "الفحص انتهى إلى نتيجة لا تعرفها هذه الشاشة."}
       </p>
       {!verdict.complete && (
-        <p className="flex items-start gap-2 text-[11px] leading-relaxed text-foreground">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-destructive" />
-          فُحص آخر {num(verdict.checked_rows)} صفًا من {num(verdict.total_rows)}. الصفوف الأقدم لم
-          تُقرأ في هذا الفحص، فالحكم لا يشملها.
+        <p className="flex items-start gap-2 text-[11px] leading-relaxed text-muted-foreground">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+          فُحص آخر {num(verdict.checked_rows)} صفًا من {num(verdict.total_rows)}، منها{" "}
+          {num(verdict.sealed_checked)} صفًا مختومًا. الصفوف الأقدم لم تُقرأ في هذا الفحص، فالحكم لا
+          يشملها.
         </p>
       )}
+      <p className="text-[10px] leading-relaxed text-muted-foreground">{anchorLine}</p>
       <p className="text-[10px] leading-relaxed text-muted-foreground">
-        {verdict.checkpoint
-          ? `الذيل مُثبَّت بمرساة #${verdict.checkpoint.id}: ${num(verdict.checkpoint.row_count)} صفًا مختومًا، ${formatDate(verdict.checkpoint.at)} ${formatTime(verdict.checkpoint.at)}.`
-          : "لا توجد مرساة: ذيل السلسلة غير مُثبَّت، وحذف أحدث الصفوف لا يُرى."}
+        هذا الحكم على سجل التركيب كله، لا على صفوف موقعك وحدها.
         {verdict.unsealed
-          ? ` ${num(verdict.unsealed)} صفًا قديمًا قبل أول ختم، وهي فترة ما قبل السلسلة.`
+          ? ` ${num(verdict.unsealed)} صفًا بلا ختم قبل أول ختم، وهي فترة ما قبل السلسلة.`
           : ""}
       </p>
       <p className="text-[10px] text-muted-foreground">
-        {verdict.ok && !verdict.complete ? "الحكم على الجزء المفحوص" : "الحكم على السلسلة كاملة"} ·
-        حُسب في {formatDate(verdict.computed_at)} {formatTime(verdict.computed_at)}
+        {verdict.complete ? "الحكم على السلسلة كاملة" : "الحكم على الجزء المفحوص"} · حُسب في{" "}
+        {formatDate(verdict.computed_at)} {formatTime(verdict.computed_at)}
         {verdict.cached ? " · نتيجة محفوظة من الفحص السابق" : ""}
+      </p>
+      <p className="text-[10px] leading-relaxed text-muted-foreground" dir="ltr">
+        {verdict.reason}
       </p>
     </div>
   )

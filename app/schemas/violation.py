@@ -88,6 +88,22 @@ class ViolationReopenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     reason: str = Field(min_length=3, max_length=500)
 
+    @field_validator("reason")
+    @classmethod
+    def _reason_is_words(cls, value: str) -> str:
+        """Three characters of whitespace are not a reason, however long they are.
+
+        The same rule the closure's action gets: the field's minimum length counts characters,
+        and a reason of spaces passes that count while saying nothing. What is stored is the
+        collapsed sentence, so the record cannot hold the padding either.
+        """
+        stripped = " ".join(str(value).split())
+        if len(stripped) < 3:
+            raise ValueError(
+                "Say why it is being reopened; a reopen needs a reason of at least 3 characters"
+            )
+        return stripped
+
 
 class ViolationCloseRequest(BaseModel):
     """What closing a violation requires: an action, in words, and optionally the evidence.

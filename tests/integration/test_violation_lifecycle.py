@@ -17,7 +17,7 @@ can close it.
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import select
 
@@ -816,6 +816,75 @@ async def test_the_reopen_is_on_the_response_the_console_reads(test_client, db_s
     assert row["reopened_by_name"] == "sup-reopen-response"
     assert row["reopen_reason"].startswith("The same worker")
     assert row["closure_history"][0]["action_taken"] == "Helmet handed out"
+
+
+async def test_a_reopen_reason_of_spaces_is_refused_like_a_closure_of_spaces(
+    test_client, db_session
+):
+    """The field's minimum length counts characters; three spaces are three characters.
+
+    The closure's action already refuses that; the reopen's reason did not, so a row could go
+    back into the queue with a reason that says nothing.
+    """
+    site = await _site(db_session)
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+    supervisor = await _account(db_session, "sup-reopen-blank", "site_supervisor", site.id)
+    headers = await auth_headers(db_session, supervisor)
+    await test_client.post(
+        f"/api/v1/violations/{violation.id}/close",
+        json={"action": "Helmet handed out"},
+        headers=headers,
+    )
+
+    blank = await test_client.post(
+        f"/api/v1/violations/{violation.id}/reopen", json={"reason": "   "}, headers=headers
+    )
+    assert blank.status_code == 422
+
+    padded = await test_client.post(
+        f"/api/v1/violations/{violation.id}/reopen",
+        json={"reason": "  seen again ten minutes later  "},
+        headers=headers,
+    )
+    assert padded.status_code == 200, padded.text
+    await db_session.refresh(violation)
+    assert violation.reopen_reason == "seen again ten minutes later"
+
+
+async def test_reopening_clears_the_escalation_so_the_row_can_climb_again(
+    test_client, db_session
+):
+    """The sweep only takes rows whose `escalated_at` is null.
+
+    A reopened row that kept its escalation would sit past its due time for ever without ever
+    being escalated again: the ownership move would be a one-way door.
+    """
+    site = await _site(db_session)
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+    supervisor = await _account(db_session, "sup-reopen-escalated", "site_supervisor", site.id)
+    violation.escalated_at = datetime(2026, 12, 25, 6, 0, 0)
+    violation.escalated_to_role = "hse_officer"
+    await db_session.commit()
+
+    headers = await auth_headers(db_session, supervisor)
+    await test_client.post(
+        f"/api/v1/violations/{violation.id}/close",
+        json={"action": "Helmet handed out"},
+        headers=headers,
+    )
+    reopened = await test_client.post(
+        f"/api/v1/violations/{violation.id}/reopen",
+        json={"reason": "The worker was seen again without a helmet"},
+        headers=headers,
+    )
+    assert reopened.status_code == 200, reopened.text
+
+    await db_session.refresh(violation)
+    assert violation.escalated_at is None
+    assert violation.escalated_to_role is None
+    assert reopened.json()["escalated_at"] is None
 
 
 async def test_reopening_requires_the_authority_to_close(test_client, db_session):

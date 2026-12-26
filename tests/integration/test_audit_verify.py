@@ -8,12 +8,19 @@ it as a statement about the whole record.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
+
 import pytest
 from sqlalchemy import delete, select
 
 from app.api.routes import auth as auth_routes
 from app.core.auth import hash_password
-from app.db.audit import add_audit_event, verify_audit_trail, write_audit_checkpoint
+from app.db.audit import (
+    add_audit_event,
+    verify_audit_chain,
+    verify_audit_trail,
+    write_audit_checkpoint,
+)
 from app.db.models import AuditLog, User
 from tests.support import auth_headers
 
@@ -65,6 +72,8 @@ async def test_the_route_answers_with_the_verifiers_own_verdict(test_client, db_
     assert body["checkpoint"]["id"] == checkpoint.id
     assert body["checkpoint"]["row_count"] == 4
     assert body["checked_rows"] == body["total_rows"] == 4
+    assert body["code"] == "intact"
+    assert body["sealed_checked"] == 4
     assert body["cached"] is False
     assert body["computed_at"]
 
@@ -74,7 +83,18 @@ async def test_the_route_answers_with_the_verifiers_own_verdict(test_client, db_
     assert second["cached"] is True
     assert second["computed_at"] == body["computed_at"]
 
-    # And a deep read recomputes.
+    # A deep read inside the walk floor is answered with the same verdict, marked reused: the
+    # floor is what stops one account hashing 20,000 rows per request.
+    inside_floor = (
+        await test_client.get("/api/v1/auth/audit-log/verify", params={"deep": "true"})
+    ).json()
+    assert inside_floor["cached"] is True
+    assert inside_floor["computed_at"] == body["computed_at"]
+
+    # Past the floor, a deep read recomputes.
+    auth_routes._verdict_cache["walked_at"] = body["computed_at"] and (
+        datetime.fromisoformat(body["computed_at"]) - timedelta(seconds=11)
+    )
     deep = (
         await test_client.get("/api/v1/auth/audit-log/verify", params={"deep": "true"})
     ).json()
@@ -160,3 +180,58 @@ async def test_an_anchor_older_than_the_segment_is_not_counted_as_anchoring_it(d
     assert verdict["ok"] is True
     assert verdict["tail_anchored"] is False
     assert "older than the rows this check read" in verdict["reason"]
+
+
+async def test_a_checkpoint_inside_the_window_is_compared_not_skipped(db_session):
+    """The normal shape on a running install: the anchor sits inside the rows the check reads.
+
+    The verifier used to compare the anchor only when nothing had been appended since it, which
+    is the one case that never happens in normal running - so a forged or edited checkpoint went
+    unnoticed while the full walk caught it.
+    """
+    await _seed(db_session, 10)
+    checkpoint = await write_audit_checkpoint(db_session)
+    await _seed(db_session, 10)
+
+    verdict = await verify_audit_trail(db_session, max_rows=15)
+    assert verdict["ok"] is True
+    assert verdict["tail_anchored"] is True
+    assert "the seal at that position matches" in verdict["reason"]
+
+    checkpoint.last_hash = "0" * 64
+    await db_session.commit()
+
+    bounded = await verify_audit_trail(db_session, max_rows=15)
+    full = await verify_audit_chain(db_session)
+    assert bounded["ok"] is False, bounded["reason"]
+    assert bounded["code"] == "anchor_mismatch"
+    assert full[0] is False
+
+
+async def test_a_window_with_no_sealed_row_is_not_reported_as_verified(db_session):
+    """A trail of pre-chain rows is not a verified trail, however many rows were read.
+
+    The shape this is for is an upgrade carrying more than 20,000 unsealed rows: the whole
+    window is unsealed, and "ok" over it would be a green verdict on a trail with no seal in it.
+    """
+    for index in range(6):
+        db_session.add(
+            AuditLog(
+                action="legacy.event",
+                actor_user_id=None,
+                target_type=None,
+                target_id=None,
+                ip_hash=None,
+                details={},
+                entry_hash=None,
+                prev_hash=None,
+            )
+        )
+    await db_session.commit()
+
+    verdict = await verify_audit_trail(db_session, max_rows=3)
+    assert verdict["ok"] is False
+    assert verdict["code"] == "nothing_verified"
+    assert verdict["sealed_checked"] == 0
+    assert verdict["checked_rows"] == 3
+    assert "hashed nothing" in verdict["reason"]

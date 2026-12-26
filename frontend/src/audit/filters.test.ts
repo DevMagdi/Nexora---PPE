@@ -33,6 +33,23 @@ describe("the day a trail row falls on", () => {
     expect(dayOf(local.toISOString())).toBe("2026-10-24")
   })
 
+  it("reads the server's naive timestamp as UTC, not as this machine's local time", () => {
+    // The API sends naive UTC. `new Date("2026-10-24T23:30:00")` reads that as local time, which
+    // moves a row near midnight onto the neighbouring day and makes a filter for today miss it.
+    const naive = "2026-10-24T23:30:00"
+    const utc = new Date(`${naive}Z`)
+    const pad = (value: number) => String(value).padStart(2, "0")
+    const expected = `${utc.getFullYear()}-${pad(utc.getMonth() + 1)}-${pad(utc.getDate())}`
+    expect(dayOf(naive)).toBe(expected)
+    const asLocal = new Date(naive)
+    if (asLocal.getDate() !== utc.getDate()) {
+      // In a zone where the two readings differ, the old implementation would have been wrong.
+      expect(dayOf(naive)).not.toBe(
+        `${asLocal.getFullYear()}-${pad(asLocal.getMonth() + 1)}-${pad(asLocal.getDate())}`,
+      )
+    }
+  })
+
   it("says nothing for an instant it cannot parse", () => {
     expect(dayOf("not a date")).toBe("")
   })
