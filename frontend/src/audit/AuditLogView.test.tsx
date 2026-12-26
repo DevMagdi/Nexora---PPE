@@ -237,7 +237,11 @@ describe("the verifier's verdict", () => {
       }),
     )
     expect(markup).not.toContain("الذيل مُثبَّت")
-    expect(markup).toContain("لا تُثبت الصفوف التي قرأها هذا الفحص")
+    // The walk stopped at a broken row before it reached the anchor's position, so it never
+    // compared the anchor. Saying the anchor is older than the rows read - the one sentence
+    // every false case used to share - would be a claim about a comparison that never ran.
+    expect(markup).toContain("ولم يقارنها هذا الفحص: توقف قبل موضعها")
+    expect(markup).not.toContain("هي أقدم منها")
     // And the broken verdict is not labelled as a statement about the whole chain.
     expect(markup).toContain("الحكم على الجزء المفحوص")
     expect(markup).not.toContain("الحكم على السلسلة كاملة")
@@ -270,6 +274,52 @@ describe("the verifier's verdict", () => {
     expect(text(render([entry()], { scope: "site" }))).toContain(
       "هذا الحكم على سجل التركيب كله، لا على صفوف موقعك وحدها",
     )
+  })
+
+  it("does not say the anchor is older when its own seal is what failed", () => {
+    // anchor_mismatch is detected precisely because the anchor sits *inside* the window this
+    // check read. The panel printed «هي أقدم منها» under a headline that had just said the
+    // seal at the anchor's position does not match - the two sentences contradicted each
+    // other, and the small one was false.
+    const markup = text(
+      render([entry()], {
+        verdict: {
+          ...verdict,
+          ok: false,
+          code: "anchor_mismatch",
+          tail_anchored: false,
+          complete: false,
+          rows_since_anchor: 4,
+          reason: "the seal at checkpoint 3 does not match; rows were removed or the key changed",
+        },
+      }),
+    )
+    expect(markup).toContain("ختم الموضع الذي تُثبته المرساة لا يطابقها")
+    expect(markup).toContain("تقع داخل ما قرأه هذا الفحص")
+    expect(markup).not.toContain("هي أقدم منها")
+    expect(markup).not.toContain("تُثبت السجل كله")
+  })
+
+  it("says the trail is shorter than the anchor when rows are missing", () => {
+    // rows_missing means the trail lost sealed rows: the anchor covers more than exists. The
+    // old sentence said the anchor was older than the rows read, which is the opposite
+    // problem and would send an auditor looking at the wrong end of the trail.
+    const markup = text(
+      render([entry()], {
+        verdict: {
+          ...verdict,
+          ok: false,
+          code: "rows_missing",
+          tail_anchored: false,
+          complete: false,
+          rows_since_anchor: 0,
+          reason: "2 sealed row(s) are missing since checkpoint 3",
+        },
+      }),
+    )
+    expect(markup).toContain("السجل أقصر من مرساته")
+    expect(markup).toContain("والسجل الآن أقصر من ذلك")
+    expect(markup).not.toContain("هي أقدم منها")
   })
 
   it("says plainly when there is no anchor at all", () => {

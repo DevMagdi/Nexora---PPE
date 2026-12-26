@@ -320,6 +320,44 @@ const VERDICT_SENTENCES: Record<string, string> = {
  * rows this check read, and a panel that printed "the tail is anchored" whenever a checkpoint
  * row existed claimed an anchor the verifier had just declined to confirm.
  */
+/**
+ * What the anchor does and does not establish, in the verdict's own terms.
+ *
+ * `tail_anchored` is the only case in which the anchor was actually compared with the row at
+ * its position, so it is the only case that may say what the anchor proves. Each way of being
+ * false has its own reason, and one sentence for all of them was wrong in the two that matter:
+ * `anchor_mismatch` is detected precisely because the anchor sits *inside* the window this
+ * check read, so "it is older than the rows" is the opposite of what happened, and
+ * `rows_missing` means the trail is shorter than the anchor rather than older than the read.
+ * The headline and the code sentence above this line were right in both cases, so the panel
+ * contradicted itself in the small line.
+ */
+function anchorSentence(verdict: AuditChainVerdict): string {
+  const checkpoint = verdict.checkpoint
+  if (!checkpoint) return "لا توجد مرساة: ذيل السلسلة غير مُثبَّت، وحذف أحدث الصفوف لا يُرى."
+  const id = `#${checkpoint.id}`
+  const rows = num(checkpoint.row_count)
+  if (verdict.tail_anchored) {
+    // The anchor covers its own position and nothing after it. Saying "the tail is anchored"
+    // over a checkpoint that sits ten rows back is the sentence an auditor counts rows against.
+    if (verdict.rows_since_anchor > 0)
+      return `المرساة ${id} تُثبت الصفوف حتى موضعها: ${rows} صفًا مختومًا حتى ${formatDate(checkpoint.at)} ${formatTime(checkpoint.at)}. ${num(verdict.rows_since_anchor)} صفًا مختومًا بعدها ما زال غير مُثبَّت حتى تشغيل المرساة التالي.`
+    return `المرساة ${id} تُثبت السجل كله: ${rows} صفًا مختومًا، ولا صف مختوم بعدها.`
+  }
+  switch (verdict.code) {
+    case "anchor_mismatch":
+      return `المرساة ${id} تغطي ${rows} صفًا وتقع داخل ما قرأه هذا الفحص، لكن ختم موضعها لا يطابقها: الصفوف التي قرأها لا تُثبت.`
+    case "rows_missing":
+      return `المرساة ${id} تُثبت ${rows} صفًا، والسجل الآن أقصر من ذلك: صفوف مختومة اختفت قبل أن يبدأ هذا الفحص.`
+    case "tail_intact":
+      // The anchor's row is older than the segment, so there was nothing to compare it with.
+      return `المرساة ${id} تغطي ${rows} صفًا، لكنها أقدم من الصفوف التي قرأها هذا الفحص، فلا تُثبتها.`
+    default:
+      // The walk stopped at a broken row before it reached the anchor's position.
+      return `المرساة ${id} تغطي ${rows} صفًا، ولم يقارنها هذا الفحص: توقف قبل موضعها.`
+  }
+}
+
 function Verdict({
   verdict,
   onRetry,
@@ -334,15 +372,9 @@ function Verdict({
   const unverified = verdict.code === "nothing_verified"
   const tone = verdict.ok ? "text-success" : unverified ? "text-foreground" : "text-destructive"
   const headline = verdict.ok ? "السلسلة سليمة" : unverified ? "لم يُتحقق من شيء" : "السلسلة مكسورة"
-  // The anchor covers its own position and nothing after it. Saying "the tail is anchored"
-  // over a checkpoint that sits ten rows back is the sentence an auditor counts rows against.
-  const anchorLine = verdict.tail_anchored
-    ? verdict.rows_since_anchor > 0
-      ? `المرساة #${verdict.checkpoint?.id ?? ""} تُثبت الصفوف حتى موضعها: ${num(verdict.checkpoint?.row_count ?? 0)} صفًا مختومًا حتى ${formatDate(verdict.checkpoint?.at ?? "")} ${formatTime(verdict.checkpoint?.at ?? "")}. ${num(verdict.rows_since_anchor)} صفًا مختومًا بعدها ما زال غير مُثبَّت حتى تشغيل المرساة التالي.`
-      : `المرساة #${verdict.checkpoint?.id ?? ""} تُثبت السجل كله: ${num(verdict.checkpoint?.row_count ?? 0)} صفًا مختومًا، ولا صف مختوم بعدها.`
-    : verdict.checkpoint
-      ? `المرساة #${verdict.checkpoint.id} تغطي ${num(verdict.checkpoint.row_count)} صفًا، لكنها لا تُثبت الصفوف التي قرأها هذا الفحص: هي أقدم منها.`
-      : "لا توجد مرساة: ذيل السلسلة غير مُثبَّت، وحذف أحدث الصفوف لا يُرى."
+  // The anchor covers its own position and nothing after it; anchorSentence says which of its
+  // cases this verdict is in, and why.
+  const anchorLine = anchorSentence(verdict)
   return (
     <div className="space-y-2">
       <p className={`flex items-center gap-2 text-sm font-semibold ${tone}`}>
