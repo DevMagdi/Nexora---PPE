@@ -556,6 +556,7 @@ function DegradedOverview({
       <ReadUnavailableCard
         failure={failure}
         subject="لوحة المتابعة"
+        resource="dashboard"
         retry={retry}
         databaseDown={databaseDown}
         scope="الأرقام أدناه تُقرأ من سجل المخالفات وقائمة المواقع مباشرة، وهي أرقام حقيقية. ما يحتاج قراءة الجدول غير المتاح مكتوب عليه ذلك."
@@ -617,6 +618,7 @@ function DegradedOverview({
               <ReadUnavailableCard
                 failure={readFailure(events.error)!}
                 subject="سجل المخالفات"
+                resource="violations"
                 retry={() => void events.refetch()}
                 databaseDown={databaseDown}
               />

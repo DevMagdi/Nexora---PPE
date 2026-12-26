@@ -193,6 +193,7 @@ export default function CamerasPage({
         <ReadUnavailableCard
           failure={unavailable}
           subject="قائمة الكاميرات"
+          resource="cameras"
           retry={retryUnavailable ?? (() => {})}
           databaseDown={databaseDown}
           extra="الإضافة والتشغيل ورسم المناطق تحتاج القائمة، فهي معطّلة حتى تعود. حالة المواقع أدناه تبقى كما هي."

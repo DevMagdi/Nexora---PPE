@@ -116,18 +116,20 @@ export default function App({ user }: { user: MeResponse }) {
   const notify = (message: string, error = false) => setToast({ message, error })
   // The outage is over: the reads that failed recover on their own, so a panel does not stay
   // dead until somebody clicks. Only on the transition, never on every healthy render.
-  const readinessOk = readiness.data?.status === "ok"
-  // Starts true: the first probe answering ok is the screen's first load, not a recovery, and
-  // invalidating on it fetched every read a second time behind its own first request - which
-  // also spent the one retry the API had promised.
-  const wasReady = useRef(true)
+  // A recovery is a change between two answers the probe actually gave. The first answer is the
+  // screen's first load, not a recovery: invalidating on it fetched every read a second time
+  // behind its own first request, and that second request spent the one retry the API promised.
+  const lastProbe = useRef<string | undefined>(undefined)
+  const probeStatus = readiness.data?.status
   useEffect(() => {
-    if (readinessOk && !wasReady.current) {
+    if (!probeStatus) return
+    const previous = lastProbe.current
+    if (probeStatus === "ok" && previous !== undefined && previous !== "ok") {
       for (const key of ["cameras", "dashboard", "violations", "alert-failures", "alert-sounds"])
         void client.invalidateQueries({ queryKey: [key] })
     }
-    wasReady.current = readinessOk
-  }, [readinessOk, client])
+    lastProbe.current = probeStatus
+  }, [probeStatus, client])
   const acknowledge = useMutation({
     mutationFn: acknowledgeViolation,
     onSuccess: async () => {
@@ -239,6 +241,7 @@ export default function App({ user }: { user: MeResponse }) {
           <ReadUnavailableCard
             failure={blocking.read.failure}
             subject={READ_LABEL[blocking.name]}
+            resource={blocking.name}
             retry={blocking.read.retry}
             databaseDown={databaseDown}
             scope={`هذه الشاشة مبنية على ${READ_LABEL[blocking.name]}، وبقية الشاشات تعمل ببياناتها الفعلية.`}

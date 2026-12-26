@@ -4,6 +4,21 @@ import { useRetryCountdown } from "@/hooks/useRetryCountdown"
 import { failureBody, failureTitle, type ReadFailure } from "@/lib/readFailure"
 
 /**
+ * Whether the API's own sentence belongs on this card.
+ *
+ * True when the API named no resource (nothing to contradict), or when the resource it named is
+ * the one this card is about. False when the sentence names a different table: the screen then
+ * says which read failed without repeating a diagnosis about another one.
+ */
+export function attributable(failure: ReadFailure, resource?: string): boolean {
+  if (!resource) return true
+  // No named resource means the API did not say which read it was about, and a sentence that
+  // cannot be attributed is exactly the confident wrong diagnosis this rule exists to stop.
+  if (!failure.resource) return false
+  return failure.resource === resource
+}
+
+/**
  * A read that failed, on the screen it belongs to, with the server's own wait honoured.
  *
  * The screen stays: this is a block inside it, not a replacement for it. Three things it does
@@ -17,12 +32,21 @@ import { failureBody, failureTitle, type ReadFailure } from "@/lib/readFailure"
 export function ReadUnavailableCard({
   failure,
   subject,
+  resource,
   retry,
   databaseDown = false,
   scope,
   extra,
 }: {
   failure: ReadFailure
+  /**
+   * The read this card is about, in the API's vocabulary (`cameras`, `violations`, ...).
+   *
+   * The server's sentence is printed only when the API attributed the failure to this read. A
+   * card that repeats a sentence naming another table sends the reader to grant permission on
+   * the wrong one, which is worse than saying nothing.
+   */
+  resource?: string
   /** What could not be read, in the operator's words: «قائمة الكاميرات». */
   subject: string
   retry: () => void
@@ -41,6 +65,7 @@ export function ReadUnavailableCard({
       key={failure.kind}
       failure={failure}
       subject={subject}
+      resource={resource}
       retry={retry}
       databaseDown={databaseDown}
       scope={scope}
@@ -52,6 +77,7 @@ export function ReadUnavailableCard({
 function ReadUnavailableBody({
   failure,
   subject,
+  resource,
   retry,
   databaseDown,
   scope,
@@ -59,6 +85,7 @@ function ReadUnavailableBody({
 }: {
   failure: ReadFailure
   subject: string
+  resource?: string
   retry: () => void
   databaseDown: boolean
   scope?: string
@@ -76,7 +103,7 @@ function ReadUnavailableBody({
           <p className="mt-1 text-[11px] leading-relaxed">
             {failureBody(failure, subject, databaseDown)}
           </p>
-          {failure.detail && (
+          {failure.detail && attributable(failure, resource) && (
             // The server's own sentence, kept exactly as it was sent and kept out of the Arabic
             // paragraph: a Latin sentence inside a right-to-left line reorders itself around the
             // Arabic and reads as neither language. Its own block, its own direction, labelled.
