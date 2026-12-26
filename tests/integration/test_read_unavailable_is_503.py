@@ -18,7 +18,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy.exc import DBAPIError
 
-from app.db.availability import database_cannot_read, unreadable_resource
+from app.db.availability import database_cannot_read, unreadable_reason, unreadable_resource
 from app.db.session import get_db
 
 
@@ -57,8 +57,8 @@ READS = [
 ]
 
 REFUSALS = [
-    ("42501", 'permission denied for table cameras'),
-    ("42P01", 'relation "cameras" does not exist'),
+    ("42501", "permission denied for table cameras", "permission_denied"),
+    ("42P01", 'relation "cameras" does not exist', "relation_missing"),
 ]
 
 
@@ -75,10 +75,10 @@ def refusing(test_client, db_session):
     return install
 
 
-@pytest.mark.parametrize(("sqlstate", "message"), REFUSALS)
+@pytest.mark.parametrize(("sqlstate", "message", "reason"), REFUSALS)
 @pytest.mark.parametrize("path", READS)
 async def test_a_read_the_database_refuses_is_503_naming_the_read(
-    test_client, refusing, path, sqlstate, message
+    test_client, refusing, path, sqlstate, message, reason
 ):
     refusing(sqlstate, message)
     response = await test_client.get(path)
@@ -86,7 +86,9 @@ async def test_a_read_the_database_refuses_is_503_naming_the_read(
     assert response.status_code == 503, response.text
     body = response.json()
     assert body["status"] == "unavailable"
-    assert body["reason"] in {"unreadable", "permission_denied"}
+    # One word per state, and the same word whichever endpoint answered: the console prints a
+    # different sentence for a role without the privilege and for a table that is not there.
+    assert body["reason"] == reason
     assert body["database"] == "ok"
     assert body["cameras"] == "unavailable"
     assert response.headers["Retry-After"] == "5"
@@ -94,6 +96,21 @@ async def test_a_read_the_database_refuses_is_503_naming_the_read(
     # was changed - not that the request was bad. The camera list's own guard answers the
     # privilege case with a richer sentence about the grant, which is the same state.
     assert "could not serve this read" in body["detail"] or "lacks" in body["detail"]
+    # Exactly these keys, so the console's parser has one shape to read. A new key added here
+    # without the console test beside readFailure.ts is how "status" became the resource once.
+    assert set(body) == {"detail", "status", "database", "reason", "cameras"}
+
+
+async def test_a_refused_write_is_described_as_a_write(test_client, refusing):
+    """The same state on a different kind of statement, said as what it is."""
+    refusing("42501", "permission denied for table cameras")
+    response = await test_client.post("/api/v1/cameras/1/start")
+    assert response.status_code == 503, response.text
+    body = response.json()
+    assert body["reason"] == "permission_denied"
+    assert "refused this write" in body["detail"]
+    assert "Nothing was written" in body["detail"]
+    assert "read" not in body["detail"].split("this")[1][:20]
 
 
 async def test_the_classifier_reads_both_states_and_names_the_relation():
@@ -104,6 +121,8 @@ async def test_the_classifier_reads_both_states_and_names_the_relation():
         'SELECT cameras.id FROM cameras', {}, _DriverError('relation "cameras" does not exist', "42P01")
     )
     assert database_cannot_read(refused) and database_cannot_read(missing)
+    assert unreadable_reason(refused) == "permission_denied"
+    assert unreadable_reason(missing) == "relation_missing"
     assert unreadable_resource(refused) == "cameras"
     assert unreadable_resource(missing) == "cameras"
     # An unknown relation is not guessed at: the answer is still 503, it just cannot name a card.

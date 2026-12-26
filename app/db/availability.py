@@ -43,6 +43,18 @@ UNAVAILABLE_READ_DETAIL = (
     "or the role this API runs as has no privilege on it. Nothing was changed; this clears "
     "when the table or the grant is restored, without a restart."
 )
+# A refused write is the same state on a different kind of statement, and a sentence that calls
+# it a read tells an operator the wrong thing about the request they just made.
+UNAVAILABLE_WRITE_DETAIL = (
+    "The database is answering, but it refused this write: a table it needs is missing or the "
+    "role this API runs as has no privilege on it. Nothing was written; this clears when the "
+    "table or the grant is restored, without a restart."
+)
+
+
+def unavailable_detail(method: str) -> str:
+    """The sentence for this request: a read or a write, because the two are not the same claim."""
+    return UNAVAILABLE_READ_DETAIL if method.upper() in {"GET", "HEAD", "OPTIONS"} else UNAVAILABLE_WRITE_DETAIL
 # A pool with no free connection is a different fact from a database that is not there, and
 # it clears in seconds: the client is told to come back, not that the store is gone.
 SATURATED_DETAIL = (
@@ -174,10 +186,13 @@ def _sqlstate(exc: BaseException) -> str | None:
     return getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
 
 
-# The two ways a statement the database answered is still a read this API cannot serve: the
-# role lacks the privilege (42501) or the relation is not there at all (42P01). Neither is an
-# outage - the database is up and answering - and neither is the caller's credential.
-_UNREADABLE_SQLSTATES = frozenset({"42501", "42P01"})
+# The two ways a statement the database answered is still a read this API cannot serve, and the
+# reason each one reports. Both are PostgreSQL's own sqlstates: 42501 insufficient_privilege and
+# 42P01 undefined_table. On SQLite a missing table arrives as an OperationalError with "no such
+# table" and no sqlstate, so it is not classified here and stays the 500 it was - the deployment
+# profiles that run SQLite are development and the test suite, and guessing at a backend's message
+# text is how a classifier starts lying about a different failure.
+_UNREADABLE_REASONS = {"42501": "permission_denied", "42P01": "relation_missing"}
 
 # The console names a read in its own vocabulary (`cameras`, `violations`, ...) and reads that
 # name out of a 503 body to say which card is affected. The driver's message names a relation;
@@ -207,8 +222,22 @@ def database_cannot_read(exc: BaseException) -> bool:
     table cannot be read. They are states - the database is up, nothing was changed, and both
     clear without a restart once the grant or the table is restored - so the answer is the one
     ``/ready`` already gives: 503, naming the read.
+
+    The two sqlstates are PostgreSQL's. A missing table on another backend is not classified
+    here (see ``_UNREADABLE_REASONS``), so it keeps whatever answer it had.
     """
-    return _sqlstate(exc) in _UNREADABLE_SQLSTATES
+    return _sqlstate(exc) in _UNREADABLE_REASONS
+
+
+def unreadable_reason(exc: BaseException) -> str | None:
+    """The reason this read could not be served, in the vocabulary the console speaks.
+
+    One word per state: a role without the privilege is ``permission_denied``, a table that is
+    not there is ``relation_missing``. The console prints a different sentence for each, and a
+    single generic word for both made the same state read as two different problems depending
+    on which endpoint answered.
+    """
+    return _UNREADABLE_REASONS.get(_sqlstate(exc) or "")
 
 
 def unreadable_resource(exc: BaseException) -> str | None:
@@ -233,9 +262,12 @@ __all__ = [
     "SATURATED_RETRY_AFTER_SECONDS",
     "UNAVAILABLE_DETAIL",
     "UNAVAILABLE_READ_DETAIL",
+    "UNAVAILABLE_WRITE_DETAIL",
     "database_cannot_read",
     "database_refused_statement",
     "database_saturated",
     "database_unreachable",
+    "unavailable_detail",
+    "unreadable_reason",
     "unreadable_resource",
 ]

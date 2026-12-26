@@ -43,7 +43,7 @@ from app.core.rate_limit import get_client_ip
 from app.core.zone_windows import ALWAYS, HOURS, describe, format_clock, window_from_row
 from app.core.zones import WORK_ZONE, normalize_polygon, report_zone_conflicts, zone_from_row
 from app.db.audit import add_audit_event, hash_identifier
-from app.db.availability import database_refused_statement
+from app.db.availability import RETRY_AFTER_SECONDS, database_refused_statement
 from app.db.models import Camera, CameraZone, Site, User
 from app.db.secret_box import credentials_are_bound, decrypt_credentials, encrypt_credentials
 from app.db.session import get_db
@@ -423,7 +423,7 @@ async def list_cameras(
                 "cameras": "unavailable",
                 "reason": "permission_denied",
             },
-            headers={"Retry-After": "5"},
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
         )
     manager: CameraManager = get_camera_manager(request)
     detector = getattr(request.app.state, "detector", None)

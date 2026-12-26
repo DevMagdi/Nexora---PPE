@@ -77,12 +77,20 @@ export function looksLikeMachineDetail(value: string): boolean {
   return false
 }
 
-/** The named resource a 503 body carries, when it carries one. */
+/**
+ * The named resource a 503 body carries, when it carries one.
+ *
+ * Read against the console's own list, not by scanning for any key whose value is
+ * "unavailable". The scan took the first such key, and the API's 503 bodies carry `status`,
+ * `database` and `reason` beside the resource - so `status` was returned as the resource, every
+ * card's attribution failed, and the server's own sentence stopped being printed while the card
+ * still rendered. A body that names something outside this list names nothing here, and the card
+ * says the generic sentence rather than attributing a diagnosis to the wrong read.
+ */
 function namedResource(data: Record<string, unknown> | undefined): string | undefined {
   if (!data) return undefined
-  for (const [key, value] of Object.entries(data)) {
-    if (key === "reason" || key === "detail" || key === "message") continue
-    if (value === "unavailable") return key
+  for (const resource of READ_RESOURCES) {
+    if (data[resource] === "unavailable") return resource
   }
   return undefined
 }
@@ -144,6 +152,7 @@ export function failureTitle(failure: ReadFailure, databaseDown = false): string
   if (failure.kind === "missing") return "هذا السجل غير موجود أو خارج نطاق حسابك"
   if (databaseDown) return "قاعدة البيانات لا تستجيب الآن"
   if (failure.reason === "permission_denied") return "الخدمة لا تستطيع قراءة هذه البيانات الآن"
+  if (failure.reason === "relation_missing") return "جدول تحتاجه هذه البيانات غير موجود"
   return "هذه البيانات غير متاحة الآن"
 }
 
@@ -161,5 +170,7 @@ export function failureBody(failure: ReadFailure, subject: string, databaseDown 
     return `الخادم يعمل، لكن قاعدة البيانات لا تجيب، فلا يمكن قراءة ${subject} الآن. بقية الشاشة تعرض ما وصلها قبل ذلك.`
   if (failure.reason === "permission_denied")
     return `الخادم يعمل، لكن دوره في قاعدة البيانات لا يقرأ ${subject}. هذا خلل في نشر الخادم لا في حسابك؛ بقية الشاشة تعمل ببياناتها.`
+  if (failure.reason === "relation_missing")
+    return `الخادم يعمل، لكن جدولًا تحتاجه قراءة ${subject} غير موجود في قاعدة البيانات، وهو ما يحدث في تثبيت لم تُطبَّق عليه الترحيلات كاملة. بقية الشاشة تعمل ببياناتها.`
   return `الخادم يعمل، لكن قراءة ${subject} فشلت. بقية الشاشة تعمل ببياناتها.`
 }

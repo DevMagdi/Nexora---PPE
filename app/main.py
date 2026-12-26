@@ -32,10 +32,11 @@ from app.db.availability import (
     SATURATED_DETAIL,
     SATURATED_RETRY_AFTER_SECONDS,
     UNAVAILABLE_DETAIL,
-    UNAVAILABLE_READ_DETAIL,
     database_cannot_read,
     database_saturated,
     database_unreachable,
+    unavailable_detail,
+    unreadable_reason,
     unreadable_resource,
 )
 from app.db.driver_hints import database_backend_label, database_startup_hint
@@ -362,10 +363,10 @@ def create_app() -> FastAPI:
                     type(exc).__name__,
                 )
                 body = {
-                    "detail": UNAVAILABLE_READ_DETAIL,
+                    "detail": unavailable_detail(request.method),
                     "status": "unavailable",
                     "database": "ok",
-                    "reason": "unreadable",
+                    "reason": unreadable_reason(exc) or "unreadable",
                 }
                 if resource:
                     body[resource] = "unavailable"

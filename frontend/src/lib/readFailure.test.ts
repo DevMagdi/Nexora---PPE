@@ -49,6 +49,64 @@ describe("what a failed read means", () => {
     })
   })
 
+  it("attributes the API's real 503 bodies to the read they name", () => {
+    // The bodies below are the ones the API sends, not shapes invented here: the first is
+    // app/main.py's outage handler (status, database, reason, detail, and the resource last),
+    // the second is app/api/routes/cameras.py's own guard for a refused camera list. The parser
+    // used to return the first key whose value was "unavailable", which made "status" the
+    // resource - so every card failed its attribution and the server's sentence was dropped
+    // while the card still rendered, which is why a QA pass would have gone green without it.
+    const fromHandler = readFailure(
+      httpError(
+        503,
+        {
+          detail:
+            "The database is answering, but it could not serve this read: a table it needs is missing or the role this API runs as has no privilege on it. Nothing was changed; this clears when the table or the grant is restored, without a restart.",
+          status: "unavailable",
+          database: "ok",
+          reason: "permission_denied",
+          cameras: "unavailable",
+        },
+        { "retry-after": "5" },
+      ),
+    )
+    expect(fromHandler?.resource).toBe("cameras")
+    expect(fromHandler?.reason).toBe("permission_denied")
+    expect(fromHandler?.retryAfter).toBe(5)
+
+    const fromGuard = readFailure(
+      httpError(
+        503,
+        {
+          detail:
+            "The camera list cannot be read: the database role this API runs as lacks a privilege the query needs on cameras. Nothing was changed; this clears when the grant is restored.",
+          status: "unavailable",
+          database: "ok",
+          cameras: "unavailable",
+          reason: "permission_denied",
+        },
+        { "retry-after": "5" },
+      ),
+    )
+    expect(fromGuard?.resource).toBe("cameras")
+    expect(fromGuard?.reason).toBe("permission_denied")
+
+    // A missing relation is its own state with its own sentence, in the same vocabulary.
+    const missing = readFailure(
+      httpError(503, {
+        status: "unavailable",
+        database: "ok",
+        reason: "relation_missing",
+        detail: "The database is answering, but it could not serve this read",
+        cameras: "unavailable",
+      }),
+    )
+    expect(missing?.resource).toBe("cameras")
+    expect(failureTitle(missing!)).toContain("جدول")
+    expect(failureTitle(missing!)).not.toBe(failureTitle(fromHandler!))
+    expect(failureBody(missing!, "قائمة الكاميرات")).toContain("الترحيلات")
+  })
+
   it("treats today's bare 500 as the same unreadable table", () => {
     // The 503 contract is landing; the console has to behave the same in the window where both
     // shapes are in the field.
