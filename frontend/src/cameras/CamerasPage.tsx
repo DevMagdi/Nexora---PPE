@@ -18,6 +18,8 @@ import Modal from "@/components/Modal"
 import CameraForm from "@/cameras/CameraForm"
 import ZoneEditor from "@/cameras/ZoneEditor"
 import ZoneGateDrops from "@/cameras/ZoneGateDrops"
+import { CannotAlertBanner, CannotAlertCard } from "@/cameras/CannotAlertNotice"
+import { camerasThatCannotAlert, cannotAlert } from "@/cameras/alerting"
 import {
   CONNECTION_LABEL,
   SOURCE_LABEL,
@@ -151,6 +153,9 @@ export default function CamerasPage({
   const list = cameras.filter((item) =>
     `${item.name} ${sites.find((site) => site.id === item.site_id)?.name ?? ""}`.includes(query),
   )
+  // Counted over every camera, not over the filtered list: a search for one camera must not
+  // make the other blind ones disappear from the count at the top of the screen.
+  const blind = camerasThatCannotAlert(cameras)
   return (
     <div className="space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -174,6 +179,11 @@ export default function CamerasPage({
           )}
         </div>
       </div>
+      <CannotAlertBanner
+        cameras={blind}
+        canManageZones={canManageZones}
+        onDrawZones={setZonesFor}
+      />
       {!list.length ? (
         <div className="panel">
           <Empty
@@ -201,6 +211,11 @@ export default function CamerasPage({
               <div className="camera-preview">
                 <Cctv />
                 <HealthBadge camera={camera} />
+                {cannotAlert(camera) && (
+                  // On the thumbnail, where a grid of cameras is scanned: the badge says the
+                  // one thing the picture cannot, that this camera alerts nobody.
+                  <span className="badge badge-danger absolute bottom-4 start-4">لا تُنبّه</span>
+                )}
                 <span className="latin absolute bottom-4 end-4 text-[9px] text-muted-foreground">
                   CAM-{String(camera.id).padStart(3, "0")}
                 </span>
@@ -245,7 +260,13 @@ export default function CamerasPage({
                   confirming={confirmView.isPending}
                   onConfirmView={(id) => confirmView.mutate(id)}
                 />
-                {camera.zone_missing && (
+                {cannotAlert(camera) ? (
+                  <CannotAlertCard
+                    camera={camera}
+                    canManageZones={canManageZones}
+                    onDrawZones={setZonesFor}
+                  />
+                ) : camera.zone_missing ? (
                   // The companion of an account with no zone: the server says this camera has
                   // none drawn, so every detection from it lands outside every zone. A
                   // configuration error the site administrator fixes, said where the camera is.
@@ -278,7 +299,7 @@ export default function CamerasPage({
                       )}
                     </div>
                   </div>
-                )}
+                ) : null}
                 {camera.source_type === "usb" && (
                   <p className="source-help mb-5">
                     USB محلي — تطوير وتجربة فقط، غير مسموح للإنتاج.

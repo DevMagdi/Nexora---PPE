@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import {
+  getAlertFailures,
   getAlertSoundSettings,
   getCameras,
   getCapabilityReport,
@@ -83,6 +84,21 @@ export function useViolations(params: ViolationFilters) {
     queryKey: ["violations", params],
     queryFn: () => getViolations(params),
     refetchInterval: 10_000,
+  })
+}
+/**
+ * The alert-failure summary: what did not reach a person, what the zone gate dropped, and what
+ * the repeat rules held back. Shared by every screen that has to say so, so the same summary is
+ * fetched once and refreshed once.
+ */
+export function useAlertFailures(canView: boolean) {
+  return useQuery({
+    queryKey: ["alert-failures"],
+    queryFn: getAlertFailures,
+    // Asked only of an account that may read it: a contractor and a viewer were otherwise
+    // refused every sixty seconds on a screen that had nothing for them.
+    enabled: canView,
+    refetchInterval: 60_000,
   })
 }
 export function useAlertSoundSettings() {

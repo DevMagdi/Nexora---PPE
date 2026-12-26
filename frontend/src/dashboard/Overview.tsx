@@ -26,6 +26,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import AlertFailuresPanel from "@/alerts/AlertFailuresPanel"
+import { CannotAlertSummary } from "@/cameras/CannotAlertNotice"
+import { camerasThatCannotAlert } from "@/cameras/alerting"
 import HeadStatePanel from "@/dashboard/HeadStatePanel"
 import EventTable from "@/violations/EventTable"
 import {
@@ -154,6 +156,10 @@ export default function Overview({
           النموذج على هذا الخادم، ويعود للعمل بمجرد تفعيله.
         </p>
       ) : null}
+      <CannotAlertSummary
+        cameras={camerasThatCannotAlert(cameras)}
+        onOpenCameras={() => onNavigate("cameras")}
+      />
       <AlertFailuresPanel canView={canViewAlertFailures} />
       <section className="industrial-hero">
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-7">

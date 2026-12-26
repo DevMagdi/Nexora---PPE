@@ -51,7 +51,9 @@ function render(cam: Camera, canManageZones = true) {
 
 describe("a camera with no zones", () => {
   it("is a configuration error on the camera, not a quiet camera", () => {
-    const markup = render(camera({ zone_missing: true }))
+    // A whole-frame camera with no zone alerts everywhere; what is wrong is the missing zone,
+    // not the alerts.
+    const markup = render(camera({ zone_mode: "whole_frame", zone_missing: true }))
     expect(markup).toContain("خطأ إعداد: الكاميرا بلا مناطق")
     expect(markup).toContain("خارج")
     // The way to fix it is on the card, for the account that may draw zones.
@@ -59,12 +61,68 @@ describe("a camera with no zones", () => {
   })
 
   it("says who can fix it when this account cannot", () => {
-    const markup = render(camera({ zone_missing: true }), false)
+    const markup = render(camera({ zone_mode: "whole_frame", zone_missing: true }), false)
     expect(markup).toContain("صلاحية إدارة المناطق")
   })
 
   it("stays quiet when the server did not say the camera has none", () => {
     const markup = render(camera())
     expect(markup).not.toContain("خطأ إعداد: الكاميرا بلا مناطق")
+  })
+})
+
+describe("a camera that cannot alert", () => {
+  it("says no alert will come from it until a zone is drawn", () => {
+    const markup = render(camera({ zone_missing: true }))
+    expect(markup).toContain("هذه الكاميرا لا تُنبّه أحدًا")
+    expect(markup).toContain("لن يُرسل أي تنبيه")
+    // The way to fix it is on the card, for the account that may draw zones.
+    expect(markup).toContain("رسم المناطق")
+    // And it is visible on the thumbnail, where a grid of cameras is scanned.
+    expect(markup).toContain("لا تُنبّه")
+  })
+
+  it("does not claim a whole-frame camera with no zone is blind", () => {
+    // It alerts on the whole picture: loud, and a different problem from being silent.
+    const markup = render(camera({ zone_mode: "whole_frame", zone_missing: true }))
+    expect(markup).not.toContain("هذه الكاميرا لا تُنبّه أحدًا")
+    expect(markup).toContain("خطأ إعداد: الكاميرا بلا مناطق")
+  })
+
+  it("says who can fix it when this account cannot draw zones", () => {
+    const markup = render(camera({ zone_missing: true }), false)
+    expect(markup).toContain("صلاحية إدارة المناطق")
+  })
+})
+
+describe("the count of cameras that cannot alert", () => {
+  it("is at the top of the screen, with the cameras named", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const markup = renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <CamerasPage
+          cameras={[
+            camera({ id: 1, name: "كاميرا البوابة", zone_missing: true }),
+            camera({ id: 2, name: "كاميرا الساحة", zone_missing: true }),
+            camera({ id: 3, name: "كاميرا خط التعبئة", zone_missing: false }),
+          ]}
+          sites={[]}
+          canOperate
+          canManageZones
+          onLive={() => {}}
+          refresh={async () => {}}
+          notify={() => {}}
+        />
+      </QueryClientProvider>,
+    )
+    // Two cameras, counted with the dual verb, named, and each with its way to fix it.
+    expect(markup).toContain("كاميرتان لا تُنبّهان أحدًا")
+    expect(markup).toContain("كاميرا البوابة")
+    expect(markup).toContain("كاميرا الساحة")
+  })
+
+  it("is absent when every camera has what it needs to alert", () => {
+    const markup = render(camera({ zone_missing: false }))
+    expect(markup).not.toContain("لا تُنبّه أحدًا")
   })
 })

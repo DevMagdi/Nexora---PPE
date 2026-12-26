@@ -104,3 +104,18 @@ describe("a file replay reports how far it got", () => {
     expect(markup).not.toContain("progressbar")
   })
 })
+
+describe("live monitoring of a camera that cannot alert", () => {
+  it("says so above the feed, before the picture is believed", () => {
+    const markup = render({ state: "on" }, camera({ zone_missing: true }))
+    expect(markup).toContain("هذه الكاميرا لا تُنبّه أحدًا")
+    expect(markup).toContain("حتى تُرسم لها منطقة عمل واحدة")
+  })
+
+  it("stays quiet for a camera with a zone, and for one the API did not answer for", () => {
+    expect(render({ state: "on" }, camera({ zone_missing: false }))).not.toContain(
+      "هذه الكاميرا لا تُنبّه أحدًا",
+    )
+    expect(render({ state: "on" }, camera())).not.toContain("هذه الكاميرا لا تُنبّه أحدًا")
+  })
+})
