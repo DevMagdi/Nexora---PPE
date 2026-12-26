@@ -202,6 +202,17 @@ export default function App({ user }: { user: MeResponse }) {
   const frameUrl = resolveFrameUrl(evidence?.frame_url ?? null)
   // The shell's two shared reads, with what each one is worth to the tab being shown. A read a
   // role never asks for is not "loading" and cannot block anything.
+  // The last failed attempt, kept while a retry runs: `error` is cleared during a refetch, and a
+  // read that is retrying stays `pending`, so the failure must not be read off `error` alone.
+  const camerasFailure: ReadFailure | null = useLastFailure(
+    cameras.failureReason ?? cameras.error,
+    cameras.status === "success",
+  )
+  const sitesFailure: ReadFailure | null = useLastFailure(
+    sites.failureReason ?? sites.error,
+    sites.status === "success",
+  )
+
   const reads: Record<SharedReadName, SharedReadState> = {
     cameras: {
       asked: canViewLive,
@@ -210,7 +221,8 @@ export default function App({ user }: { user: MeResponse }) {
       error: cameras.error,
       retry: () => void cameras.refetch(),
       fetching: cameras.fetchStatus === "fetching",
-      failure: readFailure(cameras.error),
+      // The last failed attempt, kept while the retry runs: `error` is cleared during a refetch.
+      failure: camerasFailure,
     },
     sites: {
       asked: true,
@@ -219,6 +231,7 @@ export default function App({ user }: { user: MeResponse }) {
       error: sites.error,
       retry: () => void sites.refetch(),
       fetching: sites.fetchStatus === "fetching",
+      failure: sitesFailure,
     },
   }
   // A shared read that leaves this tab with nothing to render takes this tab down and only this
@@ -236,12 +249,24 @@ export default function App({ user }: { user: MeResponse }) {
     stats.failureReason ?? stats.error,
     stats.status === "success",
   )
-  const camerasFailure: ReadFailure | null = useLastFailure(
-    cameras.error,
-    cameras.status === "success",
-  )
   let content: ReactNode
-  if (blocking?.read.pending) content = <Loading />
+  // The card first, the spinner only when there is no failure to show: a read that is retrying
+  // stays `pending`, so checking that first would hide a failure already known for six seconds.
+  if (blocking?.read.failure)
+    content = (
+      <div className="panel space-y-4 p-6">
+        <ReadUnavailableCard
+          failure={blocking.read.failure}
+          subject={READ_LABEL[blocking.name]}
+          resource={blocking.name}
+          retry={blocking.read.retry}
+          retryInFlight={blocking.read.fetching}
+          databaseDown={databaseDown}
+          scope={`هذه الشاشة مبنية على ${READ_LABEL[blocking.name]}، وبقية الشاشات تعمل ببياناتها الفعلية.`}
+        />
+      </div>
+    )
+  else if (blocking?.read.pending) content = <Loading />
   else if (blocking)
     content = (
       <div className="panel space-y-4 p-6">

@@ -66,9 +66,9 @@ export function ReadUnavailableCard({
 }) {
   return (
     <ReadUnavailableBody
-      // A different kind of failure starts its own wait. The same failure arriving again does
-      // not: that is the retry coming back empty, and restarting the countdown there would turn
-      // one attempt into an endless one - the loop this card exists to prevent.
+      // A different kind of failure starts fresh state. The same failure arriving again does not:
+      // that is the retry coming back empty, and remounting there is how one attempt became a
+      // request every few seconds - the loop this card exists to prevent.
       key={failure.kind}
       failure={failure}
       subject={subject}
@@ -95,13 +95,6 @@ function ReadUnavailableBody({
   failure: ReadFailure
   subject: string
   resource: ReadResource
-  /**
-   * Whether a retry is actually scheduled for this read right now.
-   *
-   * The countdown is a promise: a person who reads it waits instead of pressing the button. A
-   * read whose retry was cancelled - its query unobserved after the screen switched branches -
-   * must show the button alone rather than a clock that counts to nothing.
-   */
   retry: () => void
   retryInFlight: boolean
   databaseDown: boolean
