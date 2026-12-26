@@ -26,6 +26,9 @@ import {
 import { Button } from "@/components/ui/button"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import AlertFailuresPanel from "@/alerts/AlertFailuresPanel"
+import { ReadUnavailableCard } from "@/components/ReadUnavailable"
+import { CannotAlertSummary } from "@/cameras/CannotAlertNotice"
+import { camerasWithNoPpeAlert } from "@/cameras/alerting"
 import HeadStatePanel from "@/dashboard/HeadStatePanel"
 import EventTable from "@/violations/EventTable"
 import {
@@ -38,6 +41,7 @@ import {
   num,
 } from "@/lib/formatters"
 import { useViolations } from "@/hooks/useNexora"
+import { readFailure, type ReadFailure } from "@/lib/readFailure"
 import type { Camera, DashboardData, RangeKey, TabKey, Violation } from "@/types"
 
 export default function Overview({
@@ -51,6 +55,13 @@ export default function Overview({
   canOperate,
   canViewAlertFailures,
   canViewRecord,
+  statsFailure,
+  statsRetryInFlight = false,
+  camerasFailure,
+  sitesCount,
+  sitesFailure,
+  sitesPending,
+  databaseDown,
   pendingId,
   onNavigate,
   onAcknowledge,
@@ -68,6 +79,19 @@ export default function Overview({
   canViewAlertFailures: boolean
   /** The role may read the record. A live-only account is not asked for numbers it cannot see. */
   canViewRecord: boolean
+  /** The dashboard read failed, with what the API said about why. */
+  statsFailure?: ReadFailure | null
+  /** Whether the dashboard read already has an attempt in flight, so the button is disabled. */
+  statsRetryInFlight?: boolean
+  /** When the dashboard read's one promised retry is due, if it has one. */
+  /** The camera list failed: only the camera-derived numbers are unavailable. */
+  camerasFailure?: ReadFailure | null
+  /** The site list, which the sites tile can still count when the dashboard cannot be read. */
+  sitesCount: number
+  sitesFailure?: ReadFailure | null
+  sitesPending?: boolean
+  /** Whether the readiness probe says the database is not answering. */
+  databaseDown?: boolean
   pendingId?: number
   onNavigate: (tab: TabKey) => void
   onAcknowledge: (id: number) => void
@@ -103,16 +127,46 @@ export default function Overview({
         </section>
       </div>
     )
-  if (loading) return <Loading />
-  if (error || !data) return <ErrorPanel error={error} retry={retry} />
+  // Only the first load may take the screen: a refetch behind a failure must not replace the
+  // cards with the spinner, because unmounting them restarts their retry countdown and turns
+  // one attempt into a request every few seconds.
+  if (loading && !data && !statsFailure) return <Loading />
+  if (!data) {
+    // The dashboard read failed. The tiles it feeds are gone, but the record and the site list
+    // are read by other endpoints: the screen keeps them and says which numbers are missing,
+    // instead of replacing the whole overview with "could not connect to the server".
+    if (!statsFailure) return <ErrorPanel error={error} retry={retry} />
+    return (
+      <DegradedOverview
+        failure={statsFailure}
+        statsRetryInFlight={statsRetryInFlight}
+        camerasFailure={camerasFailure}
+        sitesCount={sitesCount}
+        sitesFailure={sitesFailure}
+        sitesPending={sitesPending}
+        databaseDown={databaseDown}
+        retry={retry}
+        range={range}
+        siteId={siteId}
+        cameras={cameras}
+        canOperate={canOperate}
+        canViewAlertFailures={canViewAlertFailures}
+        pendingId={pendingId}
+        onNavigate={onNavigate}
+        onAcknowledge={onAcknowledge}
+        onClose={onClose}
+        onEvidence={onEvidence}
+      />
+    )
+  }
   const cards = [
     {
       label: "الكاميرات قيد التشغيل",
-      value: data.running_cameras,
-      // Not a slash: two Latin numerals joined by "/" inside an RTL run reverse, so "0 of 1"
-      // renders as "1 / 0" - an impossible fraction on the card that reports a dead camera.
-      suffix: `من ${num(data.total_cameras)}`,
-      note: "مصادر ذات إطارات حديثة",
+      // A number the console cannot vouch for is not printed: the camera table is unreadable and
+      // a stale or zero count here would read as "no cameras running".
+      value: camerasFailure ? undefined : data.running_cameras,
+      suffix: camerasFailure ? undefined : `من ${num(data.total_cameras)}`,
+      note: camerasFailure ? "غير متاح الآن: قائمة الكاميرات غير مقروءة" : "مصادر ذات إطارات حديثة",
       icon: Cctv,
     },
     {
@@ -154,6 +208,11 @@ export default function Overview({
           النموذج على هذا الخادم، ويعود للعمل بمجرد تفعيله.
         </p>
       ) : null}
+      <CannotAlertSummary
+        cameras={camerasWithNoPpeAlert(cameras)}
+        camerasUnreadable={Boolean(camerasFailure)}
+        onOpenCameras={() => onNavigate("cameras")}
+      />
       <AlertFailuresPanel canView={canViewAlertFailures} />
       <section className="industrial-hero">
         <div className="relative z-10 flex flex-wrap items-center justify-between gap-7">
@@ -395,6 +454,203 @@ export default function Overview({
       <p className="text-[10px] leading-relaxed text-muted-foreground">
         الإحصائيات تمثّل أحداث الرصد، وليست عدداً فريداً للعاملين أو قياساً لنسبة الالتزام. مراجعة
         مشرف السلامة ضرورية قبل اتخاذ إجراء.
+      </p>
+    </div>
+  )
+}
+
+/**
+ * The overview when the dashboard read failed: what the other reads can still say.
+ *
+ * The rule is per tile. A count that comes from the violation record is real and is shown; a
+ * count that needs the camera table or the dashboard aggregate says "غير متاح الآن" instead of
+ * printing a zero, because a zero here reads as "no cameras running" and that is a different
+ * sentence from "we cannot read the camera table".
+ */
+type TileState = "value" | "pending" | "unavailable"
+
+function DegradedOverview({
+  failure,
+  statsRetryInFlight = false,
+  camerasFailure,
+  sitesCount,
+  sitesFailure,
+  sitesPending,
+  databaseDown,
+  retry,
+  range,
+  siteId,
+  cameras,
+  canOperate,
+  canViewAlertFailures,
+  pendingId,
+  onNavigate,
+  onAcknowledge,
+  onClose,
+  onEvidence,
+}: {
+  failure: ReadFailure
+  /** When the dashboard read's one promised retry is due, if it has one. */
+  statsRetryInFlight?: boolean
+  camerasFailure?: ReadFailure | null
+  sitesCount: number
+  sitesFailure?: ReadFailure | null
+  sitesPending?: boolean
+  databaseDown?: boolean
+  retry: () => void
+  range: RangeKey
+  siteId?: number
+  cameras: Camera[]
+  canOperate: boolean
+  canViewAlertFailures: boolean
+  pendingId?: number
+  onNavigate: (tab: TabKey) => void
+  onAcknowledge: (id: number) => void
+  onClose: (event: Violation) => void
+  onEvidence: (event: Violation) => void
+}) {
+  // Read from the violation record directly: it is the table behind the numbers that still work.
+  const events = useViolations({ page_size: 5, site_id: siteId })
+  // The last failed attempt, kept while the retry runs: `error` is cleared during a refetch.
+  const eventsFailure = readFailure(events.failureReason ?? events.error)
+  const open = useViolations({ page_size: 1, status: "open", site_id: siteId })
+  const unavailable = "غير متاح الآن"
+  // Three states, not two: a count that has not arrived yet is not the same sentence as a count
+  // that cannot be read, and neither of them is a zero.
+  const state = (query: { isPending: boolean; isError: boolean }): TileState =>
+    query.isPending ? "pending" : query.isError ? "unavailable" : "value"
+  const tiles: {
+    label: string
+    state: TileState
+    value?: number
+    note: string
+    icon: typeof Cctv
+  }[] = [
+    {
+      label: "الأحداث المسجّلة",
+      state: state(events),
+      value: events.data?.total,
+      note: "من سجل المخالفات مباشرة",
+      icon: FileClock,
+    },
+    {
+      label: "تنبيهات تحتاج متابعة",
+      state: state(open),
+      value: open.data?.total,
+      note: "مفتوحة في السجل",
+      icon: TriangleAlert,
+    },
+    {
+      label: "الكاميرات قيد التشغيل",
+      state: "unavailable",
+      note: camerasFailure ? "قائمة الكاميرات نفسها غير مقروءة" : "تحتاج قراءة جدول الكاميرات",
+      icon: Cctv,
+    },
+    {
+      label: "متأخرة عن موعدها",
+      state: "unavailable",
+      note: "يحتاج قراءة لوحة المتابعة",
+      icon: AlarmClock,
+    },
+    {
+      label: "المصانع والمواقع",
+      // A failed site list is not "no sites": it says the count is unavailable, like the rest.
+      state: sitesFailure ? "unavailable" : sitesPending ? "pending" : "value",
+      value: sitesFailure ? undefined : sitesCount,
+      note: sitesFailure ? "قائمة المواقع غير مقروءة" : "من قائمة المواقع",
+      icon: Factory,
+    },
+  ]
+  return (
+    <div className="space-y-6">
+      <ReadUnavailableCard
+        failure={failure}
+        subject="لوحة المتابعة"
+        resource="dashboard"
+        retry={retry}
+        retryInFlight={statsRetryInFlight}
+        databaseDown={databaseDown}
+        scope="الأرقام أدناه تُقرأ من سجل المخالفات وقائمة المواقع مباشرة، وهي أرقام حقيقية. ما يحتاج قراءة الجدول غير المتاح مكتوب عليه ذلك."
+        extra={`نطاق العرض المحدد (${range === "24h" ? "24 ساعة" : "7 أيام"}) لا يُطبَّق على أرقام السجل هنا، لأنها تُقرأ بلا نطاق.`}
+      />
+      <CannotAlertSummary
+        cameras={camerasWithNoPpeAlert(cameras)}
+        camerasUnreadable={Boolean(camerasFailure)}
+        onOpenCameras={() => onNavigate("cameras")}
+      />
+      <AlertFailuresPanel canView={canViewAlertFailures} />
+      <section
+        className="grid grid-cols-2 gap-5 xl:grid-cols-5 sm:gap-7"
+        aria-label="مؤشرات التشغيل"
+      >
+        {tiles.map((item) => (
+          <article className="panel metric-card" key={item.label}>
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-[11px] font-medium tracking-wide text-muted-foreground">
+                {item.label}
+              </p>
+              <span className="metric-icon">
+                <item.icon />
+              </span>
+            </div>
+            <div className="metric-value text-foreground">
+              {item.state === "value" && item.value !== undefined ? (
+                num(item.value)
+              ) : item.state === "pending" ? (
+                <span className="text-muted-foreground">—</span>
+              ) : (
+                <span className="text-sm font-normal text-muted-foreground">{unavailable}</span>
+              )}
+            </div>
+            <p className="mt-auto pt-4 text-[10px] leading-relaxed text-muted-foreground">
+              {item.note}
+            </p>
+          </article>
+        ))}
+      </section>
+      <section className="panel">
+        <div className="panel-header">
+          <div>
+            <h2>آخر الأحداث</h2>
+            <p>من سجل المخالفات مباشرة، بلا نطاق زمني</p>
+          </div>
+          <Button variant="ghost" size="sm" onClick={() => onNavigate("violations")}>
+            عرض السجل
+            <ArrowUpLeft />
+          </Button>
+        </div>
+        {eventsFailure ? (
+          // Named, like the card above, and from the first failed attempt: the record is another
+          // read, and while its retry runs the panel must not go back to a spinner.
+          <div className="p-6">
+            <ReadUnavailableCard
+              failure={eventsFailure}
+              subject="سجل المخالفات"
+              resource="violations"
+              retry={() => void events.refetch()}
+              retryInFlight={events.fetchStatus === "fetching"}
+              databaseDown={databaseDown}
+            />
+          </div>
+        ) : events.isPending ? (
+          <Loading />
+        ) : events.isError ? (
+          <ErrorPanel error={events.error} retry={() => void events.refetch()} />
+        ) : (
+          <EventTable
+            items={events.data?.items ?? []}
+            cameras={cameras}
+            canOperate={canOperate}
+            pendingId={pendingId}
+            onAcknowledge={onAcknowledge}
+            onClose={onClose}
+            onEvidence={onEvidence}
+          />
+        )}
+      </section>
+      <p className="text-[10px] leading-relaxed text-muted-foreground">
+        الرسوم البيانية تحتاج قراءة لوحة المتابعة، وهي غير متاحة الآن. الإحصائيات تمثّل أحداث الرصد،
+        وليست عدداً فريداً للعاملين أو قياساً لنسبة الالتزام.
       </p>
     </div>
   )

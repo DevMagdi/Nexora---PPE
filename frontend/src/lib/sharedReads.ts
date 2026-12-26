@@ -1,3 +1,4 @@
+import type { ReadFailure, ReadResource } from "@/lib/readFailure"
 import type { TabKey } from "@/types"
 
 /**
@@ -8,7 +9,8 @@ import type { TabKey } from "@/types"
  * supervisor's queue disappeared because the camera list did. What a read is worth to a tab is
  * a fact about that tab, so it is written down here, once, instead of in every screen.
  */
-export type SharedReadName = "cameras" | "sites"
+/** The reads the shell shares between tabs: a subset of the API's own resource names. */
+export type SharedReadName = Extract<ReadResource, "cameras" | "sites">
 
 export interface SharedReadState {
   /** Whether this account asks for the read at all. A read a role may not make cannot block it. */
@@ -17,6 +19,10 @@ export interface SharedReadState {
   failed: boolean
   error?: unknown
   retry: () => void
+  /** Whether an attempt is in flight, so a card's retry button must be disabled. */
+  fetching: boolean
+  /** What the failure means, named once from the response (see lib/readFailure). */
+  failure?: ReadFailure | null
 }
 
 /**
@@ -48,7 +54,10 @@ export const TAB_READS: Record<TabKey, TabReads> = {
     },
   },
   cameras: {
-    required: ["cameras"],
+    // Not required any more: the screen keeps its frame, says which read failed and why, and
+    // disables what needs the list. A page that vanished over one dead endpoint could not tell
+    // anyone what was wrong with it.
+    required: [],
     borrowed: {
       sites:
         "أسماء المواقع تظهر «موقع غير معيّن»، ولا يمكن إضافة كاميرا إلى موقع أو نقلها بين المواقع.",

@@ -9,7 +9,14 @@ import {
 } from "./sharedReads"
 
 function read(overrides: Partial<SharedReadState> = {}): SharedReadState {
-  return { asked: true, pending: false, failed: false, retry: () => {}, ...overrides }
+  return {
+    asked: true,
+    pending: false,
+    failed: false,
+    fetching: false,
+    retry: () => {},
+    ...overrides,
+  }
 }
 
 function reads(overrides: Partial<Record<SharedReadName, SharedReadState>> = {}) {
@@ -43,7 +50,9 @@ describe("what the shell's shared reads are worth to a tab", () => {
   it("takes down only the tab that is built on the read that failed", () => {
     const camerasDown = reads({ cameras: read({ failed: true }) })
     expect(blockingRead("live", camerasDown)?.name).toBe("cameras")
-    expect(blockingRead("cameras", camerasDown)?.name).toBe("cameras")
+    // The cameras screen is no longer taken down by it: it keeps its frame, says which read
+    // failed and why, and disables what needs the list (CamerasPage renders the card itself).
+    expect(blockingRead("cameras", camerasDown)).toBeNull()
 
     const sitesDown = reads({ sites: read({ failed: true }) })
     expect(blockingRead("sites", sitesDown)?.name).toBe("sites")

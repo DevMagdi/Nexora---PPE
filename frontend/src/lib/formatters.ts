@@ -234,3 +234,15 @@ export function cameraCount(count: number): string {
           : "كاميرا"
   return count === 1 || count === 2 ? noun : `${num(count)} ${noun}`
 }
+/**
+ * Alerts the repeat rules held back, counted in Arabic.
+ *
+ * Counted as alerts, not as incidents: the rows are suppressed alerts about violations the system
+ * recorded, and one standing violation produces many of them. "189 مخالفة" would put a larger
+ * number of incidents in a supervisor's head than happened.
+ */
+export function heldAlerts(count: number): string {
+  if (count === 1) return "تنبيه واحد محتجز لم يُرسل"
+  if (count === 2) return "تنبيهان محتجزان لم يُرسلا"
+  return `${num(count)} تنبيهًا محتجزًا لم يُرسل`
+}

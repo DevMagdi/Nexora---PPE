@@ -286,6 +286,9 @@ export default function ZoneEditor({
             <input
               id="zone-name"
               className="field"
+              // ZoneCreate.name is max_length=100. Without a cap here the field accepted a name
+              // the server refuses, and the answer was a 422 instead of a stopped keystroke.
+              maxLength={100}
               value={name}
               onChange={(event) => setName(event.target.value)}
             />

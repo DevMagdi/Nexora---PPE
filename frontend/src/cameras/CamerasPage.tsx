@@ -1,23 +1,18 @@
 import { useState } from "react"
 import { useMutation } from "@tanstack/react-query"
-import {
-  Cctv,
-  Loader2,
-  Map,
-  Pencil,
-  Play,
-  Plus,
-  Search,
-  Square,
-  Trash2,
-  TriangleAlert,
-} from "lucide-react"
+import { Cctv, Loader2, Map, Pencil, Play, Plus, Search, Square, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Empty, InlineError } from "@/components/Feedback"
 import Modal from "@/components/Modal"
 import CameraForm from "@/cameras/CameraForm"
 import ZoneEditor from "@/cameras/ZoneEditor"
 import ZoneGateDrops from "@/cameras/ZoneGateDrops"
+import {
+  CannotAlertBanner,
+  CannotAlertCard,
+  ZoneNotAppliedNotice,
+} from "@/cameras/CannotAlertNotice"
+import { camerasWithNoPpeAlert, cannotRaisePpeAlert } from "@/cameras/alerting"
 import {
   CONNECTION_LABEL,
   SOURCE_LABEL,
@@ -26,6 +21,8 @@ import {
   sourceIsBusy,
 } from "@/cameras/sources"
 import { badgeState, badgeTone, HEALTH_LABEL, statusLabel } from "@/cameras/health"
+import { ReadUnavailableCard } from "@/components/ReadUnavailable"
+import type { ReadFailure } from "@/lib/readFailure"
 import { getErrorMessage } from "@/lib/utils"
 import { confirmCameraView, deleteCamera, startCamera, stopCamera } from "@/lib/api"
 import { RULE_LABEL, cameraCount } from "@/lib/formatters"
@@ -98,6 +95,10 @@ export default function CamerasPage({
   meta,
   canOperate,
   canManageZones,
+  unavailable,
+  retryUnavailable,
+  unavailableRetryInFlight = false,
+  databaseDown,
   onLive,
   refresh,
   notify,
@@ -109,10 +110,21 @@ export default function CamerasPage({
   /** Zone geometry is its own capability: the safety manager owns the zones of a site and
    *  not its cameras, so the editor must not hide behind the camera flag. */
   canManageZones: boolean
+  /** The camera list could not be read, with what the API said about why. */
+  unavailable?: ReadFailure | null
+  retryUnavailable?: () => void
+  /** Whether the camera read already has an attempt in flight, so the button is disabled. */
+  unavailableRetryInFlight?: boolean
+  databaseDown?: boolean
   onLive: (id: number) => void
   refresh: () => Promise<void>
   notify: (message: string, error?: boolean) => void
 }) {
+  const listUnavailable = Boolean(unavailable)
+  // Nothing on this screen can be done without the list: adding a camera, starting one, drawing
+  // its zones. They stay visible and disabled, so the screen says what is unavailable rather
+  // than pretending the actions were never there.
+  const mayOperate = canOperate && !listUnavailable
   const [query, setQuery] = useState("")
   const [form, setForm] = useState<Camera | "new" | null>(null)
   const [target, setTarget] = useState<Camera | null>(null)
@@ -151,6 +163,9 @@ export default function CamerasPage({
   const list = cameras.filter((item) =>
     `${item.name} ${sites.find((site) => site.id === item.site_id)?.name ?? ""}`.includes(query),
   )
+  // Counted over every camera, not over the filtered list: a search for one camera must not
+  // make the other blind ones disappear from the count at the top of the screen.
+  const blind = camerasWithNoPpeAlert(cameras)
   return (
     <div className="space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -159,14 +174,17 @@ export default function CamerasPage({
           <input
             className="field ps-10"
             aria-label="البحث في الكاميرات"
-            placeholder="ابحث عن كاميرا أو موقع…"
+            placeholder={listUnavailable ? "القائمة غير متاحة الآن" : "ابحث عن كاميرا أو موقع…"}
+            disabled={listUnavailable}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-muted-foreground">{cameraCount(cameras.length)}</span>
-          {canOperate && (
+          <span className="text-xs text-muted-foreground">
+            {listUnavailable ? "القائمة غير متاحة" : cameraCount(cameras.length)}
+          </span>
+          {mayOperate && (
             <Button onClick={() => setForm("new")}>
               <Plus />
               إضافة كاميرا
@@ -174,7 +192,25 @@ export default function CamerasPage({
           )}
         </div>
       </div>
-      {!list.length ? (
+      {unavailable && (
+        <ReadUnavailableCard
+          failure={unavailable}
+          subject="قائمة الكاميرات"
+          resource="cameras"
+          retry={retryUnavailable ?? (() => {})}
+          retryInFlight={unavailableRetryInFlight}
+          databaseDown={databaseDown}
+          extra="الإضافة والتشغيل ورسم المناطق تحتاج القائمة، فهي معطّلة حتى تعود. حالة المواقع أدناه تبقى كما هي."
+        />
+      )}
+      {!listUnavailable && (
+        <CannotAlertBanner
+          cameras={blind}
+          canManageZones={canManageZones}
+          onDrawZones={setZonesFor}
+        />
+      )}
+      {listUnavailable ? null : !list.length ? (
         <div className="panel">
           <Empty
             icon={query ? <Search /> : <Cctv />}
@@ -201,6 +237,13 @@ export default function CamerasPage({
               <div className="camera-preview">
                 <Cctv />
                 <HealthBadge camera={camera} />
+                {cannotRaisePpeAlert(camera) && (
+                  // On the thumbnail, where a grid of cameras is scanned: the badge says the
+                  // one thing the picture cannot, that no PPE alert comes from this camera.
+                  <span className="badge badge-danger absolute bottom-4 start-4">
+                    لا تنبيه للوقاية
+                  </span>
+                )}
                 <span className="latin absolute bottom-4 end-4 text-[9px] text-muted-foreground">
                   CAM-{String(camera.id).padStart(3, "0")}
                 </span>
@@ -245,39 +288,18 @@ export default function CamerasPage({
                   confirming={confirmView.isPending}
                   onConfirmView={(id) => confirmView.mutate(id)}
                 />
-                {camera.zone_missing && (
-                  // The companion of an account with no zone: the server says this camera has
-                  // none drawn, so every detection from it lands outside every zone. A
-                  // configuration error the site administrator fixes, said where the camera is.
-                  <div role="alert" className="notice notice-error mb-5 flex items-start gap-3">
-                    <TriangleAlert
-                      className="mt-0.5 size-4 shrink-0 text-destructive"
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-destructive">
-                        خطأ إعداد: الكاميرا بلا مناطق
-                      </p>
-                      <p className="mt-1 text-[11px] leading-relaxed">
-                        لم تُرسم منطقة واحدة على «{camera.name}»، فكل رصد منها يُسجَّل «خارج
-                        المناطق» ولا يُنسب إلى منطقة عمل ولا إلى مسؤولها.
-                        {canManageZones
-                          ? " ارسم منطقة واحدة على الأقل من زر المناطق في بطاقة الكاميرا."
-                          : " رسم المناطق يحتاج صلاحية إدارة المناطق؛ أبلغ مسؤول السلامة في موقعك."}
-                      </p>
-                      {canManageZones && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="mt-3"
-                          onClick={() => setZonesFor(camera)}
-                        >
-                          <Map />
-                          رسم المناطق
-                        </Button>
-                      )}
-                    </div>
-                  </div>
+                {cannotRaisePpeAlert(camera) ? (
+                  <CannotAlertCard
+                    camera={camera}
+                    canManageZones={canManageZones}
+                    onDrawZones={setZonesFor}
+                  />
+                ) : (
+                  <ZoneNotAppliedNotice
+                    camera={camera}
+                    canManageZones={canManageZones}
+                    onDrawZones={setZonesFor}
+                  />
                 )}
                 {camera.source_type === "usb" && (
                   <p className="source-help mb-5">

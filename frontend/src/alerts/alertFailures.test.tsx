@@ -77,3 +77,62 @@ describe("the alert-failure panel and the zone gate", () => {
     expect(renderToStaticMarkup(<AlertFailureNotice summary={summary()} />)).toBe("")
   })
 })
+
+describe("alerts the repeat rules held back", () => {
+  it("counts them, names the camera and says the violation is not resolved by the silence", () => {
+    const html = renderToStaticMarkup(
+      <AlertFailureNotice
+        summary={summary({
+          suppressed: [{ camera: "كاميرا خط التعبئة", last_hour: 177, last_day: 177 }],
+          suppressed_by_reason: { cooldown: 12, rearm: 177 },
+        })}
+      />,
+    )
+    expect(html).toContain("177 تنبيهًا محتجزًا لم يُرسل")
+    expect(html).toContain("كاميرا خط التعبئة")
+    // The supervisor has to understand that the incident was not resolved by the quiet, and
+    // that the repeats above are not violations of their own: only the incident is in the log.
+    expect(html).toContain("صفحة هادئة هنا لا تعني أنها انتهت")
+    expect(html).toContain("الحادثة مسجّلة في السجل مرة واحدة")
+    expect(html).toContain("هذه التكرارات ليست مخالفات جديدة")
+    expect(html).not.toContain("المخالفة مسجّلة في السجل")
+    // Counted by the rule that held them, in Arabic rather than the handler's key.
+    expect(html).toContain("التهدئة")
+    expect(html).toContain("إعادة التسليح")
+    expect(html).not.toContain("cooldown")
+    expect(html).not.toContain("rearm")
+  })
+
+  it("says one and two the way the console counts them", () => {
+    const one = renderToStaticMarkup(
+      <AlertFailureNotice
+        summary={summary({ suppressed: [{ camera: "أ", last_hour: 1, last_day: 1 }] })}
+      />,
+    )
+    expect(one).toContain("تنبيه واحد محتجز لم يُرسل")
+    const two = renderToStaticMarkup(
+      <AlertFailureNotice
+        summary={summary({ suppressed: [{ camera: "أ", last_hour: 2, last_day: 2 }] })}
+      />,
+    )
+    expect(two).toContain("تنبيهان محتجزان لم يُرسلا")
+  })
+
+  it("keeps them on screen when no channel is configured at all", () => {
+    // The loudest state is also the one where a held-back alert is read as a calm one: the
+    // counts stay under the notice instead of disappearing with it.
+    const html = renderToStaticMarkup(
+      <AlertFailureNotice
+        summary={summary({
+          can_deliver: false,
+          configured_channels: [],
+          delivery_message: "لا توجد قناة تنبيه مضبوطة.",
+          suppressed: [{ camera: "كاميرا خط التعبئة", last_hour: 40, last_day: 177 }],
+        })}
+      />,
+    )
+    expect(html).toContain("التنبيهات لا تصل إلى أي شخص")
+    expect(html).toContain("177 تنبيهًا محتجزًا لم يُرسل")
+    expect(html).toContain("كاميرا خط التعبئة")
+  })
+})

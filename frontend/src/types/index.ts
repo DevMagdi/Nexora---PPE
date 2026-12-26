@@ -171,6 +171,14 @@ export interface Camera {
    */
   zone_missing?: boolean
   /**
+   * The server's own answer that no **work** zone is drawn on this camera, which is the question
+   * the PPE gate asks: a camera derives `silent` from its mode whenever it has no work zone, even
+   * when it has a restricted or ignore polygon. `null` means the caller did not load the zones,
+   * and absent means the API does not answer it: neither is "none drawn", and the console must
+   * not flag on silence.
+   */
+  work_zone_missing?: boolean | null
+  /**
    * A file replay's own progress, from the worker: how many frames of the clip it has analysed
    * and how many the clip holds. Both are null for a live camera, which has no last frame - and
    * absent on an API that does not report them, which is not the same as zero. A replay stopped

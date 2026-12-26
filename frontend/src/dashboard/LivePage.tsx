@@ -1,10 +1,20 @@
 import { useState } from "react"
 import { useMutation } from "@tanstack/react-query"
-import { Cctv, HardHat, Loader2, Play, RefreshCw, ShieldAlert, Square } from "lucide-react"
+import {
+  Cctv,
+  HardHat,
+  Loader2,
+  Play,
+  RefreshCw,
+  ShieldAlert,
+  Square,
+  TriangleAlert,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import DetectionNotice from "@/components/DetectionNotice"
 import { Empty, InlineError } from "@/components/Feedback"
 import { CONNECTION_LABEL, sourceIsBusy } from "@/cameras/sources"
+import { cannotRaisePpeAlert } from "@/cameras/alerting"
 import useLiveCamera from "@/hooks/useLiveCamera"
 import { getMjpegStreamUrl, startCamera, stopCamera } from "@/lib/api"
 import { gateAllows, type DetectionGate } from "@/lib/detection"
@@ -95,6 +105,24 @@ export default function LivePage({
           <p className="notice notice-error mx-5 mt-5" role="alert">
             {camera.last_error}
           </p>
+        )}
+        {cannotRaisePpeAlert(camera) && (
+          // The screen where "the system is watching" is believed: the feed and the counters
+          // keep working here, and no PPE alert comes out of it. Said before the picture, not
+          // under it - and scoped to PPE, because a restricted zone still fires.
+          <div className="notice notice-error mx-5 mt-5 flex items-start gap-3" role="status">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+            <div>
+              <p className="text-xs font-semibold text-destructive">
+                لا تنبيه لمعدات الوقاية من هذه الكاميرا
+              </p>
+              <p className="mt-1 text-[11px] leading-relaxed">
+                وضعها «صامتة حتى تُرسم منطقة عمل» ولا توجد لها منطقة عمل مرسومة، فما تراه هنا من رصد
+                لمعدات الوقاية لا يُرسل منه تنبيه حتى تُرسم لها منطقة عمل واحدة. المناطق المحظورة،
+                إن كانت مرسومة، تُنبّه على الدخول كما هي.
+              </p>
+            </div>
+          </div>
         )}
         <div className="live-stage">
           <div className="live-canvas">
