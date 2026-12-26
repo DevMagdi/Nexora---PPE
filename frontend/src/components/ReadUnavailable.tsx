@@ -32,6 +32,7 @@ export function ReadUnavailableCard({
   subject,
   resource,
   retry,
+  retryInFlight = false,
   databaseDown = false,
   scope,
   extra,
@@ -54,6 +55,13 @@ export function ReadUnavailableCard({
    * printed only from a deadline the query itself will honour (see `retryDeadline`).
    */
   retry: () => void
+  /**
+   * Whether an attempt is already on its way.
+   *
+   * The button is disabled while it is: pressing it would fire a concurrent refetch and spend
+   * the single retry that was already coming, leaving the read with none.
+   */
+  retryInFlight?: boolean
   /** Whether the readiness probe says the database is not answering. */
   databaseDown?: boolean
   /** The sentence about the rest of the screen, when the caller has a better one. */
@@ -71,6 +79,7 @@ export function ReadUnavailableCard({
       subject={subject}
       resource={resource}
       retry={retry}
+      retryInFlight={retryInFlight}
       databaseDown={databaseDown}
       scope={scope}
       extra={extra}
@@ -83,6 +92,7 @@ function ReadUnavailableBody({
   subject,
   resource,
   retry,
+  retryInFlight,
   databaseDown,
   scope,
   extra,
@@ -98,6 +108,7 @@ function ReadUnavailableBody({
    * must show the button alone rather than a clock that counts to nothing.
    */
   retry: () => void
+  retryInFlight: boolean
   databaseDown: boolean
   scope?: string
   extra?: string
@@ -131,7 +142,7 @@ function ReadUnavailableBody({
           {scope && <p className="mt-1 text-[11px] text-muted-foreground">{scope}</p>}
           {extra && <p className="mt-1 text-[11px] text-muted-foreground">{extra}</p>}
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Button variant="outline" size="sm" onClick={retry}>
+            <Button variant="outline" size="sm" onClick={retry} disabled={retryInFlight}>
               <RefreshCw />
               إعادة المحاولة الآن
             </Button>

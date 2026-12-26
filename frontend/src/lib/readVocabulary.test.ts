@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { TAB_READS } from "@/lib/sharedReads"
+import { READ_RESOURCES } from "@/lib/readFailure"
 
 /**
  * The console's read names and the API's 503 body keys are one vocabulary.
@@ -9,22 +10,12 @@ import { TAB_READS } from "@/lib/sharedReads"
  * which is the failure mode this test exists to make loud. The list below is the API's side, as
  * the 503 bodies name it (`{ "cameras": "unavailable", ... }`).
  */
-const API_RESOURCES = [
-  "cameras",
-  "sites",
-  "violations",
-  "dashboard",
-  "alert-failures",
-  "alert-sounds",
-  "alerts",
-  "users",
-] as const
 
 describe("read names line up with the API's own vocabulary", () => {
   it("every read a tab depends on is a resource the API names", () => {
     for (const [tab, reads] of Object.entries(TAB_READS)) {
       for (const name of reads.required ?? []) {
-        expect(API_RESOURCES, `${tab} requires "${name}", which the API does not name`).toContain(
+        expect(READ_RESOURCES, `${tab} requires "${name}", which the API does not name`).toContain(
           name,
         )
       }

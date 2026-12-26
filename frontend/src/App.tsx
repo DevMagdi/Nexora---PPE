@@ -230,8 +230,14 @@ export default function App({ user }: { user: MeResponse }) {
   // answers "unavailable" with a healthy database, and blaming the database there was wrong.
   const databaseDown = readiness.data?.database === "down"
   // Sticky while a retry is in flight: the card must not unmount and restart its own countdown.
-  const statsFailure: ReadFailure | null = useLastFailure(stats.error)
-  const camerasFailure: ReadFailure | null = useLastFailure(cameras.error)
+  const statsFailure: ReadFailure | null = useLastFailure(
+    stats.failureReason ?? stats.error,
+    stats.status === "success",
+  )
+  const camerasFailure: ReadFailure | null = useLastFailure(
+    cameras.error,
+    cameras.status === "success",
+  )
   let content: ReactNode
   if (blocking?.read.pending) content = <Loading />
   else if (blocking)
@@ -268,6 +274,7 @@ export default function App({ user }: { user: MeResponse }) {
         canViewAlertFailures={canDo(user, "view_alert_failures")}
         canViewRecord={canViewRecord}
         statsFailure={statsFailure}
+        statsRetryInFlight={stats.fetchStatus === "fetching"}
         camerasFailure={camerasFailure}
         sitesCount={siteList.length}
         sitesFailure={readFailure(sites.error)}
@@ -299,6 +306,7 @@ export default function App({ user }: { user: MeResponse }) {
         canOperate={canManageCameras}
         canManageZones={canDo(user, "manage_zones")}
         unavailable={camerasFailure}
+        unavailableRetryInFlight={cameras.fetchStatus === "fetching"}
         retryUnavailable={() => void cameras.refetch()}
         databaseDown={databaseDown}
         onLive={live}

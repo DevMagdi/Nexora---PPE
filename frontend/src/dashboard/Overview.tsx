@@ -56,6 +56,7 @@ export default function Overview({
   canViewAlertFailures,
   canViewRecord,
   statsFailure,
+  statsRetryInFlight = false,
   camerasFailure,
   sitesCount,
   sitesFailure,
@@ -80,6 +81,8 @@ export default function Overview({
   canViewRecord: boolean
   /** The dashboard read failed, with what the API said about why. */
   statsFailure?: ReadFailure | null
+  /** Whether the dashboard read already has an attempt in flight, so the button is disabled. */
+  statsRetryInFlight?: boolean
   /** When the dashboard read's one promised retry is due, if it has one. */
   /** The camera list failed: only the camera-derived numbers are unavailable. */
   camerasFailure?: ReadFailure | null
@@ -136,6 +139,7 @@ export default function Overview({
     return (
       <DegradedOverview
         failure={statsFailure}
+        statsRetryInFlight={statsRetryInFlight}
         camerasFailure={camerasFailure}
         sitesCount={sitesCount}
         sitesFailure={sitesFailure}
@@ -467,6 +471,7 @@ type TileState = "value" | "pending" | "unavailable"
 
 function DegradedOverview({
   failure,
+  statsRetryInFlight = false,
   camerasFailure,
   sitesCount,
   sitesFailure,
@@ -486,6 +491,7 @@ function DegradedOverview({
 }: {
   failure: ReadFailure
   /** When the dashboard read's one promised retry is due, if it has one. */
+  statsRetryInFlight?: boolean
   camerasFailure?: ReadFailure | null
   sitesCount: number
   sitesFailure?: ReadFailure | null
@@ -560,6 +566,7 @@ function DegradedOverview({
         subject="لوحة المتابعة"
         resource="dashboard"
         retry={retry}
+        retryInFlight={statsRetryInFlight}
         databaseDown={databaseDown}
         scope="الأرقام أدناه تُقرأ من سجل المخالفات وقائمة المواقع مباشرة، وهي أرقام حقيقية. ما يحتاج قراءة الجدول غير المتاح مكتوب عليه ذلك."
         extra={`نطاق العرض المحدد (${range === "24h" ? "24 ساعة" : "7 أيام"}) لا يُطبَّق على أرقام السجل هنا، لأنها تُقرأ بلا نطاق.`}
@@ -622,6 +629,7 @@ function DegradedOverview({
                 subject="سجل المخالفات"
                 resource="violations"
                 retry={() => void events.refetch()}
+                retryInFlight={events.fetchStatus === "fetching"}
                 databaseDown={databaseDown}
               />
             </div>
