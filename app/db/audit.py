@@ -465,3 +465,217 @@ async def assert_audit_table_is_append_only(db: AsyncSession, role: str | None =
             + " audit_logs; the trail is not append-only. Run scripts/audit_insert_only.sql "
             "(or the 20261236auditgrant migration) before starting."
         )
+
+
+# How many rows one verification reads by default. The walk hashes every row it reads, so on an
+# installation that has been running for a year the full trail is not something to read on every
+# screen load; the newest rows are the ones an incident review looks at first, and the anchor is
+# what makes a shortened tail visible. The number is stated on the answer either way.
+DEFAULT_VERIFY_MAX_ROWS = 20_000
+
+
+async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY_MAX_ROWS) -> dict:
+    """The trail's verdict, with the check bounded and the bound stated.
+
+    The full walk in ``verify_audit_chain`` is what proves the whole trail, and it costs one
+    HMAC per row. This answers the same question with a ceiling: it reads at most ``max_rows``
+    rows, the newest ones, and it says so.
+
+    A bounded check can honestly claim three things: every row it read matches its own seal,
+    the ``prev_hash`` links inside the segment are continuous, and the trail has not become
+    shorter than its anchor. It cannot claim anything about the rows before the segment, so
+    ``complete`` is False and ``reason`` names the oldest row it read. An answer that said "ok"
+    without that sentence would be a wider claim than the work behind it.
+
+    ``tail_anchored`` is the checkpoint question: whether an anchor exists that covers the tail
+    this check read. A checkpoint older than the segment cannot be compared with it, and that is
+    reported rather than counted as anchored.
+    """
+    from sqlalchemy import func, select
+
+    total_rows = (await db.execute(select(func.count(AuditLog.id)))).scalar_one()
+    sealed_total = (
+        await db.execute(
+            select(func.count(AuditLog.id)).where(AuditLog.entry_hash.is_not(None))
+        )
+    ).scalar_one()
+    checkpoint = (
+        await db.execute(
+            select(AuditChainCheckpoint).order_by(AuditChainCheckpoint.id.desc()).limit(1)
+        )
+    ).scalar_one_or_none()
+    anchor = (
+        {
+            "id": checkpoint.id,
+            "row_count": checkpoint.row_count,
+            "at": checkpoint.created_at,
+        }
+        if checkpoint is not None
+        else None
+    )
+
+    if total_rows <= max_rows:
+        ok, first_bad_id, reason, unsealed = await verify_audit_chain(db)
+        return {
+            "ok": ok,
+            "first_bad_id": first_bad_id,
+            "reason": reason,
+            "unsealed": unsealed,
+            "checked_rows": total_rows,
+            "total_rows": total_rows,
+            "complete": True,
+            "tail_anchored": checkpoint is not None,
+            "checkpoint": anchor,
+        }
+
+    # The newest segment, walked oldest-first so each row can be checked against the one before.
+    newest = (
+        (
+            await db.execute(
+                select(AuditLog).order_by(AuditLog.id.desc()).limit(max_rows)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    rows = list(reversed(newest))
+    oldest_id = rows[0].id
+    previous = (
+        await db.execute(
+            select(AuditLog.entry_hash)
+            .where(AuditLog.id < oldest_id)
+            .order_by(AuditLog.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    unsealed = 0
+    sealed_started = False
+    for row in rows:
+        if row.entry_hash is None:
+            if sealed_started:
+                return {
+                    "ok": False,
+                    "first_bad_id": row.id,
+                    "reason": (
+                        "an unsealed row follows a sealed one in the newest "
+                        f"{max_rows} rows; its seal was removed"
+                    ),
+                    "unsealed": unsealed,
+                    "checked_rows": len(rows),
+                    "total_rows": total_rows,
+                    "complete": False,
+                    "tail_anchored": False,
+                    "checkpoint": anchor,
+                }
+            unsealed += 1
+            continue
+        sealed_started = True
+        if row.prev_hash != previous:
+            return {
+                "ok": False,
+                "first_bad_id": row.id,
+                "reason": "prev_hash does not match the seal of the row before it",
+                "unsealed": unsealed,
+                "checked_rows": len(rows),
+                "total_rows": total_rows,
+                "complete": False,
+                "tail_anchored": False,
+                "checkpoint": anchor,
+            }
+        expected = _entry_hash(
+            prev_hash=row.prev_hash,
+            action=row.action,
+            actor_user_id=row.actor_user_id,
+            target_type=row.target_type,
+            target_id=row.target_id,
+            ip_hash=row.ip_hash,
+            details=row.details,
+            site_id=row.site_id,
+        )
+        if not hmac.compare_digest(expected, row.entry_hash):
+            return {
+                "ok": False,
+                "first_bad_id": row.id,
+                "reason": (
+                    "the row's contents do not match its seal; a changed chain key since it "
+                    "was written (check AUDIT_CHAIN_KEY) looks the same from here"
+                ),
+                "unsealed": unsealed,
+                "checked_rows": len(rows),
+                "total_rows": total_rows,
+                "complete": False,
+                "tail_anchored": False,
+                "checkpoint": anchor,
+            }
+        previous = row.entry_hash
+
+    # The segment is intact. What the anchor can still say about it:
+    checked = len(rows)
+    reason = (
+        f"the newest {checked} of {total_rows} rows verified; rows before id {oldest_id} "
+        "were not read in this check"
+    )
+    tail_anchored = False
+    if checkpoint is None:
+        reason += (
+            "; no checkpoint: the tail is unanchored, so deleted newest rows cannot be seen "
+            "(run python -m app.cli audit-checkpoint)"
+        )
+    elif sealed_total < checkpoint.row_count:
+        return {
+            "ok": False,
+            "first_bad_id": None,
+            "reason": (
+                f"{checkpoint.row_count - sealed_total} sealed row(s) are missing since "
+                f"checkpoint {checkpoint.id}"
+            ),
+            "unsealed": unsealed,
+            "checked_rows": checked,
+            "total_rows": total_rows,
+            "complete": False,
+            "tail_anchored": False,
+            "checkpoint": anchor,
+        }
+    elif sealed_total == checkpoint.row_count:
+        newest_seal = rows[-1].entry_hash
+        if newest_seal != checkpoint.last_hash:
+            return {
+                "ok": False,
+                "first_bad_id": None,
+                "reason": (
+                    f"the seal at checkpoint {checkpoint.id} does not match; rows were removed "
+                    "or the key changed"
+                ),
+                "unsealed": unsealed,
+                "checked_rows": checked,
+                "total_rows": total_rows,
+                "complete": False,
+                "tail_anchored": False,
+                "checkpoint": anchor,
+            }
+        tail_anchored = True
+        reason += (
+            f"; checkpoint {checkpoint.id} anchors {checkpoint.row_count} row(s), and the "
+            "newest seal matches it"
+        )
+    else:
+        # The anchor sits before this segment, so it says nothing about the rows read here.
+        reason += (
+            f"; checkpoint {checkpoint.id} anchors {checkpoint.row_count} row(s), which is "
+            "older than the rows this check read, so it could not be compared with them"
+        )
+
+    if unsealed:
+        reason += f"; {unsealed} unsealed row(s) at the start of the segment"
+    return {
+        "ok": True,
+        "first_bad_id": None,
+        "reason": reason,
+        "unsealed": unsealed,
+        "checked_rows": checked,
+        "total_rows": total_rows,
+        "complete": False,
+        "tail_anchored": tail_anchored,
+        "checkpoint": anchor,
+    }

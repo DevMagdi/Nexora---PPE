@@ -5,6 +5,9 @@ import type {
   AlertSoundEntry,
   AlertSoundPayload,
   AlertSoundSettings,
+  AuditChainVerdict,
+  AuditLogEntry,
+  AuditLogPage,
   Camera,
   CameraCreatePayload,
   CameraUpdatePayload,
@@ -30,6 +33,7 @@ import type {
   ViolationFilters,
   ViolationListResponse,
   ViolationQueue,
+  ViolationReopenPayload,
 } from "@/types"
 
 export const api = axios.create({ baseURL: "/api/v1", timeout: 30_000, withCredentials: true })
@@ -269,6 +273,53 @@ export async function closeViolation(
 }
 export async function getViolationQueue(siteId?: number): Promise<ViolationQueue> {
   return (await api.get("/violations/queue", { params: { site_id: siteId } })).data
+}
+/**
+ * Send a closed violation back to the open queue.
+ *
+ * The reason is required by the server and is the whole point of the call: a reopen says the
+ * closure was wrong or incomplete, and the record keeps that sentence beside the closure it
+ * lifted instead of erasing it.
+ */
+export async function reopenViolation(
+  id: number,
+  payload: ViolationReopenPayload,
+): Promise<Violation> {
+  return (await api.post(`/violations/${id}/reopen`, payload)).data
+}
+/**
+ * One page of the audit trail, newest first, with the scope the server stated for this account.
+ *
+ * The scope is read from the response headers rather than guessed from the role: a site-scoped
+ * reader is not shown the installation-wide rows, and a screen that did not say so would look
+ * like the trail had gaps.
+ */
+export async function getAuditLog(params: {
+  page?: number
+  page_size?: number
+}): Promise<AuditLogPage> {
+  const response = await api.get<AuditLogEntry[]>("/auth/audit-log", { params })
+  const scope = response.headers["x-audit-scope"]
+  return {
+    entries: response.data,
+    scope: scope === "site" || scope === "installation" ? scope : null,
+    note: (response.headers["x-audit-note"] as string | undefined) ?? null,
+  }
+}
+/**
+ * The verifier's verdict on the trail's seal chain and its anchor.
+ *
+ * `deep` asks the server to recompute instead of answering from the verdict it cached for the
+ * last minute. It is for the screen's own retry button: the walk costs one hash per row read,
+ * so the default read reuses an answer that carries the moment it was computed.
+ */
+export async function getAuditVerdict(deep = false): Promise<AuditChainVerdict> {
+  return (
+    await api.get("/auth/audit-log/verify", {
+      params: deep ? { deep: true } : undefined,
+      timeout: 60_000,
+    })
+  ).data
 }
 export async function downloadViolationsCsv(params: ViolationFilters): Promise<void> {
   const { data } = await api.get<Blob>("/violations/export", { params, responseType: "blob" })

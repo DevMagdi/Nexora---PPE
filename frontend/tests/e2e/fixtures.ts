@@ -100,8 +100,11 @@ export function buildEvents(options: { empty?: boolean } = {}) {
         action_taken: index > 3 ? "أُوقف العامل وأُحضرت خوذة" : null,
         closure_evidence: index > 3 ? "إعادة فحص الكاميرا" : null,
         // The server's per-viewer answer: the fixture's account is an administrator, so every
-        // open row is closable by it.
-        closeable: index <= 3,
+        // row is closable by it - including the closed ones, which the real API answers with
+        // `closeable: true` too, because `may_close` asks who owns the row, not whether it is
+        // already closed. The console then renders the reopen on a closed row instead of a
+        // second close, which is the control the 409 tells the operator to use.
+        closeable: true,
       }))
   return events
 }
@@ -448,6 +451,46 @@ export async function mockApi(
       )
       return json(events.find((event) => event.id === id))
     }
+    if (/^\/violations\/\d+\/reopen$/.test(path)) {
+      const id = Number(path.split("/")[2])
+      const body = JSON.parse(route.request().postData() ?? "{}")
+      if (String(body.reason ?? "").trim().length < 3) {
+        return json({ detail: "reason is required" }, 422)
+      }
+      events = events.map((event) =>
+        event.id === id
+          ? {
+              ...event,
+              is_resolved: false,
+              resolved_at: null,
+              status: "open",
+              reopened_at: stamp,
+              reopened_by: 1,
+              reopened_by_name: "site.admin",
+              reopen_reason: body.reason,
+              closure_history: [
+                ...((event as { closure_history?: unknown[] }).closure_history ?? []),
+                {
+                  resolved_at: stamp,
+                  closed_by: event.closed_by ?? 1,
+                  action_taken: event.action_taken ?? null,
+                  closure_evidence: event.closure_evidence ?? null,
+                  reopen_reason: body.reason,
+                },
+              ],
+              closed_by: null,
+              closed_by_name: null,
+              action_taken: null,
+              closure_evidence: null,
+              acknowledged_at: null,
+              acknowledged_by: null,
+              owner_user_id: null,
+              owner_name: null,
+            }
+          : event,
+      )
+      return json(events.find((event) => event.id === id))
+    }
     if (/^\/violations\/\d+\/acknowledge$/.test(path)) {
       const id = Number(path.split("/")[2])
       events = events.map((event) =>
@@ -523,6 +566,64 @@ export async function mockApi(
         preview: `data:image/png;base64,${IMAGE.toString("base64")}`,
         width: 1,
         height: 1,
+      })
+    // The audit trail and the verifier's verdict. Both are read-only screens, and the mock
+    // answers the same shape the API does, including the scope header the screen reads.
+    if (path === "/auth/audit-log/verify")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          first_bad_id: null,
+          reason: "the trail is intact; checkpoint 2 anchors 41 row(s)",
+          unsealed: 0,
+          checkpoint: { id: 2, row_count: 41, at: stamp },
+          tail_anchored: true,
+          checked_rows: 41,
+          total_rows: 41,
+          complete: true,
+          computed_at: stamp,
+          cached: false,
+        }),
+      })
+    if (path === "/auth/audit-log" && method === "GET")
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        headers: { "X-Audit-Scope": "installation" },
+        body: JSON.stringify([
+          {
+            id: 41,
+            actor_user_id: 1,
+            action: "violation.closed",
+            target_type: "violation",
+            target_id: "2",
+            ip_hash: "9f2a",
+            details: { camera_id: 1, reason: null },
+            created_at: stamp,
+          },
+          {
+            id: 40,
+            actor_user_id: 2,
+            action: "violation.reopened",
+            target_type: "violation",
+            target_id: "2",
+            ip_hash: "9f2a",
+            details: { reason: "الإجراء المكتوب لا يطابق ما تحقق منه المشرف" },
+            created_at: stamp,
+          },
+          {
+            id: 39,
+            actor_user_id: null,
+            action: "auth.login_failed",
+            target_type: "user",
+            target_id: null,
+            ip_hash: "9f2a",
+            details: { username_hash: "ab12", reason: "invalid_credentials" },
+            created_at: stamp,
+          },
+        ]),
       })
     if (path === "/auth/users" && method === "GET") return json(users)
     if (path === "/auth/users" && method === "POST") {

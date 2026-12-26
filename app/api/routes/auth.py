@@ -4,7 +4,8 @@ import hashlib
 import json
 import secrets
 import uuid
-from datetime import timedelta
+import asyncio
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
@@ -52,11 +53,18 @@ from app.core.roles import (
     requires_portfolio,
     requires_site,
 )
-from app.db.audit import add_audit_event, hash_identifier, record_read_event
+from app.db.audit import (
+    add_audit_event,
+    hash_identifier,
+    record_read_event,
+    verify_audit_trail,
+)
 from app.db.models import AuditLog, ServiceAccountToken, Site, User, UserSession, utc_now
 from app.db.secret_box import CredentialError, decrypt_text, encrypt_text
 from app.db.session import get_db
 from app.schemas.auth import (
+    AuditChainVerdictResponse,
+    AuditCheckpointResponse,
     AuditLogResponse,
     LoginResponse,
     MeResponse,
@@ -1124,6 +1132,90 @@ async def get_audit_log(
         )
         for event in result.scalars().all()
     ]
+
+
+# The verifier walks the trail and hashes every row it reads, so the answer is computed at most
+# once per window and reused while the trail has not grown. The newest row id is one indexed
+# read, which is what makes the cache key cheap. The verdict route deliberately writes no audit
+# row of its own: a row per check would change that key on every call, and the cache would never
+# hit. Reading the trail is already recorded by the list route the same screen calls.
+_VERDICT_TTL = timedelta(seconds=60)
+_verdict_cache: dict[str, object] = {"key": None, "verdict": None, "computed_at": None}
+_verdict_lock = asyncio.Lock()
+
+
+def _verdict_response(
+    verdict: dict, computed_at: datetime, *, cached: bool
+) -> AuditChainVerdictResponse:
+    checkpoint = verdict.get("checkpoint")
+    return AuditChainVerdictResponse(
+        ok=verdict["ok"],
+        first_bad_id=verdict["first_bad_id"],
+        reason=verdict["reason"],
+        unsealed=verdict["unsealed"],
+        checkpoint=AuditCheckpointResponse(**checkpoint) if checkpoint else None,
+        tail_anchored=verdict["tail_anchored"],
+        checked_rows=verdict["checked_rows"],
+        total_rows=verdict["total_rows"],
+        complete=verdict["complete"],
+        computed_at=computed_at,
+        cached=cached,
+    )
+
+
+@router.get("/audit-log/verify", response_model=AuditChainVerdictResponse)
+async def verify_audit_log(
+    deep: bool = Query(
+        False,
+        description=(
+            "Recompute instead of reusing a verdict from the last minute. The default is the "
+            "cached answer; the walk costs one hash per row it reads."
+        ),
+    ),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_capability("view_audit")),
+):
+    """The verifier's verdict on the trail's seals and on its anchor.
+
+    The walk is bounded (see ``verify_audit_trail``): it reads at most the newest 20,000 rows,
+    and when the trail is longer than that the answer says how many rows it read rather than
+    reporting a bare "ok". The answer carries ``computed_at`` so a cached verdict is never read
+    as one computed now.
+    """
+    newest_id = (await db.execute(select(func.max(AuditLog.id)))).scalar_one_or_none()
+    key = str(newest_id)
+
+    def cached_answer() -> AuditChainVerdictResponse | None:
+        verdict = _verdict_cache["verdict"]
+        computed_at = _verdict_cache["computed_at"]
+        if not isinstance(verdict, dict) or not isinstance(computed_at, datetime):
+            return None
+        if _verdict_cache["key"] != key or utc_now() - computed_at >= _VERDICT_TTL:
+            return None
+        return _verdict_response(verdict, computed_at, cached=True)
+
+    if not deep:
+        answer = cached_answer()
+        if answer is not None:
+            return answer
+    async with _verdict_lock:
+        # Checked again under the lock: two screens opening together must not walk twice.
+        if not deep:
+            answer = cached_answer()
+            if answer is not None:
+                return answer
+        moment = utc_now()
+        verdict = await verify_audit_trail(db)
+        _verdict_cache.update(key=key, verdict=verdict, computed_at=moment)
+    logger.info(
+        "audit.verify total_rows=%s checked_rows=%s complete=%s ok=%s deep=%s",
+        verdict["total_rows"],
+        verdict["checked_rows"],
+        verdict["complete"],
+        verdict["ok"],
+        deep,
+    )
+    return _verdict_response(verdict, moment, cached=False)
 
 
 @router.post("/service-tokens", response_model=ServiceTokenIssuedResponse, status_code=201)

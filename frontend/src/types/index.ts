@@ -68,6 +68,7 @@ export type TabKey =
   | "sites"
   | "users"
   | "alerts"
+  | "audit"
 export type SiteKind = "factory" | "construction" | "workshop" | "warehouse" | "industrial"
 export type CameraSourceType = "dvr" | "rtsp" | "rtsps" | "http_mjpeg" | "hls" | "file" | "usb"
 export type ConnectionStatus =
@@ -308,6 +309,18 @@ export interface Violation {
   action_taken?: string | null
   closure_evidence?: string | null
   /**
+   * The reopen that put this row back in the queue. A reopened row is open again, so `status`
+   * alone cannot say it has already been round once, or who sent it back and why. Optional for
+   * the same reason as the rest: an older API answers without them and the screen then claims
+   * nothing.
+   */
+  reopened_at?: string | null
+  reopened_by?: number | null
+  reopened_by_name?: string | null
+  reopen_reason?: string | null
+  /** Every closure this row has been through, oldest first, each with the reopen that lifted it. */
+  closure_history?: ClosureCycle[]
+  /**
    * The server's own answer that this detection happened outside every drawn zone, or on a
    * camera with none. A real state, not missing data: the row is shown as «خارج المناطق»
    * rather than as a blank cell. Absent on an older API, and then the screen claims nothing.
@@ -326,6 +339,34 @@ export interface ViolationClosePayload {
   action: string
   evidence?: string | null
   reason?: string | null
+}
+
+/**
+ * One closure the row has been through, kept when a reopen lifted it.
+ *
+ * The server stores the closure record before clearing the live columns, so a row that was
+ * closed twice carries both closures here instead of only the last one. The shape is the
+ * server's: the closure it lifted, plus the reopen that started the next cycle.
+ */
+export interface ClosureCycle {
+  resolved_at?: string | null
+  closed_by?: number | null
+  action_taken?: string | null
+  closure_evidence?: string | null
+  reopened_at?: string | null
+  reopened_by?: number | null
+  reopen_reason?: string | null
+}
+
+/**
+ * What reopening requires: a reason, in words.
+ *
+ * The server refuses a reason shorter than three characters, because a reopen says the closure
+ * was wrong or incomplete and a record that says an incident went backwards for no stated
+ * reason is worse than the closure it lifted.
+ */
+export interface ViolationReopenPayload {
+  reason: string
 }
 
 /** The supervisor's three questions, answered by the server in one response. */
@@ -631,4 +672,60 @@ export interface ZoneGateDrop {
   camera: string
   last_hour: number
   last_day: number
+}
+
+/**
+ * One row of the audit trail, as the API serves it.
+ *
+ * There is no username here on purpose: the server never writes one into the trail, so the
+ * screen names an actor by id, or by the account list when the reader may see it. The details
+ * object is whatever the route recorded, which is why it is typed as unknown values rather
+ * than as a shape the console would be inventing.
+ */
+export interface AuditLogEntry {
+  id: number
+  actor_user_id: number | null
+  action: string
+  target_type: string | null
+  target_id: string | null
+  ip_hash: string | null
+  details: Record<string, unknown>
+  created_at: string
+}
+
+/** A page of the trail, with the scope the server stated on the response. */
+export interface AuditLogPage {
+  entries: AuditLogEntry[]
+  /** `site` when this account reads one site's trail, `installation` when it reads everything. */
+  scope: "site" | "installation" | null
+  /** The server's own sentence about what this scope leaves out, when it sends one. */
+  note: string | null
+}
+
+/** The anchor outside the table: how many sealed rows existed and the seal at that position. */
+export interface AuditCheckpointSummary {
+  id: number
+  row_count: number
+  at: string
+}
+
+/**
+ * The chain verifier's verdict.
+ *
+ * `complete` is the field that keeps the screen honest: a bounded check that read only the
+ * newest rows can say the tail is intact, but not that the whole trail is. `checked_rows` of
+ * `total_rows` is shown beside the verdict, so "ok" is never read as wider than it was.
+ */
+export interface AuditChainVerdict {
+  ok: boolean
+  first_bad_id: number | null
+  reason: string
+  unsealed: number
+  checkpoint: AuditCheckpointSummary | null
+  tail_anchored: boolean
+  checked_rows: number
+  total_rows: number
+  complete: boolean
+  computed_at: string
+  cached: boolean
 }

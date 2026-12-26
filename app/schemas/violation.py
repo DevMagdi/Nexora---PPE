@@ -48,6 +48,19 @@ class ViolationResponse(BaseModel):
     action_taken: str | None = None
     closure_evidence: str | None = None
 
+    # --- the reopen ------------------------------------------------------------------------
+    # A reopened row is open again, so ``status`` cannot say it has already been round once,
+    # who sent it back, or why. The closure it lifted is kept in ``closure_history`` rather
+    # than erased, so a row that was closed twice still names both closures.
+    reopened_at: datetime | None = None
+    reopened_by: int | None = None
+    reopened_by_name: str | None = None
+    reopen_reason: str | None = None
+    # The shape is the model's own (app/db/models.py): one entry per closure lifted, carrying
+    # the closure's fields and the reopen that started the next cycle. Left as stored rather
+    # than reshaped here, so the API cannot invent a history the database does not hold.
+    closure_history: list[dict] = Field(default_factory=list)
+
     # How many alerts the repeat rules held back for this record: the violation fired and
     # nobody was told. Zero is a measured zero; None means this response did not measure it
     # (the list and the detail read always do), so a screen can tell "none held back" from

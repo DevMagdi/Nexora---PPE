@@ -12,6 +12,8 @@ import CamerasPage from "@/cameras/CamerasPage"
 import ViolationsPage from "@/violations/ViolationsPage"
 import SupervisorPage from "@/violations/SupervisorPage"
 import CloseDialog from "@/violations/CloseDialog"
+import ReopenDialog from "@/violations/ReopenDialog"
+import AuditLogPage from "@/audit/AuditLogPage"
 import ReportsPage from "@/reports/ReportsPage"
 import AlertSoundPage from "@/alerts/AlertSoundPage"
 import AlertSoundWatcher from "@/alerts/AlertSoundWatcher"
@@ -30,7 +32,13 @@ import {
   useSites,
   useSystem,
 } from "@/hooks/useNexora"
-import { acknowledgeViolation, closeViolation, logout, resolveFrameUrl } from "@/lib/api"
+import {
+  acknowledgeViolation,
+  closeViolation,
+  logout,
+  reopenViolation,
+  resolveFrameUrl,
+} from "@/lib/api"
 import { TAB_TITLES, formatDate, formatTime, tabLabel } from "@/lib/formatters"
 import { canDo } from "@/lib/capabilities"
 import { getErrorMessage } from "@/lib/utils"
@@ -44,7 +52,14 @@ import {
   type SharedReadName,
   type SharedReadState,
 } from "@/lib/sharedReads"
-import type { MeResponse, RangeKey, TabKey, Violation, ViolationClosePayload } from "@/types"
+import type {
+  MeResponse,
+  RangeKey,
+  TabKey,
+  Violation,
+  ViolationClosePayload,
+  ViolationReopenPayload,
+} from "@/types"
 
 const DESCRIPTIONS: Record<TabKey, string> = {
   overview: "رؤية تشغيلية موحّدة للسلامة في مصانعك ومواقعك الصناعية.",
@@ -57,6 +72,7 @@ const DESCRIPTIONS: Record<TabKey, string> = {
   sites: "نظّم مصادر المراقبة حسب المصانع ومواقع الإنشاء والورش والمستودعات.",
   users: "وصول واضح لكل دور على الموقع، مع إدارة محلية للحسابات.",
   alerts: "لكل نوع إنذار صوته: افتراضي، ولكل موقع وكاميرا تخصيصه.",
+  audit: "سجل التدقيق: من فعل ماذا ومتى، وحكم المدقق على سلامة سلسلة الأختام.",
 }
 /** The first screen this account can actually use, so nobody lands on a screen that refuses them. */
 function landingTab(user: MeResponse): TabKey {
@@ -74,7 +90,8 @@ function validTab(value: string, user: MeResponse): TabKey {
     (value === "users" && !canDo(user, "manage_users")) ||
     (value === "alerts" && !canDo(user, "manage_alert_sounds")) ||
     (value === "uploads" && !canDo(user, "manage_cameras")) ||
-    (value === "reports" && !canDo(user, "view_reports"))
+    (value === "reports" && !canDo(user, "view_reports")) ||
+    (value === "audit" && !canDo(user, "view_audit"))
   )
     return landingTab(user)
   return value as TabKey
@@ -90,6 +107,9 @@ export default function App({ user }: { user: MeResponse }) {
   // The violation whose closure is being written. The dialog owns the words; this owns which
   // row they belong to, so both the list and the supervisor screen open the same form.
   const [closing, setClosing] = useState<Violation | null>(null)
+  // The closed violation whose reopen is being written. Same shape as the closure above: the
+  // dialog owns the words, this owns which row they belong to.
+  const [reopening, setReopening] = useState<Violation | null>(null)
   const [toast, setToast] = useState<{ message: string; error: boolean } | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const canViewLive = canDo(user, "view_live")
@@ -148,6 +168,16 @@ export default function App({ user }: { user: MeResponse }) {
     },
     onError: (error) => notify(getErrorMessage(error), true),
   })
+  const reopen = useMutation({
+    mutationFn: (input: { id: number; payload: ViolationReopenPayload }) =>
+      reopenViolation(input.id, input.payload),
+    onSuccess: async () => {
+      setReopening(null)
+      await refresh()
+      notify("أُعيد فتح الحدث وسُجّل السبب في سجل التدقيق")
+    },
+    onError: (error) => notify(getErrorMessage(error), true),
+  })
   const signOut = useMutation({
     mutationFn: logout,
     onSuccess: () => {
@@ -197,6 +227,7 @@ export default function App({ user }: { user: MeResponse }) {
     pendingId,
     onAcknowledge: (id: number) => acknowledge.mutate(id),
     onClose: (event: Violation) => setClosing(event),
+    onReopen: (event: Violation) => setReopening(event),
     onEvidence: setEvidence,
   }
   const frameUrl = resolveFrameUrl(evidence?.frame_url ?? null)
@@ -369,10 +400,14 @@ export default function App({ user }: { user: MeResponse }) {
         siteId={site ? Number(site) : undefined}
         canClose={canResolve}
         onClose={setClosing}
+        onReopen={setReopening}
         onEvidence={setEvidence}
       />
     )
   else if (tab === "reports") content = <ReportsPage sites={siteList} />
+  else if (tab === "audit")
+    // The account list is a courtesy for naming actors; the trail itself needs no other read.
+    content = <AuditLogPage canResolveNames={canDo(user, "manage_users")} />
   else if (tab === "users") content = <UsersPage refresh={refresh} />
   else if (tab === "alerts")
     content = (
@@ -550,6 +585,15 @@ export default function App({ user }: { user: MeResponse }) {
           />
         )}
       </Modal>
+      <ReopenDialog
+        violation={reopening}
+        pending={reopen.isPending}
+        error={reopen.error}
+        onDismiss={() => setReopening(null)}
+        onSubmit={(payload) => {
+          if (reopening) reopen.mutate({ id: reopening.id, payload })
+        }}
+      />
       <CloseDialog
         violation={closing}
         pending={close.isPending}

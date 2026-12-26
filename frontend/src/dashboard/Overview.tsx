@@ -66,6 +66,7 @@ export default function Overview({
   onNavigate,
   onAcknowledge,
   onClose,
+  onReopen,
   onEvidence,
 }: {
   data?: DashboardData
@@ -96,6 +97,7 @@ export default function Overview({
   onNavigate: (tab: TabKey) => void
   onAcknowledge: (id: number) => void
   onClose: (event: Violation) => void
+  onReopen: (event: Violation) => void
   onEvidence: (event: Violation) => void
 }) {
   const [today] = useState(() => new Date().toISOString())
@@ -155,6 +157,7 @@ export default function Overview({
         onNavigate={onNavigate}
         onAcknowledge={onAcknowledge}
         onClose={onClose}
+        onReopen={onReopen}
         onEvidence={onEvidence}
       />
     )
@@ -447,6 +450,7 @@ export default function Overview({
             pendingId={pendingId}
             onAcknowledge={onAcknowledge}
             onClose={onClose}
+            onReopen={onReopen}
             onEvidence={onEvidence}
           />
         )}
@@ -487,6 +491,7 @@ function DegradedOverview({
   onNavigate,
   onAcknowledge,
   onClose,
+  onReopen,
   onEvidence,
 }: {
   failure: ReadFailure
@@ -507,6 +512,7 @@ function DegradedOverview({
   onNavigate: (tab: TabKey) => void
   onAcknowledge: (id: number) => void
   onClose: (event: Violation) => void
+  onReopen: (event: Violation) => void
   onEvidence: (event: Violation) => void
 }) {
   // Read from the violation record directly: it is the table behind the numbers that still work.
@@ -644,6 +650,7 @@ function DegradedOverview({
             pendingId={pendingId}
             onAcknowledge={onAcknowledge}
             onClose={onClose}
+            onReopen={onReopen}
             onEvidence={onEvidence}
           />
         )}

@@ -775,6 +775,49 @@ async def test_a_closed_violation_can_be_reopened_with_a_reason_and_keeps_its_cl
     assert audit[0].details["after"]["status"] == "open"
 
 
+async def test_the_reopen_is_on_the_response_the_console_reads(test_client, db_session):
+    """A reopened row has to say it was reopened, and by whom.
+
+    The columns existed and the reopen route wrote them, but ``ViolationResponse`` did not carry
+    them: the row went back into the queue looking exactly like one nobody had touched, and the
+    only proof of the reopen was in the audit trail.
+    """
+    site = await _site(db_session)
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+    supervisor = await _account(db_session, "sup-reopen-response", "site_supervisor", site.id)
+    headers = await auth_headers(db_session, supervisor)
+    await test_client.post(
+        f"/api/v1/violations/{violation.id}/close",
+        json={"action": "Helmet handed out", "evidence": "Photo 12"},
+        headers=headers,
+    )
+
+    reopened = await test_client.post(
+        f"/api/v1/violations/{violation.id}/reopen",
+        json={"reason": "The same worker was seen without a helmet ten minutes later"},
+        headers=headers,
+    )
+    assert reopened.status_code == 200, reopened.text
+    body = reopened.json()
+    assert body["status"] == "open"
+    assert body["reopened_by"] == supervisor.id
+    assert body["reopened_by_name"] == "sup-reopen-response"
+    assert body["reopened_at"] is not None
+    assert body["reopen_reason"].startswith("The same worker")
+    # The closure it lifted travels with the row instead of being erased.
+    assert body["closure_history"][0]["action_taken"] == "Helmet handed out"
+    assert body["closure_history"][0]["closure_evidence"] == "Photo 12"
+    assert body["closure_history"][0]["closed_by"] == supervisor.id
+
+    # And the list the console renders carries them too, not only the write's own answer.
+    listed = await test_client.get("/api/v1/violations", headers=headers)
+    row = next(item for item in listed.json()["items"] if item["id"] == violation.id)
+    assert row["reopened_by_name"] == "sup-reopen-response"
+    assert row["reopen_reason"].startswith("The same worker")
+    assert row["closure_history"][0]["action_taken"] == "Helmet handed out"
+
+
 async def test_reopening_requires_the_authority_to_close(test_client, db_session):
     site = await _site(db_session)
     camera = await _camera(db_session, site)

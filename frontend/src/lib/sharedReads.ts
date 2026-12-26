@@ -95,6 +95,9 @@ export const TAB_READS: Record<TabKey, TabReads> = {
       cameras: "أسماء الكاميرات في نطاق التخصيص تظهر برقمها بدلًا من اسمها.",
     },
   },
+  // The trail names actors and targets by id, not by the camera or site lists, so neither read
+  // is worth anything here and a failure of either costs this screen nothing.
+  audit: { required: [], borrowed: {} },
 }
 
 export function requiredReads(tab: TabKey): SharedReadName[] {

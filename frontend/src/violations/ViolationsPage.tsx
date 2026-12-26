@@ -18,6 +18,7 @@ export default function ViolationsPage({
   pendingId,
   onAcknowledge,
   onClose,
+  onReopen,
   onEvidence,
 }: {
   from?: string
@@ -31,6 +32,7 @@ export default function ViolationsPage({
   pendingId?: number
   onAcknowledge: (id: number) => void
   onClose: (event: Violation) => void
+  onReopen: (event: Violation) => void
   onEvidence: (event: Violation) => void
 }) {
   const [page, setPage] = useState(1)
@@ -158,6 +160,7 @@ export default function ViolationsPage({
             pendingId={pendingId}
             onAcknowledge={onAcknowledge}
             onClose={onClose}
+            onReopen={onReopen}
             onEvidence={onEvidence}
           />
           <div className="flex items-center justify-between border-t border-border px-6 py-4 text-xs text-muted-foreground">

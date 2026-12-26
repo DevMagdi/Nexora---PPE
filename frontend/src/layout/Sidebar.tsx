@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Radio,
   ScanLine,
+  ScrollText,
   ShieldCheck,
   Volume2,
   UsersRound,
@@ -29,6 +30,10 @@ const MANAGEMENT = [
   { key: "sites", icon: Factory },
   { key: "users", icon: UsersRound },
   { key: "alerts", icon: Volume2 },
+  // The trail is its own screen for the roles that may read it, beside the screens that write
+  // to it: an auditor holds view_audit and nothing else here, and a menu item that refused
+  // them would be the same broken promise as any other.
+  { key: "audit", icon: ScrollText },
 ] as const
 interface Props {
   tab: TabKey
@@ -54,6 +59,7 @@ const NEEDS: Record<string, string> = {
   sites: "manage_users",
   users: "manage_users",
   alerts: "manage_alert_sounds",
+  audit: "view_audit",
 }
 
 function allowed(

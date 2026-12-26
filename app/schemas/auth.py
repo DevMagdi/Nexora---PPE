@@ -196,3 +196,33 @@ class AuditLogResponse(BaseModel):
     ip_hash: str | None
     details: dict
     created_at: datetime
+
+
+class AuditCheckpointResponse(BaseModel):
+    """The anchor outside the trail: how many sealed rows existed, and when it was written."""
+
+    id: int
+    row_count: int
+    at: datetime
+
+
+class AuditChainVerdictResponse(BaseModel):
+    """The verifier's answer, with what it covered and when it was computed.
+
+    ``complete`` is the field that keeps the answer honest: a check that read only the newest
+    rows can say those rows are intact and that nothing has been deleted since the anchor, and
+    it cannot say anything about the rows before them. ``checked_rows`` of ``total_rows`` and
+    ``computed_at`` are what let a reader judge how much the verdict is worth right now.
+    """
+
+    ok: bool
+    first_bad_id: int | None
+    reason: str
+    unsealed: int
+    checkpoint: AuditCheckpointResponse | None
+    tail_anchored: bool
+    checked_rows: int
+    total_rows: int
+    complete: bool
+    computed_at: datetime
+    cached: bool

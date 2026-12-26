@@ -1,4 +1,4 @@
-import { CheckCheck, Eye, FileClock, Image, Loader2 } from "lucide-react"
+import { CheckCheck, Eye, FileClock, Image, Loader2, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Empty } from "@/components/Feedback"
 import { classLabel, formatDate, formatTime } from "@/lib/formatters"
@@ -13,6 +13,7 @@ import {
   zoneText,
 } from "@/violations/lifecycle"
 import type { Camera, Violation } from "@/types"
+import { reopenReasonText, reopenTrailText } from "@/violations/reopen"
 
 export default function EventTable({
   items,
@@ -21,6 +22,7 @@ export default function EventTable({
   pendingId,
   onAcknowledge,
   onClose,
+  onReopen,
   onEvidence,
 }: {
   items: Violation[]
@@ -29,6 +31,7 @@ export default function EventTable({
   pendingId?: number
   onAcknowledge: (id: number) => void
   onClose: (item: Violation) => void
+  onReopen: (item: Violation) => void
   onEvidence: (item: Violation) => void
 }) {
   if (!items.length)
@@ -95,6 +98,16 @@ export default function EventTable({
                     {overdueText(item)}
                   </span>
                 )}
+                {reopenTrailText(item) && (
+                  <span className="mt-1 block text-[10px] text-muted-foreground">
+                    {reopenTrailText(item)}
+                  </span>
+                )}
+                {reopenReasonText(item) && (
+                  <span className="mt-0.5 block text-[10px] text-muted-foreground">
+                    {reopenReasonText(item)}
+                  </span>
+                )}
               </td>
               <td className="text-[11px]">
                 {ownerLabel(item)}
@@ -132,7 +145,23 @@ export default function EventTable({
                       استلام
                     </Button>
                   )}
-                  {item.closeable && (
+                  {/* A closed row cannot be closed again: the server refuses a second closure
+                      with 409 and tells the operator to reopen first. So the control a closed
+                      row carries is the reopen, not a second إغلاق. Both hang off the server's
+                      own `closeable`, the same answer the close route checks, so the button and
+                      the API cannot disagree about who may do it. */}
+                  {item.closeable && statusOf(item) === "closed" && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => onReopen(item)}
+                      aria-label={`إعادة فتح الحدث ${item.id}`}
+                    >
+                      <RotateCcw />
+                      إعادة فتح
+                    </Button>
+                  )}
+                  {item.closeable && statusOf(item) !== "closed" && (
                     <Button variant="outline" size="sm" onClick={() => onClose(item)}>
                       <CheckCheck />
                       إغلاق

@@ -253,6 +253,11 @@ def _to_response(
         closed_by_name=names.get(v.closed_by) if v.closed_by else None,
         action_taken=v.action_taken,
         closure_evidence=v.closure_evidence,
+        reopened_at=v.reopened_at,
+        reopened_by=v.reopened_by,
+        reopened_by_name=names.get(v.reopened_by) if v.reopened_by else None,
+        reopen_reason=v.reopen_reason,
+        closure_history=list(v.closure_history or []),
         suppressed_alerts=suppressed_alerts,
     )
 
@@ -261,12 +266,13 @@ async def _names_for(db: AsyncSession, violations: list[Violation]) -> dict[int,
     """The account names behind the ids on these rows, in one query.
 
     A closure has to name the person who did it, and an id is not a name to the safety manager
-    reading the record. One query for the page, not one per row.
+    reading the record; a reopen names the person who sent it back for the same reason. One
+    query for the page, not one per row.
     """
     ids = {
         value
         for v in violations
-        for value in (v.acknowledged_by, v.owner_user_id, v.closed_by)
+        for value in (v.acknowledged_by, v.owner_user_id, v.closed_by, v.reopened_by)
         if value
     }
     if not ids:

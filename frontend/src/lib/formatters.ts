@@ -120,6 +120,7 @@ export const TAB_TITLES: Record<TabKey, string> = {
   sites: "المصانع والمواقع",
   users: "المستخدمون والأدوار",
   alerts: "أصوات التنبيهات",
+  audit: "سجل التدقيق",
 }
 /**
  * A nav item is a promise. An account that cannot manage cameras is not shown "إدارة الكاميرات",

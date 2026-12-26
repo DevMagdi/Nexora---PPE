@@ -1,10 +1,26 @@
 import { useQuery } from "@tanstack/react-query"
-import { AlarmClock, CheckCheck, Image, ListChecks, Loader2, TriangleAlert } from "lucide-react"
+import {
+  AlarmClock,
+  CheckCheck,
+  Image,
+  ListChecks,
+  Loader2,
+  RotateCcw,
+  TriangleAlert,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import { getViolationQueue } from "@/lib/api"
 import { classLabel, formatDate, formatTime, num } from "@/lib/formatters"
-import { isOverdue, ownerLabel, overdueText, statusLabel, zoneText } from "@/violations/lifecycle"
+import {
+  isOverdue,
+  ownerLabel,
+  overdueText,
+  statusLabel,
+  statusOf,
+  zoneText,
+} from "@/violations/lifecycle"
+import { reopenReasonText, reopenTrailText } from "@/violations/reopen"
 // Imported on its own line so a later edit to the list above does not have to carry it.
 import { escalationText } from "@/violations/lifecycle"
 import type { Camera, Violation } from "@/types"
@@ -16,18 +32,26 @@ import type { Camera, Violation } from "@/types"
  * because a screen that counted its own page would disagree with the dashboard beside it. The
  * only action here is the one a supervisor actually takes: close the event, with the sentence
  * that says what was done.
+ *
+ * A closed row gets the reopen control instead of a second close, in the same row renderer, so a
+ * closed violation reads the same wherever it appears. The queue's four lists filter
+ * `resolved_at IS NULL` on the server, so a closed row does not reach this screen today: the
+ * reopen is reachable from the violations table, which does list closed rows. The control lives
+ * here as well so the two screens cannot drift apart about what a closed row offers.
  */
 export default function SupervisorPage({
   cameras,
   siteId,
   canClose,
   onClose,
+  onReopen,
   onEvidence,
 }: {
   cameras: Camera[]
   siteId?: number
   canClose: boolean
   onClose: (event: Violation) => void
+  onReopen: (event: Violation) => void
   onEvidence: (event: Violation) => void
 }) {
   const query = useQuery({
@@ -105,6 +129,16 @@ export default function SupervisorPage({
                   <span className="latin mt-1 block text-[9px] tracking-wide text-muted-foreground">
                     EVT-{String(item.id).padStart(5, "0")} · {statusLabel(item)}
                   </span>
+                  {reopenTrailText(item) && (
+                    <span className="mt-1 block text-[10px] text-muted-foreground">
+                      {reopenTrailText(item)}
+                    </span>
+                  )}
+                  {reopenReasonText(item) && (
+                    <span className="mt-0.5 block text-[10px] text-muted-foreground">
+                      {reopenReasonText(item)}
+                    </span>
+                  )}
                 </td>
                 <td>
                   {cameraName(item.camera_id)}
@@ -150,7 +184,18 @@ export default function SupervisorPage({
                     >
                       <Image />
                     </Button>
-                    {item.closeable && (
+                    {item.closeable && statusOf(item) === "closed" && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onReopen(item)}
+                        aria-label={`إعادة فتح الحدث ${item.id}`}
+                      >
+                        <RotateCcw />
+                        إعادة فتح
+                      </Button>
+                    )}
+                    {item.closeable && statusOf(item) !== "closed" && (
                       <Button variant="outline" size="sm" onClick={() => onClose(item)}>
                         <CheckCheck />
                         إغلاق
