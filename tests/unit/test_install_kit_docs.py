@@ -157,25 +157,31 @@ def test_the_timer_installer_rewrites_the_site_root():
     assert "/opt/nexora" not in result.stdout, "a path was left pointing at the default install"
 
 
-def test_the_checkpoint_unit_does_not_require_a_service_the_host_may_not_have():
-    """A hard Requires= on postgresql.service is the one failure this unit must not have.
+def test_no_shipped_unit_requires_a_service_the_host_may_not_have():
+    """A hard Requires= on postgresql.service is a failure the product must not have.
 
     The app can run under systemd while PostgreSQL runs in a container - the shape the repository's
     own docker-compose.yml db service describes. That host has no postgresql.service, so a
-    Requires= fails the whole transaction: the timer stays installed and enabled while the anchor
-    never runs, and the operator believes the trail is anchored. Ordering after the unit where it
-    exists, and letting the command report an unreachable database, works in both shapes.
+    Requires= fails the whole transaction. For the checkpoint that means the timer stays installed
+    and enabled while the anchor never runs; for the API it means the product does not start at
+    all on an install shape the kit supports. Ordering after the unit where it exists, and letting
+    the process fail and restart loudly where it does not, works in both shapes.
     """
-    service = (SYSTEMD / "nexora-audit-checkpoint.service").read_text(encoding="utf-8")
-    unit_section = service.split("[Unit]", 1)[1].split("[Service]", 1)[0]
-    assert "Requires=" not in unit_section, (
-        "the checkpoint unit must not Require= a unit the host may not have; a host with a "
-        "container database would keep the timer enabled and never write an anchor"
-    )
-    after = unit_section.split("After=", 1)[1].splitlines()[0]
-    assert "postgresql.service" in after, (
-        "where the host does have postgresql.service, the checkpoint still starts after it"
-    )
+    for name in ("nexora-api.service", "nexora-audit-checkpoint.service"):
+        service = (SYSTEMD / name).read_text(encoding="utf-8")
+        unit_section = service.split("[Unit]", 1)[1].split("\n[", 1)[0]
+        # Comments explain the rule and must not be read as the rule.
+        directives = "\n".join(
+            line for line in unit_section.splitlines() if not line.strip().startswith("#")
+        )
+        assert "Requires=" not in directives, (
+            f"{name} must not Require= a unit the host may not have; a host with a container "
+            "database would not start it at all"
+        )
+        after = directives.split("After=", 1)[1].splitlines()[0]
+        assert "postgresql.service" in after, (
+            f"where the host does have postgresql.service, {name} still starts after it"
+        )
 
 
 def test_the_timer_installer_says_which_database_shape_the_host_is():

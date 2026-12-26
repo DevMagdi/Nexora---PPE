@@ -10,8 +10,13 @@
 Description=Mantik PPE API
 Documentation=file:/opt/nexora/docs/INSTALL_KIT_AR.md
 After=network-online.target postgresql.service
-Wants=network-online.target
-Requires=postgresql.service
+# Wants=, not Requires=: a host can run PostgreSQL in a container - the shape docker-compose.yml's
+# db service describes - and has no postgresql.service at all. Requires= failed the whole
+# transaction there, so the API did not start on a supported install shape. With Wants= the unit
+# starts, the app retries the database during startup (DB_STARTUP_RETRY_ATTEMPTS), and if it is
+# still unreachable the process exits non-zero and Restart=on-failure brings it back: a visible
+# restart loop, not a product that is quietly down.
+Wants=network-online.target postgresql.service
 
 [Service]
 Type=simple
