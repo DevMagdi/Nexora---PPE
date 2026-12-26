@@ -406,6 +406,21 @@ class Settings(BaseSettings):
         if self.APP_ENV not in {"staging", "prod"}:
             return self
 
+        # The audit chain is sealed with AUDIT_CHAIN_KEY, falling back to JWT_SECRET. Both
+        # defaults are generated per process: a deployment that pins neither reseals the trail
+        # with a new key on every restart, and the previous process's rows fail verification at
+        # their first seal. Require a stable key outside dev before anything else looks at the
+        # secrets, so the message names the real consequence.
+        if not (
+            "AUDIT_CHAIN_KEY" in self.model_fields_set or "JWT_SECRET" in self.model_fields_set
+        ):
+            raise ValueError(
+                "The audit chain needs a stable key outside dev: set AUDIT_CHAIN_KEY (preferred, "
+                "because it survives a JWT_SECRET rotation) or an explicit JWT_SECRET. The "
+                "current key is generated per process, so every restart would make the existing "
+                "trail fail verification at its first sealed row."
+            )
+
         missing_secrets = [
             name
             for name in (

@@ -171,6 +171,13 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         raise
     logger.info("Database schema is up to date")
 
+    from app.db.audit import assert_audit_table_is_append_only
+    from app.db.session import AsyncSessionLocal, assert_database_encoding_is_utf8
+
+    async with AsyncSessionLocal() as session:
+        await assert_database_encoding_is_utf8(session)
+        await assert_audit_table_is_append_only(session)
+
     from app.db.repository import ensure_bootstrap_user
 
     logger.info("Ensuring bootstrap admin user...")

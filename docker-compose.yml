@@ -12,7 +12,7 @@ services:
       # The serving role: rows only, no DDL. Migrations run as MIGRATION_DATABASE_URL.
       # The serving role when one is configured, otherwise the single role the installer
       # already wrote: an existing installation keeps starting.
-      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Run scripts/setup_onprem.py first}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}}
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Run scripts/setup_onprem.py first, or on an existing volume add NEXORA_APP_PASSWORD and NEXORA_MIGRATE_PASSWORD to .env and run scripts/upgrade_to_two_roles.sql}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}}
       MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
       CORS_ORIGINS: ${CORS_ORIGINS:?Run scripts/setup_onprem.py and set the HTTPS origin}
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:?Run scripts/setup_onprem.py and set the HTTPS host}
@@ -112,10 +112,15 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/setup_onprem.py first}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run scripts/setup_onprem.py first, or on an existing volume add NEXORA_APP_PASSWORD and NEXORA_MIGRATE_PASSWORD to .env and run scripts/upgrade_to_two_roles.sql}
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      NEXORA_MIGRATE_PASSWORD: ${NEXORA_MIGRATE_PASSWORD:?Add NEXORA_MIGRATE_PASSWORD and NEXORA_APP_PASSWORD to .env and run scripts/upgrade_to_two_roles.sql}
+      NEXORA_APP_PASSWORD: ${NEXORA_APP_PASSWORD:?Add NEXORA_MIGRATE_PASSWORD and NEXORA_APP_PASSWORD to .env and run scripts/upgrade_to_two_roles.sql}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      # Fresh volume only: creates the two roles before the app starts. An existing volume
+      # keeps its roles; scripts/upgrade_to_two_roles.sql is the path for it.
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
     networks:
       data:
         ipv4_address: ${DB_CONTAINER_IP:?Run scripts/setup_onprem.py first}

@@ -42,6 +42,7 @@ export const ROLE_CAPABILITIES: Record<string, string[]> = {
     "manage_zones",
     "resolve_violations",
     "view_alert_failures",
+    "view_audit",
     "view_live",
     "view_model_identity",
     "view_recording",

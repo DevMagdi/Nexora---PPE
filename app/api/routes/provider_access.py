@@ -12,11 +12,12 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import DbId
 from app.core.auth import get_current_user, require_capability
 from app.db.audit import add_audit_event
 from app.db.models import ApprovalRequest, User, utc_now
@@ -114,7 +115,7 @@ async def list_grants(
 
 @router.delete("/grants/{grant_id}", status_code=204)
 async def revoke_grant(
-    grant_id: int,
+    grant_id: DbId,
     request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("grant_provider_access")),
@@ -139,7 +140,7 @@ async def revoke_grant(
 @router.post("/sessions")
 async def open_session(
     request: Request,
-    grant_id: int,
+    grant_id: int = Query(..., ge=1, le=2_147_483_647),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):

@@ -110,10 +110,36 @@ sudo -u mantik TELEGRAM_BOT_TOKEN=... TELEGRAM_CHAT_ID=... \
 
 ### ٦. قاعدة البيانات
 
+التركيب بيستخدم **دورين** مش دور واحد: `nexora_migrate` بيملك الجداول وبيعمل الترحيل،
+و`nexora_app` بيخدم الطلبات وبيكتب صفوف بس. الكلمتين بيتولدوا في `.env`
+(`NEXORA_MIGRATE_PASSWORD` و`NEXORA_APP_PASSWORD`)، والدور اللي بيخدم مابيقدرش يعدّل
+سجل التدقيق — وده اللي بيخلي السجل مقفول.
+
 ```bash
-sudo -u postgres psql -c "CREATE ROLE nexora LOGIN PASSWORD '<من .env>';"
-sudo -u postgres createdb -O nexora ppe_detection
+sudo -u postgres createdb -E UTF8 -T template0 ppe_detection
+sudo -u postgres psql -d ppe_detection \
+  -v migrate_password="<NEXORA_MIGRATE_PASSWORD من .env>" \
+  -v app_password="<NEXORA_APP_PASSWORD من .env>" \
+  -v dbname=ppe_detection \
+  -f scripts/db_roles.sql
 ```
+
+قاعدة البيانات لازم تكون UTF8: الأسماء العربية بتتخزن في `varchar(n)`، وعلى تجمّع مش UTF8
+الـ`n` بيتحسب بايت فاسم زي `خط التعبئة` ممكن يترفض. البرنامج بيرفض يشتغل على تجمّع مش UTF8
+وبيقول الأمر الصح.
+
+الترتيب مهم: `createdb` الأول، وبعده `db_roles.sql` لأن السكربت هو اللي بيعمل الدورين.
+مالك قاعدة البيانات مش لازم يكون `nexora_migrate`؛ السكربت بيدّي الصلاحيات بنفسه.
+
+الكلمتين اللي في الأمر فوق بتتنسخ من `.env` **من غير** علامات التنصيص اللي حوالين القيمة في
+الملف: لو دخلت بعلاماتها، الدور بيتعمل وكلمة مروره فيها `'` والتطبيق مش هيقدر يتصل.
+
+`scripts/db_roles.sql` آمن لو اتشغّل مرتين. لو الدور موجود بالفعل، السكربت مابيغيّرش كلمة
+مروره: غيّرها بـ`ALTER ROLE nexora_app PASSWORD '...'`.
+
+**تركيب موجود بالفعل** (نسخة قديمة بدور واحد): شغّل
+`sudo -u postgres psql -d ppe_detection -v migrate_password=... -v app_password=... -v dbname=ppe_detection -f scripts/upgrade_to_two_roles.sql`،
+وبعدها ظبّط `DATABASE_URL` و`MIGRATION_DATABASE_URL` في `.env` وأعد التشغيل.
 
 ### ٧. بناء الواجهة — **قبل** التشغيل
 
@@ -308,10 +334,11 @@ sudo docker compose exec app python -m scripts.commission_site --base-url https:
 `docker-compose.yml` (`db:5432`)، فالتطبيق بيبقى بيكتب في ملف جوه الحاوية نفسها، والملف ده
 بيتمسح مع الحاوية لما تتعاد — يعني كل المخالفات اللي اتسجلت بتضيع.
 
-خلّي السطر في `.env` كده (القيم التلاتة موجودة في نفس الملف):
+خلّي السطرين في `.env` كده (القيم الأربعة كلها موجودة في نفس الملف):
 
 ```bash
-DATABASE_URL=postgresql+asyncpg://nexora:<POSTGRES_PASSWORD>@db:5432/ppe_detection
+DATABASE_URL=postgresql+asyncpg://nexora_app:<NEXORA_APP_PASSWORD>@db:5432/ppe_detection
+MIGRATION_DATABASE_URL=postgresql+asyncpg://nexora_migrate:<NEXORA_MIGRATE_PASSWORD>@db:5432/ppe_detection
 ```
 
 أو امسح السطر خالص عشان `docker-compose.yml` يستخدم القيمة الافتراضية بتاعته، وبعدها:

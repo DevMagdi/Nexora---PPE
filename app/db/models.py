@@ -126,6 +126,11 @@ class AuditLog(Base):
     target_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # The site this action happened on, written at append time. ``details`` carried it for
+    # most actions, but a JSON key is not a column: it cannot be indexed or filtered honestly,
+    # and a reader had to trust that every writer remembered the key. NULL means the action was
+    # installation-wide (a platform login) or predates the column.
+    site_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     # The chain: this row's seal, and the seal of the row before it.
     prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     entry_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
@@ -146,6 +151,25 @@ class AuditChainHead(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     last_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     last_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+
+
+class AuditChainCheckpoint(Base):
+    """An anchor outside the trail's own rows.
+
+    The chain proves a row was not edited and that no row in the middle vanished, because each
+    seal covers the one before it. It cannot prove the newest rows are still there: deleting the
+    tail leaves a shorter chain that verifies from its own beginning. A checkpoint records how
+    many sealed rows existed and the last seal; the verifier fails when the table is shorter, or
+    when the seal at that position differs. The serving role may INSERT checkpoints and may not
+    UPDATE or DELETE them, so deleting rows now also requires forging a checkpoint.
+    """
+
+    __tablename__ = "audit_chain_checkpoints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    row_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    last_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
 
 
 class Site(Base):
@@ -337,6 +361,13 @@ class Violation(Base):
     # phone at the far end of a plant may only have the sentence.
     action_taken: Mapped[str | None] = mapped_column(Text, nullable=True)
     closure_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Reopening keeps the closure record instead of erasing it: each reopen appends the
+    # closure it lifted to this list, then the live closure fields are cleared for the next
+    # cycle. The audit row carries the same before/after.
+    reopened_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    reopened_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reopen_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    closure_history: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
 
     camera: Mapped[Camera] = relationship("Camera", back_populates="violations")
     alert_logs: Mapped[list[AlertLog]] = relationship(

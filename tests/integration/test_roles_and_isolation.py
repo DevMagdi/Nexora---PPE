@@ -155,6 +155,9 @@ async def test_admin_cannot_promote_through_api_or_disable_self(test_client, tes
         json={"username": "new-admin", "role": "platform_admin"},
     )
     assert response.status_code == 403
+    # A platform administrator trying to mint another one is stopped by the level rule: the
+    # command-line message belongs to the roles that are CLI-only at every level (a service
+    # account), and saying it here would suggest the CLI is a way around the level.
     assert "cannot create or change" in response.json()["detail"]
     assert (
         await test_client.post(
@@ -261,6 +264,7 @@ async def test_a_contractor_administrator_cannot_create_the_clients_own_roles(
             "role": "contractor_user",
             "site_id": site.id,
             "zone": "A",
+            "access_expires_at": "2027-12-31T00:00:00",
         },
         headers=headers,
     )
@@ -293,7 +297,11 @@ async def test_the_catalogue_says_which_roles_this_actor_may_hand_out(test_clien
         headers=contractor_headers,
     )
     assert refused.status_code == 403, refused.text
-    assert "cannot create or change" in refused.text
+    # The real rule, not the level: no screen can issue this account at any level, so the
+    # message names the command that can instead of sending the operator level-hunting.
+    # A stable marker, not a claim about wording: the refusal names the command that provisions
+    # the account, which is the behaviour that matters.
+    assert "create-user" in refused.text
     # The whole catalogue is still published, so a screen can still name a role it may not hand
     # out - the list it offers is a filter on this answer, not a second list.
     assert "site_admin" in contractor_roles

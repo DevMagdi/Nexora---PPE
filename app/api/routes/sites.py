@@ -5,7 +5,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import apply_portfolio_scope, apply_site_scope
+from app.api.deps import DbId, apply_portfolio_scope, apply_site_scope
 from app.core.auth import get_current_user, require_roles
 from app.db.audit import add_audit_event
 from app.db.models import Camera, Site, User
@@ -50,7 +50,7 @@ async def create_site(
 
 @router.put("/{site_id}", response_model=SiteResponse)
 async def update_site(
-    site_id: int,
+    site_id: DbId,
     body: SiteCreate,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_roles("admin")),
@@ -84,7 +84,7 @@ async def update_site(
 
 @router.delete("/{site_id}", status_code=204)
 async def delete_site(
-    site_id: int,
+    site_id: DbId,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_roles("admin")),
 ):

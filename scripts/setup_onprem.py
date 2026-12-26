@@ -9,7 +9,7 @@ import secrets
 import string
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 ENV_EXAMPLE = ROOT / ".env.example"
@@ -263,6 +263,11 @@ def setup(
         "POSTGRES_USER": "nexora",
         "POSTGRES_DB": "ppe_detection",
         "POSTGRES_PASSWORD": secrets.token_urlsafe(32),
+        # Two roles, not one: the app serves as nexora_app (no UPDATE/DELETE on the audit
+        # tables) and migrations run as nexora_migrate, which owns them. A single-role install
+        # is one where the serving role owns the trail, and the app refuses to start in it.
+        "NEXORA_MIGRATE_PASSWORD": _password(),
+        "NEXORA_APP_PASSWORD": _password(),
         "NEXORA_HOST": host,
     }
     if mode == "compose":
@@ -275,7 +280,11 @@ def setup(
                 # wrote was deleted with the container that wrote it, and a `docker run --rm`
                 # schema check against the image found an empty one.
                 "DATABASE_URL": (
-                    f"postgresql+asyncpg://{values['POSTGRES_USER']}:{{POSTGRES_PASSWORD}}"
+                    f"postgresql+asyncpg://nexora_app:{{NEXORA_APP_PASSWORD}}"
+                    f"@db:5432/{values['POSTGRES_DB']}"
+                ),
+                "MIGRATION_DATABASE_URL": (
+                    f"postgresql+asyncpg://nexora_migrate:{{NEXORA_MIGRATE_PASSWORD}}"
                     f"@db:5432/{values['POSTGRES_DB']}"
                 ),
                 # Caddy has a pinned address; Uvicorn and app trust only this proxy.
@@ -298,8 +307,12 @@ def setup(
             {
                 "TRUSTED_PROXIES": f"{VENV_LOOPBACK}/32",
                 "DATABASE_URL": (
-                    f"postgresql+asyncpg://nexora:{{POSTGRES_PASSWORD}}@{VENV_LOOPBACK}:5432/"
-                    "ppe_detection"
+                    f"postgresql+asyncpg://nexora_app:{{NEXORA_APP_PASSWORD}}"
+                    f"@{VENV_LOOPBACK}:5432/ppe_detection"
+                ),
+                "MIGRATION_DATABASE_URL": (
+                    f"postgresql+asyncpg://nexora_migrate:{{NEXORA_MIGRATE_PASSWORD}}"
+                    f"@{VENV_LOOPBACK}:5432/ppe_detection"
                 ),
                 "PPE_MODEL_PATH": f"{site_root}/Model/ppe.pt",
                 "PPE_MODEL_SHA256": model_sha256 or _recommended_model_sha256(),
@@ -322,9 +335,13 @@ def setup(
     # Both modes write the database URL as a literal, never a placeholder the reader has to
     # resolve: the file is 0600 and the installer's other secrets are already in it.
     if mode in {"compose", "venv"}:
-        values["DATABASE_URL"] = values["DATABASE_URL"].format(
-            POSTGRES_PASSWORD=values["POSTGRES_PASSWORD"]
-        )
+        for key in ("DATABASE_URL", "MIGRATION_DATABASE_URL"):
+            values[key] = values[key].format(
+                POSTGRES_PASSWORD=values["POSTGRES_PASSWORD"],
+                # The generated passwords contain @ # % and friends; a raw one breaks the URL.
+                NEXORA_APP_PASSWORD=quote(values["NEXORA_APP_PASSWORD"], safe=""),
+                NEXORA_MIGRATE_PASSWORD=quote(values["NEXORA_MIGRATE_PASSWORD"], safe=""),
+            )
 
     contents = ENV_EXAMPLE.read_text(encoding="utf-8")
     for key, value in values.items():
@@ -468,13 +485,23 @@ def main() -> int:
     print("Keep the generated backup key and .env backup in separate, access-controlled storage.")
     if args.mode == "venv":
         print(
-            "Single-server install: create the PostgreSQL role and database with the POSTGRES_* "
-            "values in .env, then `python -m alembic upgrade head` (or start the API, which "
-            "migrates on boot) as the service user, and start the API and Caddy units. "
+            "Single-server install: create the database, then the two roles with "
+            "`psql -d <db> -v migrate_password=... -v app_password=... -v dbname=<db> "
+            "-f scripts/db_roles.sql` (passwords are NEXORA_MIGRATE_PASSWORD and "
+            "NEXORA_APP_PASSWORD in .env). Run `python -m alembic upgrade head` as "
+            "nexora_migrate, then start the API and Caddy units; the API serves as nexora_app. "
             "The sequence is docs/INSTALL_KIT_AR.md, path A."
         )
     else:
-        print("Start the stack with: docker compose up --build -d")
+        print(
+            "Start the stack with: docker compose up --build -d. A fresh volume creates the two "
+            "roles from docker/postgres-init/10-nexora-roles.sh before the app starts."
+        )
+        print(
+            "An existing volume does not run that file: add NEXORA_APP_PASSWORD and "
+            "NEXORA_MIGRATE_PASSWORD to .env, run scripts/upgrade_to_two_roles.sql as the "
+            "database owner, then start the stack."
+        )
         print("The sequence is docs/INSTALL_KIT_AR.md, path B.")
     return 0
 

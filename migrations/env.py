@@ -113,7 +113,7 @@ def run_migrations_online() -> None:
         # Direct `alembic upgrade head` runs bypass app.main's wrapper, so hint here too.
         from app.db.driver_hints import database_startup_hint
 
-        raise RuntimeError(database_startup_hint(settings.DATABASE_URL, exc)) from exc
+        raise RuntimeError(database_startup_hint(sync_url, exc)) from exc
     finally:
         if connectable is not None:
             connectable.dispose()

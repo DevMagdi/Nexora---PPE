@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import in_site_scope
+from app.api.deps import DbId, in_site_scope
 from app.core.auth import require_capability
 from app.db.audit import add_audit_event
 from app.db.models import ApprovalRequest, RetentionSetting, User, utc_now
@@ -234,7 +234,7 @@ async def request_shortening(
 
 @router.post("/approvals/{approval_id}/approve")
 async def approve_shortening(
-    approval_id: int,
+    approval_id: DbId,
     request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("approve_dual_control")),

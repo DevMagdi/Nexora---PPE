@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import unquote
 
 import yaml
 from dotenv import dotenv_values
@@ -100,11 +101,16 @@ def test_the_compose_install_runs_on_the_compose_database(tmp_path, monkeypatch)
     assert written.get_backend_name() == "postgresql"
     # Exactly the URL compose resolves when .env does not override it: same role, same
     # password, same host and database the compose service default names.
-    expected = (
-        f"postgresql+asyncpg://{env['POSTGRES_USER']}:{env['POSTGRES_PASSWORD']}"
-        f"@db:5432/{env['POSTGRES_DB']}"
-    )
-    assert written.render_as_string(hide_password=False) == expected
+    # Two roles: the serving URL is nexora_app, and the migrations get their own URL. The
+    # compose database default is the single-role shape an existing .env still resolves to.
+    # The test was stale, not the URL: the installer now writes the serving role, and the
+    # password in the file is percent-encoded because the generated one contains % ( ) # and $.
+    assert written.username == "nexora_app"
+    assert written.password == unquote(env["NEXORA_APP_PASSWORD"])
+    assert written.database == env["POSTGRES_DB"]
+    migrated = make_url(env["MIGRATION_DATABASE_URL"])
+    assert migrated.username == "nexora_migrate"
+    assert migrated.password == unquote(env["NEXORA_MIGRATE_PASSWORD"])
 
     # And Settings agrees when nothing in the environment overrides the file, which is what a
     # site gets.

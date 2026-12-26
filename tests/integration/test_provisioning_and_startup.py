@@ -185,7 +185,7 @@ async def test_bootstrap_only_runs_for_a_completely_empty_user_table(provisionin
 
 
 async def test_real_lifespan_shares_one_detector_and_stops_manager_cleanly(
-    provisioning_db, monkeypatch, tmp_path, local_alert_channel
+    provisioning_db, serving_engine, monkeypatch, tmp_path, local_alert_channel
 ):
     import app.main as main
 
@@ -281,7 +281,7 @@ async def test_real_lifespan_rejects_unified_weights_before_touching_the_databas
 
 
 async def test_real_lifespan_accepts_the_approved_ppe_checkpoint(
-    provisioning_db, monkeypatch, tmp_path, local_alert_channel
+    provisioning_db, serving_engine, monkeypatch, tmp_path, local_alert_channel
 ):
     import app.main as main
 

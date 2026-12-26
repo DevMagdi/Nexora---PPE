@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 # The suite's database is a FILE, not `:memory:`, and the application's own engine is pointed at
 # it before the app is imported. Two reasons, both learned the hard way:
@@ -113,6 +114,173 @@ async def db_session():
     async with cleanup.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
     await cleanup.dispose()
+
+
+@pytest.fixture(scope="session")
+def postgres_url():
+    """A PostgreSQL database for the tests that are about roles, ownership and grants.
+
+    No skip: a suite that silently omits the tests covering the append-only guarantee is a
+    suite that reports green about a property it never checked. The URL comes from
+    TEST_DATABASE_URL when the run has one (CI's service, or `scripts/ci.sh postgres`), and
+    otherwise a temporary cluster is started from the bundled server binaries. When neither is
+    possible the run fails with the reason, here, rather than three tests skipping quietly.
+    """
+    url = os.environ.get("TEST_DATABASE_URL", "")
+    if url.startswith("postgresql"):
+        yield url
+        return
+    try:
+        import pgserver
+    except Exception as exc:  # pragma: no cover - environment dependent
+        pytest.fail(
+            "The ownership and grant tests need PostgreSQL: set TEST_DATABASE_URL or install "
+            f"the bundled server (pgserver). {exc}"
+        )
+    directory = Path(tempfile.mkdtemp(prefix="nexora-pg-"))
+    server = pgserver.get_server(directory)
+    try:
+        yield server.get_uri().replace("postgresql://", "postgresql+asyncpg://", 1)
+    finally:
+        server.cleanup()
+
+
+@pytest.fixture(scope="session")
+def pg_two_roles(postgres_url):
+    """Provision nexora_migrate and nexora_app on the PostgreSQL leg, as a customer has them.
+
+    The leg used to serve as the database's owner, which is the one shape the product refuses
+    to start in. Roles are created over a superuser connection here rather than skipped when
+    they cannot be: a leg that cannot provision them cannot run the product's own startup.
+    """
+    import asyncio
+    import secrets
+    import string
+
+    import asyncpg
+
+    raw = postgres_url.replace("postgresql+asyncpg://", "postgresql://", 1)
+    parts = urlsplit(raw)
+    database = parts.path.lstrip("/")
+
+    def url_for(user: str, password: str) -> str:
+        """Replace the credentials and nothing else.
+
+        Host, port, socket directory (a `?host=/var/run/postgresql` query) and any other
+        parameter are carried through: synthesising 127.0.0.1:5432 here worked only for a TCP
+        server and pointed a Unix-socket install at a port nothing listens on.
+        """
+        host_and_port = parts.netloc.rsplit("@", 1)[-1]
+        return urlunsplit(
+            (
+                "postgresql+asyncpg",
+                f"{user}:{password}@{host_and_port}",
+                parts.path,
+                parts.query,
+                parts.fragment,
+            )
+        )
+
+    def _password() -> str:
+        return "T3st" + "".join(
+            secrets.choice(string.ascii_letters + string.digits) for _ in range(24)
+        )
+
+    app_password, migrate_password = _password(), _password()
+
+    async def provision() -> None:
+        connection = await asyncpg.connect(raw)
+        try:
+            for role, password in (
+                ("nexora_migrate", migrate_password),
+                ("nexora_app", app_password),
+            ):
+                exists = await connection.fetchval(
+                    "SELECT 1 FROM pg_roles WHERE rolname = $1", role
+                )
+                statement = (
+                    f"ALTER ROLE {role} WITH LOGIN PASSWORD '{password}'"
+                    if exists
+                    else f"CREATE ROLE {role} LOGIN PASSWORD '{password}'"
+                )
+                await connection.execute(statement)
+            await connection.execute(
+                f'GRANT CONNECT ON DATABASE "{database}" TO nexora_migrate, nexora_app'
+            )
+            await connection.execute("GRANT USAGE, CREATE ON SCHEMA public TO nexora_migrate")
+            await connection.execute("GRANT USAGE ON SCHEMA public TO nexora_app")
+            # Tables are created by the superuser in this leg, so the defaults must be theirs
+            # for nexora_app to reach rows the tests create after this fixture ran.
+            await connection.execute(
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+                "GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO nexora_app"
+            )
+            await connection.execute(
+                "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+                "GRANT USAGE, SELECT ON SEQUENCES TO nexora_app"
+            )
+        finally:
+            await connection.close()
+
+    asyncio.run(provision())
+    return {
+        "app_url": url_for("nexora_app", app_password),
+        "migrate_url": url_for("nexora_migrate", migrate_password),
+        "raw": raw,
+        "database": database,
+    }
+
+
+@pytest.fixture
+async def serving_engine(pg_two_roles, db_session, monkeypatch):
+    """Point the application's own session factory at nexora_app, with the schema's grants.
+
+    A customer's app runs as the serving role, never the owner. The lifespan tests start the
+    real application, so they get the real shape: no UPDATE or DELETE on the trail, and every
+    other table reachable.
+    """
+    if db_session.get_bind().dialect.name != "postgresql":
+        # SQLite has no roles: the application's own engine is already the right one there.
+        yield None
+        return
+    import asyncpg
+
+    connection = await asyncpg.connect(pg_two_roles["raw"])
+    try:
+        await connection.execute(
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO nexora_app"
+        )
+        await connection.execute(
+            "GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO nexora_app"
+        )
+        await connection.execute("REVOKE UPDATE, DELETE ON audit_logs FROM nexora_app")
+        await connection.execute("REVOKE UPDATE, DELETE ON audit_chain_checkpoints FROM nexora_app")
+    finally:
+        await connection.close()
+
+    import app.db.session as db_session_module
+
+    engine = create_async_engine(pg_two_roles["app_url"], future=True)
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    monkeypatch.setattr(db_session_module, "engine", engine)
+    monkeypatch.setattr(db_session_module, "AsyncSessionLocal", factory)
+    try:
+        yield factory
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+async def pg_session(postgres_url: str):
+    """A session on a real PostgreSQL server, with the schema in place."""
+    engine = create_async_engine(postgres_url, future=True)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with factory() as session:
+        yield session
+    await engine.dispose()
 
 
 @pytest.fixture

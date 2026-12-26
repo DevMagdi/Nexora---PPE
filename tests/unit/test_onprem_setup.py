@@ -46,6 +46,21 @@ def test_setup_writes_literal_secrets_to_a_private_environment_file(tmp_path, mo
     assert values["APP_EDGE_CONTAINER_IP"] == "172.30.100.3"
     assert values["DB_CONTAINER_IP"] == "172.30.101.2"
     assert values["BOOTSTRAP_PASSWORD"] == password
+    # Two roles: the app serves as the non-owner, migrations run as the owner.
+    assert values["DATABASE_URL"].startswith("postgresql+asyncpg://nexora_app:")
+    assert values["MIGRATION_DATABASE_URL"].startswith("postgresql+asyncpg://nexora_migrate:")
+    assert values["NEXORA_APP_PASSWORD"]
+    assert values["NEXORA_MIGRATE_PASSWORD"]
+    # Deterministic metacharacters, then a real round trip: the stub above always produces
+    # "#", "'" and "$", so this cannot pass on a run whose password happens to need no encoding.
+    from urllib.parse import unquote, urlsplit
+
+    app_url = urlsplit(values["DATABASE_URL"])
+    assert app_url.password == "T3st%24%23%27PassExample"
+    assert unquote(app_url.password) == values["NEXORA_APP_PASSWORD"]
+    assert "#" not in values["DATABASE_URL"].split("@")[0]
+    migrate_url = urlsplit(values["MIGRATION_DATABASE_URL"])
+    assert unquote(migrate_url.password) == values["NEXORA_MIGRATE_PASSWORD"]
     assert len(base64.urlsafe_b64decode(values["BACKUP_ENCRYPTION_KEY"] + "==")) == 32
     assert values["ALLOWED_RTSP_PREFIXES"] == "rtsp://192.168.10."
     assert values["ALLOWED_VIDEO_DIR"] == "/var/nexora/videos"

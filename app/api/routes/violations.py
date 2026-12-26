@@ -13,6 +13,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
+    DbId,
     apply_portfolio_scope,
     apply_site_scope,
     apply_zone_scope,
@@ -44,6 +45,7 @@ from app.schemas.violation import (
     ViolationCloseRequest,
     ViolationListResponse,
     ViolationQueueResponse,
+    ViolationReopenRequest,
     ViolationResponse,
 )
 
@@ -281,13 +283,13 @@ def _spreadsheet_safe(value):
 
 @router.get("", response_model=ViolationListResponse)
 async def list_violations(
-    camera_id: int | None = Query(None, gt=0),
-    site_id: int | None = Query(None, gt=0),
+    camera_id: int | None = Query(None, gt=0, le=2_147_483_647),
+    site_id: int | None = Query(None, gt=0, le=2_147_483_647),
     event_status: Literal["all", "open", "resolved"] = Query("all", alias="status"),
     violation_type: str | None = Query(None),
     from_dt: datetime | None = Query(None, alias="from"),
     to_dt: datetime | None = Query(None, alias="to"),
-    page: int = Query(1, ge=1),
+    page: int = Query(1, ge=1, le=1_000_000),
     page_size: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("view_violations")),
@@ -318,7 +320,7 @@ async def list_violations(
 
 @router.get("/queue", response_model=ViolationQueueResponse)
 async def violation_queue(
-    site_id: int | None = Query(None, gt=0),
+    site_id: int | None = Query(None, gt=0, le=2_147_483_647),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("view_violations")),
 ):
@@ -544,8 +546,8 @@ async def _queue_payload(
 @router.get("/export")
 async def export_violations(
     request: Request,
-    camera_id: int | None = Query(None, gt=0),
-    site_id: int | None = Query(None, gt=0),
+    camera_id: int | None = Query(None, gt=0, le=2_147_483_647),
+    site_id: int | None = Query(None, gt=0, le=2_147_483_647),
     event_status: Literal["all", "open", "resolved"] = Query("all", alias="status"),
     violation_type: str | None = Query(None),
     from_dt: datetime | None = Query(None, alias="from"),
@@ -667,8 +669,20 @@ async def export_violations(
     )
 
 
-async def _get_scoped_violation(violation_id: int, db: AsyncSession, user: User) -> Violation:
-    violation = await db.get(Violation, violation_id)
+async def _get_scoped_violation(
+    violation_id: DbId, db: AsyncSession, user: User, *, for_update: bool = False
+) -> Violation:
+    if for_update:
+        # Two supervisors acknowledging at the same instant both read an unacknowledged row
+        # and both wrote. The row lock is the same mechanism the audit chain head uses: the
+        # second request waits, then sees the first one's acknowledgement and is refused.
+        violation = (
+            await db.execute(
+                select(Violation).where(Violation.id == violation_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+    else:
+        violation = await db.get(Violation, violation_id)
     if violation is None:
         raise HTTPException(status_code=404, detail="Violation not found")
     camera = await db.get(Camera, violation.camera_id)
@@ -691,7 +705,7 @@ async def _get_scoped_violation(violation_id: int, db: AsyncSession, user: User)
 
 @router.get("/{violation_id}", response_model=ViolationResponse)
 async def get_violation(
-    violation_id: int,
+    violation_id: DbId,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("view_violations")),
 ):
@@ -703,7 +717,7 @@ async def get_violation(
 
 @router.post("/{violation_id}/acknowledge", response_model=ViolationResponse)
 async def acknowledge_violation(
-    violation_id: int,
+    violation_id: DbId,
     request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("resolve_violations")),
@@ -715,7 +729,7 @@ async def acknowledge_violation(
     the first, because "when it was acknowledged" is a fact about the record, not a latest-write
     field.
     """
-    violation = await _get_scoped_violation(violation_id, db, user)
+    violation = await _get_scoped_violation(violation_id, db, user, for_update=True)
     if violation.resolved_at is not None:
         raise HTTPException(status_code=409, detail="This violation is already closed")
     if not may_close(
@@ -742,6 +756,7 @@ async def acknowledge_violation(
     violation.acknowledged_at = utc_now()
     violation.acknowledged_by = user.id
     violation.owner_user_id = user.id
+    camera = await db.get(Camera, violation.camera_id)
     await add_audit_event(
         db,
         "violation.acknowledged",
@@ -749,6 +764,9 @@ async def acknowledge_violation(
         target_type="violation",
         target_id=violation.id,
         ip_hash=hash_identifier(get_client_ip(request)),
+        # Stamped with the violation's site: a site-scoped reader filters on the column, and
+        # these two events are exactly what that reader most needs to see.
+        site_id=camera.site_id if camera is not None else None,
         details={
             "camera_id": violation.camera_id,
             "before": before,
@@ -774,7 +792,7 @@ def _ownership_refusal(violation: Violation) -> str:
 @router.post("/{violation_id}/close", response_model=ViolationResponse)
 @router.post("/{violation_id}/resolve", response_model=ViolationResponse)
 async def close_violation(
-    violation_id: int,
+    violation_id: DbId,
     payload: ViolationCloseRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
@@ -786,13 +804,9 @@ async def close_violation(
     and an existing integration call it. It is not a way around the rule: both paths require
     the action, and both refuse an account the violation no longer belongs to.
     """
-    violation = await _get_scoped_violation(violation_id, db, user)
-    if violation.resolved_at is not None:
-        # Idempotent on purpose: a retried request, or two supervisors pressing at once, must
-        # not move the moment the incident was closed or rewrite what the first one said.
-        return _to_response(
-            violation, await _names_for(db, [violation]), viewer_role=user.role, viewer_id=user.id
-        )
+    violation = await _get_scoped_violation(violation_id, db, user, for_update=True)
+    # Permission first: a caller with no close right on this row gets the same 403 whether the
+    # row is open or closed, instead of a 409 that confirms a closure they cannot see.
     if not may_close(
         user.role,
         violation.responsible_role,
@@ -800,6 +814,34 @@ async def close_violation(
         user_id=user.id,
     ):
         raise HTTPException(status_code=403, detail=_ownership_refusal(violation))
+    if violation.resolved_at is not None:
+        # A genuine retry - same action, same evidence - gets the stored row: a client that
+        # retried after a dropped response must not see an error for an action that succeeded.
+        # Different words are a different intent, not a retry: answering 200 would tell a
+        # second supervisor their closure was recorded while the first one's stands. Reopening
+        # is the explicit way to replace a closure.
+        same_action = payload.action == violation.action_taken
+        same_evidence = payload.evidence == violation.closure_evidence
+        if same_action and same_evidence:
+            return _to_response(
+                violation,
+                await _names_for(db, [violation]),
+                viewer_role=user.role,
+                viewer_id=user.id,
+            )
+        differed = [
+            name
+            for name, same in (("action", same_action), ("evidence", same_evidence))
+            if not same
+        ]
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "This violation was already closed with a different "
+                + " and ".join(differed)
+                + "; reopen it before closing it again"
+            ),
+        )
 
     before = _lifecycle_state(violation)
     moment = utc_now()
@@ -814,6 +856,7 @@ async def close_violation(
     violation.resolved_at = moment
     violation.action_taken = payload.action
     violation.closure_evidence = payload.evidence
+    camera = await db.get(Camera, violation.camera_id)
     await add_audit_event(
         db,
         "violation.closed",
@@ -821,6 +864,86 @@ async def close_violation(
         target_type="violation",
         target_id=violation.id,
         ip_hash=hash_identifier(get_client_ip(request)),
+        site_id=camera.site_id if camera is not None else None,
+        details={
+            "camera_id": violation.camera_id,
+            "reason": payload.reason,
+            "before": before,
+            "after": _lifecycle_state(violation),
+        },
+    )
+    await db.commit()
+    await db.refresh(violation)
+    return _to_response(
+        violation, await _names_for(db, [violation]), viewer_role=user.role, viewer_id=user.id
+    )
+
+
+@router.post("/{violation_id}/reopen", response_model=ViolationResponse)
+async def reopen_violation(
+    violation_id: DbId,
+    payload: ViolationReopenRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_capability("resolve_violations")),
+):
+    """Return a closed violation to the open queue, keeping the closure it lifted.
+
+    Only an account that could close it may reopen it: reopening is the same authority in the
+    other direction. The closure record is copied into ``closure_history`` before the live
+    closure fields are cleared, so the row can be closed again without erasing who closed it
+    the first time, when, and what they said they did. Each entry also carries the reopen that
+    started that cycle, so a second cycle cannot overwrite the first reopen's reason on the row
+    without leaving it in the history.
+    """
+    violation = await _get_scoped_violation(violation_id, db, user, for_update=True)
+    if violation.resolved_at is None:
+        raise HTTPException(status_code=409, detail="This violation is not closed")
+    if not may_close(
+        user.role,
+        violation.responsible_role,
+        owner_user_id=violation.owner_user_id,
+        user_id=user.id,
+    ):
+        raise HTTPException(status_code=403, detail=_ownership_refusal(violation))
+
+    before = _lifecycle_state(violation)
+    history = list(violation.closure_history or [])
+    history.append(
+        {
+            "resolved_at": _iso(violation.resolved_at),
+            "closed_by": violation.closed_by,
+            "action_taken": violation.action_taken,
+            "closure_evidence": violation.closure_evidence,
+            # The reopen that started this cycle, before the new one overwrites the row.
+            "reopened_at": _iso(violation.reopened_at),
+            "reopened_by": violation.reopened_by,
+            "reopen_reason": violation.reopen_reason,
+        }
+    )
+    violation.closure_history = history
+    violation.reopened_at = utc_now()
+    violation.reopened_by = user.id
+    violation.reopen_reason = payload.reason
+    violation.resolved_at = None
+    violation.closed_by = None
+    violation.action_taken = None
+    violation.closure_evidence = None
+    # Back in the queue, unclaimed: the acknowledgement belonged to the closure cycle that was
+    # just lifted, and a reopened row that still says "acknowledged" is invisible to the open
+    # queue while nobody is working it.
+    violation.acknowledged_at = None
+    violation.acknowledged_by = None
+    violation.owner_user_id = None
+    camera = await db.get(Camera, violation.camera_id)
+    await add_audit_event(
+        db,
+        "violation.reopened",
+        actor_user_id=user.id,
+        target_type="violation",
+        target_id=violation.id,
+        ip_hash=hash_identifier(get_client_ip(request)),
+        site_id=camera.site_id if camera is not None else None,
         details={
             "camera_id": violation.camera_id,
             "reason": payload.reason,

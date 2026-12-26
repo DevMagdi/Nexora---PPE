@@ -91,6 +91,9 @@ async def test_a_contractor_account_without_a_site_is_refused(test_client, db_se
     assert refused.status_code == 422
     assert "confined" in refused.text
 
+    # The acceptance companion: the same account with a site, a zone and an end date is
+    # created. It stays beside the refusal so the refusal is proved against a payload that
+    # otherwise succeeds.
     created = await test_client.post(
         "/api/v1/auth/users",
         json={
@@ -100,11 +103,47 @@ async def test_a_contractor_account_without_a_site_is_refused(test_client, db_se
             # A contractor is zone-confined: without a zone the account sees nothing, so the
             # API refuses it rather than creating a login with an empty queue.
             "zone": "A",
+            # And a contractor account carries an end date; without one the API refuses it,
+            # because nobody will remember to switch it off.
+            "access_expires_at": "2027-12-31T00:00:00",
         },
     )
     assert created.status_code in (200, 201), created.text
     assert created.json()["role"] == "contractor_user"
     assert created.json()["site_id"] == site.id
+
+
+async def test_a_contractor_account_without_an_end_date_is_refused(test_client, db_session) -> None:
+    from app.db.models import Camera, CameraZone, Site
+
+    site = Site(name="مصنع", kind="factory")
+    db_session.add(site)
+    await db_session.commit()
+    await db_session.refresh(site)
+    camera = Camera(
+        name="Gate",
+        source_type="rtsp",
+        source_uri="rtsp://192.168.10.91/live",
+        site_id=site.id,
+        enabled_classes=["helmet"],
+    )
+    db_session.add(camera)
+    await db_session.commit()
+    await db_session.refresh(camera)
+    db_session.add(CameraZone(camera_id=camera.id, name="A", kind="work", polygon=[[0, 0]]))
+    await db_session.commit()
+
+    refused = await test_client.post(
+        "/api/v1/auth/users",
+        json={
+            "username": "contractor2",
+            "role": "contractor_user",
+            "site_id": site.id,
+            "zone": "A",
+        },
+    )
+    assert refused.status_code == 422
+    assert "end date" in refused.text
 
 
 async def test_an_hse_account_reads_reports_but_cannot_create_a_camera(

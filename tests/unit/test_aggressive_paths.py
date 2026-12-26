@@ -11,10 +11,11 @@ import asyncio
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import create_access_token
-from app.db.models import AlertLog, Camera, Site, User, Violation
+from app.db.models import AlertLog, AuditLog, Camera, Site, User, Violation
 from app.reports.shift import shift_window
 from tests.conftest import CSRF_HEADERS, CSRF_TOKEN
 from tests.support import auth_headers
@@ -227,10 +228,28 @@ async def test_resolving_the_same_violation_twice_at_once_resolves_it_once(
         test_client.post(f"/api/v1/violations/{violation.id}/resolve", json=body, headers=headers),
         test_client.post(f"/api/v1/violations/{violation.id}/resolve", json=body, headers=headers),
     )
+    # Both succeed: a second close is a retry, not a conflict. The row lock is what keeps the
+    # pair from writing twice, and the early return happens before any write or audit row.
     assert [response.status_code for response in responses] == [200, 200]
     await db_session.refresh(violation)
     first_resolved_at = violation.resolved_at
     assert first_resolved_at is not None
+
+    # The lock's actual promise, and the assertion that fails without it: one closure, one
+    # audit row. Two unlocked requests both read an open row, both write, and both append.
+    closures = (
+        (
+            await db_session.execute(
+                select(AuditLog).where(
+                    AuditLog.action == "violation.closed",
+                    AuditLog.target_id == str(violation.id),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(closures) == 1
 
     # A retry later does not move the moment the incident was closed.
     again = await test_client.post(
@@ -405,3 +424,80 @@ def select_logs():
     from sqlalchemy import select
 
     return select(AlertLog).where(AlertLog.handler_type == "telegram")
+
+
+async def test_two_closes_at_once_on_postgres_leave_one_closure_row(pg_session, postgres_url):
+    """The row lock's promise, proved where two requests are genuinely parallel.
+
+    SQLite serialises writers by itself and the suite's client shares one session, so the
+    in-process pair above cannot show the difference. On PostgreSQL two sessions both read an
+    open row; without FOR UPDATE both write and both append an audit row.
+    """
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.db.session import get_db
+    from app.main import create_app
+    from tests.conftest import CSRF_HEADERS, CSRF_TOKEN
+
+    # Runs on a real PostgreSQL server whatever the suite's own backend is: the row lock is a
+    # PostgreSQL guarantee, and a skip here would leave it unchecked everywhere.
+    site = await _site(pg_session, "مصنع")
+    camera = await _camera(pg_session, site)
+    violation = Violation(
+        camera_id=camera.id,
+        violation_type="NO-Hardhat",
+        zone="خط التعبئة",
+        confidence=0.9,
+        timestamp=datetime.now(UTC).replace(tzinfo=None) - timedelta(minutes=5),
+    )
+    pg_session.add(violation)
+    await pg_session.commit()
+    await pg_session.refresh(violation)
+    supervisor = await _user(pg_session, "sup9-pg", "site_supervisor", site.id)
+    headers = {**CSRF_HEADERS, **await _headers(pg_session, supervisor)}
+
+    engine = create_async_engine(postgres_url, future=True)
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    app = create_app()
+
+    async def override_db():
+        async with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_db
+    body = {"action": "تم إبلاغ المشرف وارتدى العامل الخوذة"}
+    async with (
+        AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            headers=headers,
+            cookies={"csrf_token": CSRF_TOKEN},
+        ) as one,
+        AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            headers=headers,
+            cookies={"csrf_token": CSRF_TOKEN},
+        ) as two,
+    ):
+        responses = await asyncio.gather(
+            one.post(f"/api/v1/violations/{violation.id}/resolve", json=body),
+            two.post(f"/api/v1/violations/{violation.id}/resolve", json=body),
+        )
+    await engine.dispose()
+
+    assert [response.status_code for response in responses] == [200, 200]
+    closures = (
+        (
+            await pg_session.execute(
+                select(AuditLog).where(
+                    AuditLog.action == "violation.closed",
+                    AuditLog.target_id == str(violation.id),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(closures) == 1

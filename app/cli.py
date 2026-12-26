@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
+import json
 import re
+import secrets
 import sys
 from datetime import UTC, datetime
 
@@ -11,9 +14,9 @@ from sqlalchemy import func, select
 from app.alerts.channels import warn_if_no_channel
 from app.core.auth import hash_password
 from app.core.password_policy import generate_password, validate_password
-from app.core.roles import ROLES, requires_site
+from app.core.roles import ROLES, SERVICE_ACCOUNT, normalise_role, permission_table, requires_site
 from app.db.audit import add_audit_event
-from app.db.models import Site, User
+from app.db.models import ServiceAccountToken, Site, User
 from app.db.session import AsyncSessionLocal
 
 _USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,100}$")
@@ -52,6 +55,27 @@ def _parser() -> argparse.ArgumentParser:
     disable.add_argument("--username", required=True)
 
     commands.add_parser("list-users", help="List usernames, roles, and account status")
+    commands.add_parser(
+        "audit-checkpoint",
+        help="Anchor the verified audit trail's length and last seal",
+    )
+
+    issue = commands.add_parser(
+        "issue-token", help="Mint a token for a service account, shown once"
+    )
+    issue.add_argument("--username", required=True)
+    issue.add_argument("--label", required=True)
+    issue.add_argument(
+        "--capability",
+        action="append",
+        required=True,
+        help="Repeat for each capability the token may use (see the API's /meta/permissions)",
+    )
+    issue.add_argument(
+        "--expires-at",
+        default=None,
+        help="Optional ISO timestamp such as 2027-01-01T00:00:00; omit for no expiry",
+    )
 
     # Demo data for a sales demonstration. Two commands, because a demo that cannot be taken
     # away again is a demo nobody dares to give.
@@ -191,6 +215,61 @@ async def _disable_user(username: str) -> None:
         await db.commit()
 
 
+async def _issue_token(
+    username: str, label: str, capabilities: list[str], expires_at: str | None
+) -> tuple[int, str]:
+    """Mint a service-account token and return it once, with the row id.
+
+    The verification path existed with nothing to create its row. This is that missing half,
+    matching the other provisioning commands: the account must already be a service account,
+    every capability must be one the catalogue publishes, and only the hash is stored.
+    """
+    wanted = sorted(set(capabilities))
+    known = set(permission_table()["capabilities"])
+    unknown = sorted(set(wanted) - known)
+    if unknown:
+        raise ValueError(f"Unknown capability: {', '.join(unknown)}")
+    moment = None
+    if expires_at is not None:
+        try:
+            moment = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+        except ValueError as exc:
+            raise ValueError(f"--expires-at must be an ISO timestamp, got {expires_at!r}") from exc
+        if moment.tzinfo is not None:
+            moment = moment.astimezone(UTC).replace(tzinfo=None)
+    async with AsyncSessionLocal() as db:
+        result = await db.execute(
+            select(User)
+            .where(func.lower(User.username) == username.strip().casefold())
+            .with_for_update()
+        )
+        user = result.scalar_one_or_none()
+        if user is None or normalise_role(user.role) != SERVICE_ACCOUNT:
+            raise ValueError("Service account not found")
+        if not user.is_active:
+            raise ValueError("Service account is disabled")
+        raw = secrets.token_urlsafe(32)
+        row = ServiceAccountToken(
+            user_id=user.id,
+            label=label.strip(),
+            token_hash=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+            capabilities=json.dumps(wanted),
+            expires_at=moment,
+        )
+        db.add(row)
+        await db.flush()
+        await add_audit_event(
+            db,
+            "service_token.issued_from_cli",
+            target_type="user",
+            target_id=user.id,
+            details={"label": row.label, "capabilities": wanted},
+            site_id=user.site_id,
+        )
+        await db.commit()
+        return row.id, raw
+
+
 async def _list_users() -> None:
     async with AsyncSessionLocal() as db:
         result = await db.execute(select(User).order_by(User.id))
@@ -292,6 +371,33 @@ async def _run(args: argparse.Namespace) -> int:
     if args.command == "disable-user":
         await _disable_user(args.username)
         print("User disabled; all prior sessions have been revoked.")
+        return 0
+    if args.command == "audit-checkpoint":
+        """Anchor the trail's length and last seal.
+
+        Exit codes, matching scripts/verify_audit_chain.py: 0 anchored, 2 could not checkpoint.
+        A key that cannot be used is not tampering, and a monitoring check that reads exit 1 as
+        "the trail is broken" must not be told the wrong thing by a missing environment
+        variable. The decision about which key is usable stays where it already lives, in the
+        audit writer; this only makes its failure legible.
+        """
+        from app.db.audit import write_audit_checkpoint
+
+        try:
+            async with AsyncSessionLocal() as db:
+                row = await write_audit_checkpoint(db)
+        except Exception as exc:
+            print(f"could not checkpoint: {exc}", file=sys.stderr)
+            return 2
+        print(f"Audit checkpoint {row.id}: {row.row_count} sealed rows, last seal {row.last_hash}")
+        return 0
+    if args.command == "issue-token":
+        token_id, raw = await _issue_token(
+            args.username, args.label, args.capability, args.expires_at
+        )
+        print(f"Issued service token id: {token_id}")
+        print(f"Token (displayed once): {raw}")
+        print("Only its hash is stored. Deliver it through a private channel.")
         return 0
     if args.command == "seed-demo":
         return await _seed_demo(args.anchor, args.allow_production)

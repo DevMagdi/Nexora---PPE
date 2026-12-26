@@ -52,6 +52,29 @@ def migration_database_url() -> str:
     return settings.MIGRATION_DATABASE_URL or settings.DATABASE_URL
 
 
+async def assert_database_encoding_is_utf8(db) -> None:
+    """Refuse a cluster whose varchar(n) counts bytes.
+
+    Site names, zone names and the demo's Arabic data live in ``varchar(n)`` columns, and on a
+    cluster whose ``server_encoding`` is not UTF8, ``n`` counts bytes: a 200-character Arabic
+    site name does not fit in ``varchar(200)`` there, so the product accepts a name in the API
+    and then rejects or truncates it at the database. That is a product decision made once,
+    here, instead of a test that skips on the clusters where it would fail.
+    """
+    from sqlalchemy import text
+
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    encoding = (await db.execute(text("SHOW server_encoding"))).scalar() or ""
+    if encoding.upper().replace("-", "") != "UTF8":
+        raise RuntimeError(
+            f"This database's server_encoding is {encoding}. Nexora stores Arabic names in "
+            "varchar(n) columns, and on a non-UTF8 cluster n counts bytes, so a valid name is "
+            "rejected or truncated. Create the database with ENCODING 'UTF8' (for example "
+            "`createdb -E UTF8 -T template0 <name>`) and migrate again."
+        )
+
+
 class SqliteInProduction(RuntimeError):
     """A production installation whose database is a file inside its own container."""
 

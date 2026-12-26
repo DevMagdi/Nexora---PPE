@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import apply_site_scope, get_camera_manager, require_visible_camera
+from app.api.deps import DbId, apply_site_scope, get_camera_manager, require_visible_camera
 from app.camera.manager import CameraManager
 from app.core.auth import get_current_user, require_capability
 from app.core.rate_limit import get_client_ip
@@ -58,7 +58,7 @@ async def list_health_events(
 
 @router.get("/cameras/{camera_id}/health")
 async def camera_health(
-    camera_id: int,
+    camera_id: DbId,
     request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -100,7 +100,7 @@ async def camera_health(
 
 @router.post("/cameras/{camera_id}/view/confirm")
 async def confirm_view(
-    camera_id: int,
+    camera_id: DbId,
     request: Request,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("manage_cameras")),
@@ -134,7 +134,7 @@ async def confirm_view(
 
 @router.post("/camera-health/events/{event_id}/acknowledge")
 async def acknowledge_event(
-    event_id: int,
+    event_id: DbId,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("resolve_violations")),
 ):

@@ -44,13 +44,24 @@ def _production(**overrides) -> Settings:
 
 
 def test_staging_now_requires_the_same_explicit_secrets_as_production():
-    with pytest.raises(ValueError, match="staging requires explicitly configured secrets"):
+    # Without JWT_SECRET or AUDIT_CHAIN_KEY the audit-chain check speaks first, because that is
+    # the consequence that matters: the trail would be resealed with a random key per process.
+    with pytest.raises(ValueError, match="audit chain needs a stable key"):
         Settings(
             _env_file=None,
             APP_ENV="staging",
             ALLOWED_RTSP_PREFIXES="rtsp://192.168.10.",
             ALLOWED_VIDEO_DIR="/var/nexora/videos",
         )
+
+    values = {
+        "APP_ENV": "staging",
+        "AUDIT_CHAIN_KEY": "a" * 43,
+        "ALLOWED_RTSP_PREFIXES": "rtsp://192.168.10.",
+        "ALLOWED_VIDEO_DIR": "/var/nexora/videos",
+    }
+    with pytest.raises(ValueError, match="staging requires explicitly configured secrets"):
+        Settings(_env_file=None, **values)
 
 
 def test_staging_starts_with_real_secrets():

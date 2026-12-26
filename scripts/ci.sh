@@ -564,11 +564,85 @@ PY
       exit 1
     fi
 
+    umask 077
+    log "serving: provision the two database roles"
+    if ! command -v psql >/dev/null 2>&1; then
+      err "psql is required: the serving stage runs docker/postgres-init/10-nexora-roles.sh"
+      exit 1
+    fi
+    if ! SERVING_DATABASE_URL="$SERVING_DATABASE_URL" "$PYTHON" >"$run_dir/db_vars" <<'PY'
+import os
+import secrets
+import string
+from urllib.parse import unquote, urlsplit
+
+raw = os.environ["SERVING_DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://", 1)
+parts = urlsplit(raw)
+database = parts.path.lstrip("/")
+host = parts.hostname or "127.0.0.1"
+port = parts.port or 5432
+
+
+def _password() -> str:
+    return "Qz7" + "".join(
+        secrets.choice(string.ascii_letters + string.digits) for _ in range(29)
+    )
+
+
+app_password = _password()
+migrate_password = _password()
+values = {
+    "PGHOST": host,
+    "PGPORT": str(port),
+    "PGUSER": unquote(parts.username or ""),
+    "PGDATABASE": database,
+    "POSTGRES_USER": unquote(parts.username or ""),
+    "POSTGRES_DB": database,
+    "NEXORA_APP_PASSWORD": app_password,
+    "NEXORA_MIGRATE_PASSWORD": migrate_password,
+    "APP_URL": f"postgresql+asyncpg://nexora_app:{app_password}@{host}:{port}/{database}",
+    "MIGRATE_URL": f"postgresql+asyncpg://nexora_migrate:{migrate_password}@{host}:{port}/{database}",
+}
+if parts.password:
+    values["PGPASSWORD"] = unquote(parts.password)
+for key, value in values.items():
+    print(f"{key}='{value}'")
+PY
+    then
+      err "the serving database roles could not be provisioned"
+      exit 1
+    fi
+    # Exported, because the init script reads its connection and its passwords from the
+    # environment the way the postgres image hands them to it.
+    set -a
+    # shellcheck disable=SC1091
+    . "$run_dir/db_vars"
+    set +a
+    # The file a compose install runs on a fresh volume, not a second copy of it: CI and the
+    # customer execute the same SQL, including the REVOKE this stage used to skip.
+    if ! sh docker/postgres-init/10-nexora-roles.sh; then
+      err "the serving database roles could not be provisioned"
+      exit 1
+    fi
+    # The init script skips a role that already exists, so a reused CI cluster keeps its old
+    # password and the URLs below would not connect: set both here, on every run.
+    if ! psql -v ON_ERROR_STOP=1 \
+        -c "ALTER ROLE nexora_app WITH LOGIN PASSWORD '$NEXORA_APP_PASSWORD'" \
+        -c "ALTER ROLE nexora_migrate WITH LOGIN PASSWORD '$NEXORA_MIGRATE_PASSWORD'" \
+        >/dev/null; then
+      err "the serving database role passwords could not be set"
+      exit 1
+    fi
+    serving_app_url="$APP_URL"
+    serving_migrate_url="$MIGRATE_URL"
+
     log "serving: build the CI checkpoint stub (no approved weights are used)"
     "$PYTHON" tests/serving/build_stub_onnx.py --output "$run_dir/ppe_ci_stub.onnx" || exit 1
 
     log "serving: write the installation environment (APP_ENV=prod)"
-    if ! SERVING_PORT="$port" SERVING_WEBHOOK_PORT="$sink_port" "$PYTHON" - >"$run_dir/env" <<'PY'
+    if ! SERVING_PORT="$port" SERVING_WEBHOOK_PORT="$sink_port" \
+      SERVING_APP_URL="$serving_app_url" SERVING_MIGRATE_URL="$serving_migrate_url" \
+      "$PYTHON" - >"$run_dir/env" <<'PY'
 import os
 import secrets
 import string
@@ -589,7 +663,10 @@ values = {
     "APP_ENV": "prod",
     "LOG_LEVEL": "INFO",
     "DB_SQL_ECHO": "false",
-    "DATABASE_URL": os.environ["SERVING_DATABASE_URL"],
+    # The app serves as the non-owner role; migrations run as the role that owns the schema,
+    # so the audit table is append-only for the process that serves requests.
+    "DATABASE_URL": os.environ["SERVING_APP_URL"],
+    "MIGRATION_DATABASE_URL": os.environ["SERVING_MIGRATE_URL"],
     # The browser talks to this process directly over TLS, so the only trusted origin is its
     # own. Production refuses a wildcard, an http origin, and any request that arrives without
     # HTTPS, which is why the stage terminates TLS in the app rather than in front of it.
