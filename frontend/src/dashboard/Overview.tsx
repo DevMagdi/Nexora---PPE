@@ -30,6 +30,7 @@ import { ReadUnavailableCard } from "@/components/ReadUnavailable"
 import { CannotAlertSummary } from "@/cameras/CannotAlertNotice"
 import { camerasWithNoPpeAlert } from "@/cameras/alerting"
 import HeadStatePanel from "@/dashboard/HeadStatePanel"
+import { degradedScope } from "@/dashboard/degradedScope"
 import EventTable from "@/violations/EventTable"
 import {
   CHART_COLORS,
@@ -576,7 +577,9 @@ function DegradedOverview({
         retry={retry}
         retryInFlight={statsRetryInFlight}
         databaseDown={databaseDown}
-        scope="الأرقام أدناه تُقرأ من سجل المخالفات وقائمة المواقع مباشرة، وهي أرقام حقيقية. ما يحتاج قراءة الجدول غير المتاح مكتوب عليه ذلك."
+        // Composed from the reads this screen actually lost, not written here: the line used to
+        // promise the violation log whatever state it was in.
+        scope={degradedScope({ violations: eventsFailure, sites: sitesFailure })}
         extra={`نطاق العرض المحدد (${range === "24h" ? "24 ساعة" : "7 أيام"}) لا يُطبَّق على أرقام السجل هنا، لأنها تُقرأ بلا نطاق.`}
       />
       <CannotAlertSummary
