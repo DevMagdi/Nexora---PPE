@@ -3,8 +3,8 @@
 
     python scripts/verify_audit_chain.py
 
-Exits 0 when the trail is intact, 1 when it is not, and prints the row id and the reason so
-the answer is something to act on rather than "the trail is wrong".
+Exits 0 when the trail verifies, 1 when it is broken, and 2 when verification could not run.
+A broken chain and a verifier that could not inspect the chain are different outcomes.
 """
 
 from __future__ import annotations
@@ -24,8 +24,12 @@ from app.db.session import AsyncSessionLocal
 
 
 async def main() -> int:
-    async with AsyncSessionLocal() as session:
-        ok, bad_id, reason, unsealed = await verify_audit_chain(session)
+    try:
+        async with AsyncSessionLocal() as session:
+            ok, bad_id, reason, unsealed = await verify_audit_chain(session)
+    except Exception as exc:
+        print(f"could not verify: {exc}", file=sys.stderr)
+        return 2
     if ok:
         # A legacy prefix is not a failure. Rows written before the chain existed cannot carry
         # a seal, and every removed seal now comes back as ok=False, so ok with unsealed>0 can

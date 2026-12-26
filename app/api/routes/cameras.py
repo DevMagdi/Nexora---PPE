@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -40,6 +43,7 @@ from app.core.rate_limit import get_client_ip
 from app.core.zone_windows import ALWAYS, HOURS, describe, format_clock, window_from_row
 from app.core.zones import WORK_ZONE, Zone, normalize_polygon, zone_conflicts
 from app.db.audit import add_audit_event, hash_identifier
+from app.db.availability import database_refused_statement
 from app.db.models import Camera, CameraZone, Site, User
 from app.db.secret_box import credentials_are_bound, decrypt_credentials, encrypt_credentials
 from app.db.session import get_db
@@ -364,6 +368,18 @@ async def _audit(
     )
 
 
+def _refused_statement_target(exc: DBAPIError) -> str | None:
+    """The table the refused statement was reading, when the driver kept the statement.
+
+    "A privilege is missing" with no object sends an operator to read the grant list by hand.
+    The statement is in the error the driver raised, so the name of the thing that was refused
+    is available - and when it is not, saying nothing is better than naming the wrong one.
+    """
+    statement = " ".join(str(getattr(exc, "statement", "") or "").split())
+    match = re.search(r"\bFROM\s+([A-Za-z_][A-Za-z0-9_]*)", statement, re.IGNORECASE)
+    return match.group(1) if match else None
+
+
 @router.get("", response_model=list[CameraResponse])
 async def list_cameras(
     request: Request,
@@ -376,11 +392,36 @@ async def list_cameras(
     # a work zone drawn, and asking that per camera would be a query per camera, while touching
     # the relationship lazily inside a sync response builder is how MissingGreenlet happens.
     q = q.options(selectinload(Camera.zones))
-    result = await db.execute(q)
-    cameras = result.scalars().all()
+    try:
+        result = await db.execute(q)
+        cameras = result.scalars().all()
+        counts = await zone_gate_counts(db, [cam.id for cam in cameras])
+    except DBAPIError as exc:
+        if not database_refused_statement(exc):
+            raise
+        target = _refused_statement_target(exc)
+        # The database is up and answering; it refused this statement because the role the API
+        # runs as has no grant on cameras. Readiness already reports the camera list as
+        # unavailable in that state, so the console gets the same answer instead of a 500: a
+        # state with a reason. 503 rather than 403 because the caller's credential is not the
+        # problem - 403 would send a site administrator to check their own permissions - and
+        # the grant can be restored without a restart, which is what Retry-After says.
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": (
+                    "The camera list cannot be read: the database role this API runs as lacks "
+                    "a privilege the query needs"
+                    + (f" on {target}" if target else "")
+                    + ". Nothing was changed; this clears when the grant is restored."
+                ),
+                "cameras": "unavailable",
+                "reason": "permission_denied",
+            },
+            headers={"Retry-After": "5"},
+        )
     manager: CameraManager = get_camera_manager(request)
     detector = getattr(request.app.state, "detector", None)
-    counts = await zone_gate_counts(db, [cam.id for cam in cameras])
     responses = []
     for cam in cameras:
         response = _to_response(cam, manager, detector)

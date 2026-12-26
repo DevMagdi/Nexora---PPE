@@ -21,6 +21,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from app.core.config import settings
+from app.core.logging import get_logger
 
 # v1 bound the blob to nothing but a format marker, so a credential value copied from one
 # camera row to another still opened. v2 puts the camera's id in the associated data, and
@@ -29,6 +30,7 @@ MAGIC = b"NXCAM1"
 BOUND_MAGIC = b"NXCAM2"
 # A second magic for values that are not camera credentials (the TOTP seed). Distinct
 # so a seed blob cannot be passed off as a credential blob or the reverse.
+logger = get_logger(__name__)
 SEED_MAGIC = b"NXSEED1"
 NONCE_SIZE = 12
 TAG_SIZE = 16
@@ -87,6 +89,33 @@ def _key() -> bytes:
     if len(key) != 32:
         raise CredentialError("CAMERA_CREDENTIAL_KEY must decode to exactly 32 bytes")
     return key
+
+
+def ensure_secret_encryption_key() -> None:
+    """Say what is missing when the key that protects stored secrets is not set.
+
+    The TOTP seed an administrator enrols at first sign-in is stored in the same box as the
+    camera credentials, so a missing key is not a camera problem: the first sign-in of a new
+    install fails while enrolling, with a traceback in a place nobody looks. Outside
+    development that is a refusal, exactly like the other explicitly configured secrets; in
+    development it is a warning, because a trial install has to come up and the JWT secret is
+    already handled that way - the difference is that this one is discovered at the login form
+    rather than at the next restart.
+    """
+    try:
+        _key()
+        return
+    except CredentialError as exc:
+        message = (
+            "CAMERA_CREDENTIAL_KEY is not set. It encrypts the camera credentials held in the "
+            "database and the TOTP seed an administrator enrols at first sign-in, so the first "
+            "sign-in of a new install will fail until it is. Generate one and set it in .env: "
+            'python -c "import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())" '
+            "- and keep it: a new key cannot read values written with the old one."
+        )
+        if settings.APP_ENV != "dev":
+            raise RuntimeError(message) from exc
+        logger.warning(message)
 
 
 def _camera_aad(camera_id: int | str) -> bytes:

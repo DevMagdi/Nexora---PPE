@@ -48,6 +48,12 @@ class ViolationResponse(BaseModel):
     action_taken: str | None = None
     closure_evidence: str | None = None
 
+    # How many alerts the repeat rules held back for this record: the violation fired and
+    # nobody was told. Zero is a measured zero; None means this response did not measure it
+    # (the list and the detail read always do), so a screen can tell "none held back" from
+    # "not asked".
+    suppressed_alerts: int | None = None
+
     model_config = {"from_attributes": True}
 
 

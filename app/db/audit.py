@@ -54,10 +54,28 @@ def _entry_hash(
         default=str,
     )
     return hmac.new(
-        (settings.AUDIT_CHAIN_KEY or settings.JWT_SECRET).encode("utf-8"),
-        payload.encode("utf-8"),
-        hashlib.sha256,
+        _chain_key().encode("utf-8"), payload.encode("utf-8"), hashlib.sha256
     ).hexdigest()
+
+
+def _chain_key() -> str:
+    """The key the trail is sealed with, and never a borrowed one outside dev.
+
+    The configuration refuses to start outside dev without AUDIT_CHAIN_KEY, and this is the
+    same rule where the key is actually used: a function that still falls back to JWT_SECRET is
+    a guard with a hole in it, because the fallback is the rotation trap - rotate the session
+    secret and every stored row stops verifying. In dev the fallback stays, because there is no
+    deployment to protect and a trial install has to come up.
+    """
+    if settings.AUDIT_CHAIN_KEY:
+        return settings.AUDIT_CHAIN_KEY
+    if settings.APP_ENV == "dev":
+        return settings.JWT_SECRET
+    raise RuntimeError(
+        "AUDIT_CHAIN_KEY is not set, and this installation is not in dev: the audit chain "
+        "cannot be sealed with JWT_SECRET, because rotating that secret would make every "
+        "stored row fail verification. Set AUDIT_CHAIN_KEY and keep it."
+    )
 
 
 async def add_audit_event(
@@ -266,8 +284,8 @@ async def verify_audit_chain(
                     False,
                     row.id,
                     "the first sealed row does not match its seal; the chain key may have "
-                    "changed since it was written (check AUDIT_CHAIN_KEY, or JWT_SECRET when "
-                    "that is the fallback) before assuming the row was edited",
+                    "changed since it was written (check AUDIT_CHAIN_KEY) before assuming the row "
+                    "was edited",
                     unsealed,
                 )
             return False, row.id, "the row's contents do not match its seal", unsealed

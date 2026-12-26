@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -8,9 +9,11 @@ from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from jwt.exceptions import PyJWTError
 from passlib.context import CryptContext
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import jwt_secret_issues, settings
+from app.db.availability import DatabaseNotAnswering
 from app.db.models import User
 from app.db.session import get_db
 
@@ -287,24 +290,92 @@ async def _check_session(
         session.last_seen_at = now
 
 
+PROBE_TIMEOUT_SECONDS = 2.0
+
+
+def _pool_has_no_free_connection(db: AsyncSession) -> bool:
+    """Whether this session's pool really has nothing to hand out.
+
+    The one fact that separates a busy pool from a cold first connection. Both stall, and only
+    one of them is saturation, so the answer decides which word the client is given.
+    """
+    try:
+        pool = db.bind.pool
+        # Nothing idle, and at least a full pool's worth checked out: that is a pool with
+        # nothing to hand out. Comparing checked-out against size plus overflow instead
+        # answers "are there at most max_overflow idle connections", which is not the fact.
+        return pool.checkedin() == 0 and pool.checkedout() >= pool.size()
+    except Exception:  # noqa: BLE001 - an unknown pool is not evidence of saturation
+        return False
+
+
+async def _database_failure(db: AsyncSession) -> BaseException | None:
+    """The database's own failure if it cannot answer a trivial query, or None if it can.
+
+    Called only where authentication is about to answer 401. A 401 says the credential was
+    judged and found bad; a request that never reached the database judged nothing, and the
+    difference matters during an outage, when every user is told their session expired and
+    goes off to reset a password that was never the problem. One extra round trip on the
+    failure path is cheap; a plant full of supervisors locked out of a working site is not.
+
+    Both steps are bounded, and they are separate because they mean different things: no
+    connection in time is a busy pool, no answer in time is a database that is not answering.
+    Neither is a claim that the database is down when the process only knows it was slow, and
+    both are answered as 503 by the outage handler - which is why a timeout is returned as a
+    database exception here: an asyncio timeout carries asyncio frames and no database frame,
+    so the classifier would not recognise it and it would escape as a 500.
+    """
+    import sqlalchemy.exc as sqlalchemy_errors
+
+    try:
+        async with asyncio.timeout(PROBE_TIMEOUT_SECONDS):
+            await db.connection()
+    except TimeoutError:
+        if _pool_has_no_free_connection(db):
+            return sqlalchemy_errors.TimeoutError(
+                "authentication probe could not acquire a connection", None, Exception()
+            )
+        return DatabaseNotAnswering("authentication probe could not acquire a connection in time")
+    try:
+        async with asyncio.timeout(PROBE_TIMEOUT_SECONDS):
+            await db.execute(text("SELECT 1"))
+    except TimeoutError:
+        return DatabaseNotAnswering("authentication probe did not get an answer in time")
+    except Exception as exc:  # noqa: BLE001 - classified by the outage handler, not here
+        return exc
+    return None
+
+
 async def get_authenticated_user(
     request: Request,
     bearer_token: str | None = Depends(oauth2_scheme_optional),
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """Authenticate a browser session cookie or an explicitly supplied bearer token."""
-    if bearer_token and not bearer_token.startswith("eyJ"):
-        # Not a JWT: a service account's token, looked up by hash, carrying its own
-        # capabilities. It is accepted here and nowhere else in the session path.
-        principal = await _load_service_token(db, bearer_token)
-        if principal is None:
-            raise _unauthorized()
-        user, capabilities = principal
-        request.state.service_capabilities = capabilities
-        request.state.service_token = True
-        return user
-    token = bearer_token or request.cookies.get(access_cookie_name(), "")
-    return await _load_user_from_token(token, expected_type="access", db=db)
+    try:
+        if bearer_token and not bearer_token.startswith("eyJ"):
+            # Not a JWT: a service account's token, looked up by hash, carrying its own
+            # capabilities. It is accepted here and nowhere else in the session path.
+            principal = await _load_service_token(db, bearer_token)
+            if principal is None:
+                raise _unauthorized()
+            user, capabilities = principal
+            request.state.service_capabilities = capabilities
+            request.state.service_token = True
+            return user
+        token = bearer_token or request.cookies.get(access_cookie_name(), "")
+        return await _load_user_from_token(token, expected_type="access", db=db)
+    except HTTPException as refusal:
+        if refusal.status_code != status.HTTP_401_UNAUTHORIZED:
+            raise
+        # The credential is about to be called bad. Before that reaches the caller, check the
+        # database can answer at all: when it cannot, the honest answer is the outage one the
+        # rest of the API already gives, and the failure is raised so that one handler shapes
+        # it rather than a second copy of the body living here.
+        failure = await _database_failure(db)
+        if failure is not None:
+            raise failure from refusal
+        raise
 
 
 async def get_current_user(

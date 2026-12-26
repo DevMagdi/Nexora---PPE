@@ -103,6 +103,10 @@ class HealthTracker:
 
         self._lost = False
         self._lost_at: float | None = None
+        # A frame too large to hold: (width, height, max_pixels) while it is the last thing
+        # the camera delivered, and the size already announced, so one flood is one event.
+        self.oversized: tuple[int, int, int] | None = None
+        self._oversized_reported: tuple[int, int] | None = None
         self._low_resolution_reported: tuple[int, int] | None = None
         self._drift_reported = False
 
@@ -110,25 +114,33 @@ class HealthTracker:
     # Observations
     # ------------------------------------------------------------------
 
+    def _resume(self, now: float) -> list[HealthEvent]:
+        """Close an open outage, if there is one, and say how long it lasted."""
+        if not self._lost:
+            return []
+        outage = now - (self._lost_at or now)
+        self._lost = False
+        self._lost_at = None
+        return [
+            HealthEvent(
+                kind="stream_restored",
+                severity=SEVERITY_INFO,
+                message=f"عاد بث الكاميرا بعد انقطاع {format_duration(outage)}.",
+                details={"outage_seconds": round(outage, 1)},
+            )
+        ]
+
     def note_frame(self, now: float, width: int, height: int) -> list[HealthEvent]:
         events: list[HealthEvent] = []
         self.frame_at = now
         self.frame_wall_at = datetime.now(UTC).timestamp()
         self.stopped = False
         self.completed = False
-        if self._lost:
-            outage = now - (self._lost_at or now)
-            self._lost = False
-            self._lost_at = None
-            events.append(
-                HealthEvent(
-                    kind="stream_restored",
-                    severity=SEVERITY_INFO,
-                    message=f"عاد بث الكاميرا بعد انقطاع {format_duration(outage)}.",
-                    details={"outage_seconds": round(outage, 1)},
-                )
-            )
+        events.extend(self._resume(now))
         self.width, self.height = int(width), int(height)
+        # A usable frame clears the oversized state: the site fixed the profile.
+        self.oversized = None
+        self._oversized_reported = None
         if self.width < self.min_width or self.height < self.min_height:
             if self._low_resolution_reported != (self.width, self.height):
                 self._low_resolution_reported = (self.width, self.height)
@@ -147,6 +159,49 @@ class HealthTracker:
                 )
         else:
             self._low_resolution_reported = None
+        return events
+
+    def note_oversized_frame(
+        self, now: float, width: int, height: int, max_pixels: int
+    ) -> list[HealthEvent]:
+        """A frame arrived that is too large to hold, so it was refused, not analysed.
+
+        The stream is alive - the camera is delivering - so this is not silence and must not
+        read as one, but the consequence is the same as silence: no violation is counted on
+        this camera while every frame is refused, so the event is critical, exactly like an
+        interrupted stream. It is a configuration the site can fix, and the card says so
+        instead of showing a calm camera whose frames are all being thrown away.
+        """
+        events = self._resume(now)
+        self.frame_at = now
+        self.frame_wall_at = datetime.now(UTC).timestamp()
+        self.stopped = False
+        self.completed = False
+        self.width, self.height = int(width), int(height)
+        self.oversized = (self.width, self.height, int(max_pixels))
+        if self._oversized_reported == (self.width, self.height):
+            return events
+        self._oversized_reported = (self.width, self.height)
+        megapixels = self.width * self.height / 1_000_000
+        limit = int(max_pixels) / 1_000_000
+        events.append(
+            HealthEvent(
+                kind="frame_too_large",
+                severity=SEVERITY_CRITICAL,
+                message=(
+                    f"الإطار الواصل من الكاميرا {self.width}×{self.height} "
+                    f"({megapixels:.1f} ميجابكسل) أكبر من الحد {limit:.1f} ميجابكسل، "
+                    "فرُفض ولم يُحلَّل. اضبط دقة البث على البث الرئيسي أو خفّضها؛ "
+                    "وفي هذه الأثناء لا تُحتسب مخالفات على هذه الكاميرا."
+                ),
+                details={
+                    "width": self.width,
+                    "height": self.height,
+                    "pixels": self.width * self.height,
+                    "max_pixels": int(max_pixels),
+                },
+            )
+        )
         return events
 
     def check(self, now: float) -> list[HealthEvent]:
@@ -169,6 +224,35 @@ class HealthTracker:
                 )
             ]
         return []
+
+    def note_interruption(self, now: float, reason: str | None = None) -> list[HealthEvent]:
+        """The source stopped delivering, said the moment the reader finds out.
+
+        The watchdog only speaks once the silence has gone stale, so a stream that broke and
+        came back inside that window - a dropped DVR connection, a switch reboot, a camera
+        that reconnects in seconds - left nothing at all in the health history: a site
+        reviewing afterwards saw a camera that had always been fine. The read loop knows
+        first, so the interruption is recorded there, once per outage, and the first frame
+        that arrives closes it with ``stream_restored`` and the length of the gap.
+
+        Marking the outage here is also what keeps the two from doubling up: the watchdog
+        reads the same flag and stays quiet for a silence this already announced.
+        """
+        if self.stopped or self.completed or self._lost:
+            return []
+        self._lost = True
+        self._lost_at = self.frame_at if self.frame_at is not None else now
+        return [
+            HealthEvent(
+                kind="stream_interrupted",
+                severity=SEVERITY_CRITICAL,
+                message=(
+                    "انقطع استقبال الفيديو من الكاميرا؛ تجري محاولة إعادة الاتصال. "
+                    "المخالفات في هذه المنطقة لا تُرصد الآن."
+                ),
+                details={"reason": (reason or "")[:200]},
+            )
+        ]
 
     def note_completed(self) -> list[HealthEvent]:
         """The clip that was uploaded finished, and every frame in it was analysed.
@@ -336,7 +420,12 @@ class HealthTracker:
             return DEGRADED
         if self.is_blind(now):
             return BLIND
-        if self.blind_to_persons or self.view_changed or self._low_resolution_reported is not None:
+        if (
+            self.oversized is not None
+            or self.blind_to_persons
+            or self.view_changed
+            or self._low_resolution_reported is not None
+        ):
             return DEGRADED
         if self.drift is not None and abs(self.drift) >= self.drift_warn_seconds:
             return DEGRADED
@@ -368,6 +457,12 @@ class HealthTracker:
         if self._low_resolution_reported is not None:
             found.append(
                 f"دقة الفيديو {self.width}×{self.height} أقل من المطلوب؛ استخدم البث الرئيسي."
+            )
+        if self.oversized is not None:
+            width, height, max_pixels = self.oversized
+            found.append(
+                f"الإطار الواصل {width}×{height} أكبر من الحد "
+                f"{int(max_pixels) / 1_000_000:.1f} ميجابكسل؛ رُفض ولم يُحلَّل."
             )
         if self.drift is not None and abs(self.drift) >= self.drift_warn_seconds:
             found.append(f"{format_drift(self.drift)}؛ اضبط ساعة الـDVR.")

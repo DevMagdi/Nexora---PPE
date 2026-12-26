@@ -15,6 +15,7 @@ def _production_values() -> dict[str, str]:
         "BOOTSTRAP_PASSWORD": "StrongPass!2026-FirstRun",
         "BACKUP_ENCRYPTION_KEY": secrets.token_urlsafe(32),
         "CAMERA_CREDENTIAL_KEY": secrets.token_urlsafe(32),
+        "AUDIT_CHAIN_KEY": secrets.token_urlsafe(32),
         "CORS_ORIGINS": "https://nexora.example",
         "ALLOWED_HOSTS": "nexora.example",
         "ALLOWED_RTSP_PREFIXES": "rtsp://192.168.10.,rtsp://10.10.0.",
@@ -56,13 +57,19 @@ def test_production_rejects_unsafe_settings(key: str, value: str, message: str):
         Settings(_env_file=None, **values)
 
 
-def test_production_requires_explicit_secrets():
-    # JWT_SECRET is also the chain key's fallback, so its absence is reported by the audit-chain
-    # check first - with the consequence that matters. The other secrets keep their own message.
+def test_production_names_every_missing_secret_in_one_message():
+    """One refusal, every missing name, and the chain key's consequence inside it."""
     values = _production_values()
+    values.pop("AUDIT_CHAIN_KEY")
     values.pop("JWT_SECRET")
-    with pytest.raises(ValidationError, match="audit chain needs a stable key"):
+    with pytest.raises(ValidationError) as raised:
         Settings(_env_file=None, **values)
+
+    message = str(raised.value)
+    assert "requires explicitly configured secrets" in message
+    assert "JWT_SECRET" in message and "AUDIT_CHAIN_KEY" in message
+    # The chain key is not just another name: the message says what breaks, and when.
+    assert "rotation" in message and "fail verification" in message
 
     values = _production_values()
     values.pop("BOOTSTRAP_PASSWORD")
@@ -199,16 +206,18 @@ def test_the_startup_runs_the_refusal_before_it_touches_the_database():
 
 
 def test_production_refuses_a_per_process_audit_chain_key():
-    """Without AUDIT_CHAIN_KEY or an explicit JWT_SECRET the chain key is random per process.
+    """Without AUDIT_CHAIN_KEY the chain key is random per process, or borrowed from JWT.
 
     Every restart would reseal with a new key and the previous process's trail would fail
     verification at its first sealed row - the false alarm the verifier now describes, and this
     is the check that stops a deployment from reaching it.
     """
     values = _production_values()
-    del values["JWT_SECRET"]
-    with pytest.raises(ValidationError, match="audit chain needs a stable key"):
+    del values["AUDIT_CHAIN_KEY"]
+    with pytest.raises(ValidationError) as raised:
         Settings(_env_file=None, **values)
+    assert "AUDIT_CHAIN_KEY" in str(raised.value)
+    assert "restart" in str(raised.value) or "rotation" in str(raised.value)
 
 
 def test_production_accepts_an_explicit_audit_chain_key():
@@ -221,3 +230,18 @@ def test_production_accepts_an_explicit_audit_chain_key():
 def test_development_keeps_the_ephemeral_chain_key():
     settings = Settings(_env_file=None, APP_ENV="dev")
     assert settings.AUDIT_CHAIN_KEY == ""
+
+
+def test_production_refuses_a_chain_key_borrowed_from_the_jwt_secret():
+    """JWT_SECRET set and AUDIT_CHAIN_KEY unset is the rotation trap, and it is refused.
+
+    The trail would be keyed to the session secret, so the day that secret is rotated every
+    stored row stops verifying - with no warning at the rotation and no way afterwards to tell
+    a broken chain from a tampered one.
+    """
+    values = _production_values()
+    values.pop("AUDIT_CHAIN_KEY", None)
+    with pytest.raises(ValidationError) as raised:
+        Settings(_env_file=None, **values)
+    assert "AUDIT_CHAIN_KEY" in str(raised.value)
+    assert "rotation" in str(raised.value)

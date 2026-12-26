@@ -218,6 +218,10 @@ class Settings(BaseSettings):
 
     # Camera loop timing
     FRAME_READ_RETRY_DELAY_SECONDS: float = 0.05
+    # How often the shared model's counters are written down. They live in the database so a
+    # killed process cannot erase them; this is how much counting a hard kill can still cost,
+    # so it is short enough to be a rounding error and long enough not to be a write per frame.
+    INFERENCE_COUNTER_FLUSH_SECONDS: float = Field(default=5.0, gt=0, le=600)
     STREAM_FPS_DELAY_SECONDS: float = 0.04
     # Best-effort OpenCV queue depth for live RTSP sources; 1 favors freshness.
     RTSP_OPEN_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0, le=60)
@@ -293,6 +297,13 @@ class Settings(BaseSettings):
     # Camera health. A camera that goes blind must say so instead of leaving a calm
     # dashboard behind, so the manager checks every camera on this cadence.
     CAMERA_HEALTH_INTERVAL_SECONDS: float = Field(default=15.0, gt=0, le=300)
+    # How often a manager that could not read its camera list at startup tries again. A box
+    # that reboots before the database is ready used to come up watching nothing and stay that
+    # way until somebody restarted the service; this retry is the difference between a plant
+    # that recovers by itself and one that reads as empty on the console until an engineer
+    # notices. Fifteen seconds is short enough to be invisible and long enough that a database
+    # outage does not become a query a second.
+    CAMERA_RELOAD_INTERVAL_SECONDS: float = Field(default=15.0, gt=0, le=300)
     # There is deliberately one staleness threshold, not two. Health used to keep its own
     # fixed one (CAMERA_HEALTH_STALE_SECONDS=20s) while the running check followed each
     # camera's own cadence, so the two disagreed in both directions: a 5-20 second window
@@ -321,6 +332,11 @@ class Settings(BaseSettings):
     # instead of ~350 px. The product says so instead of quietly scoring a weak picture.
     STREAM_MIN_WIDTH: int = Field(default=960, ge=320, le=7680)
     STREAM_MIN_HEIGHT: int = Field(default=540, ge=240, le=4320)
+    # The other end of the same question: a frame nobody can hold. An 8000x8000 frame is
+    # 192 MB of uint8 in memory before the model sees it, and two inference slots make it
+    # 400 MB on a box sized for a plant. The ceiling is the upload path's (MAX_IMAGE_PIXELS):
+    # it is the same picture, and one number for both is one number to get right.
+    STREAM_MAX_PIXELS: int = Field(default=24_000_000, ge=1)
 
     @model_validator(mode="after")
     def validate_production_security(self) -> Settings:
@@ -406,25 +422,17 @@ class Settings(BaseSettings):
         if self.APP_ENV not in {"staging", "prod"}:
             return self
 
-        # The audit chain is sealed with AUDIT_CHAIN_KEY, falling back to JWT_SECRET. Both
-        # defaults are generated per process: a deployment that pins neither reseals the trail
-        # with a new key on every restart, and the previous process's rows fail verification at
-        # their first seal. Require a stable key outside dev before anything else looks at the
-        # secrets, so the message names the real consequence.
-        if not (
-            "AUDIT_CHAIN_KEY" in self.model_fields_set or "JWT_SECRET" in self.model_fields_set
-        ):
-            raise ValueError(
-                "The audit chain needs a stable key outside dev: set AUDIT_CHAIN_KEY (preferred, "
-                "because it survives a JWT_SECRET rotation) or an explicit JWT_SECRET. The "
-                "current key is generated per process, so every restart would make the existing "
-                "trail fail verification at its first sealed row."
-            )
-
+        # One message, naming everything that is missing. The chain key is in the same list
+        # because it is missing for the same reason, and because a second message for it would
+        # be reachable only in states the first one already covers. What the chain key needs
+        # that the others do not is the consequence, so the message carries it: the trail keyed
+        # to JWT_SECRET (or to a key generated per process) stops verifying on the next rotation
+        # or restart, and that is only discovered when somebody needs the evidence.
         missing_secrets = [
             name
             for name in (
                 "JWT_SECRET",
+                "AUDIT_CHAIN_KEY",
                 "BOOTSTRAP_PASSWORD",
                 "BACKUP_ENCRYPTION_KEY",
                 "CAMERA_CREDENTIAL_KEY",
@@ -432,10 +440,18 @@ class Settings(BaseSettings):
             if name not in self.model_fields_set
         ]
         if missing_secrets:
-            raise ValueError(
-                f"{self.APP_ENV} requires explicitly configured secrets: "
-                + ", ".join(missing_secrets)
+            message = f"{self.APP_ENV} requires explicitly configured secrets: " + ", ".join(
+                missing_secrets
             )
+            if "AUDIT_CHAIN_KEY" in missing_secrets:
+                message += (
+                    ". AUDIT_CHAIN_KEY is the audit chain's own key: without it the trail is "
+                    "sealed with JWT_SECRET (or with a key generated per process), so the next "
+                    "JWT_SECRET rotation or restart makes every stored row fail verification at "
+                    "its first sealed row. Set it to the JWT_SECRET value only if you accept "
+                    "that coupling deliberately."
+                )
+            raise ValueError(message)
 
         # A placeholder that reaches staging or production is worse than a missing
         # value: it starts, it looks configured, and it protects nothing.

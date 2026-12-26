@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -176,7 +177,11 @@ class Site(Base):
     __tablename__ = "sites"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    name: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    # 200, not 100: a real Egyptian plant names itself with its trade name, its branch and its
+    # governorate, and the demo's own first site is already 66 characters. A 100-character cap
+    # is a limit a customer hits while entering their own site, not a limit on what a site is
+    # called. The column and the request schema agree on 200.
+    name: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
     kind: Mapped[str] = mapped_column(String(30), nullable=False)
     location: Mapped[str] = mapped_column(String(200), default="", nullable=False)
     # The portfolio this site belongs to. A portfolio owner's account carries the same key and
@@ -512,8 +517,8 @@ class CameraHealthEvent(Base):
     camera_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    # stream_lost | stream_restored | view_changed | view_confirmed | clock_drift |
-    # low_resolution
+    # stream_interrupted | stream_lost | stream_restored | view_changed | view_confirmed |
+    # clock_drift | low_resolution | frame_too_large
     kind: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
     severity: Mapped[str] = mapped_column(String(16), nullable=False)  # critical|warning|info
     message: Mapped[str] = mapped_column(String(500), nullable=False)
@@ -522,6 +527,29 @@ class CameraHealthEvent(Base):
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     camera: Mapped[Camera] = relationship("Camera")
+
+
+class InferenceCounter(Base):
+    """The shared model's counters, kept where a killed process cannot take them.
+
+    ``completed`` and ``dropped`` used to live only in the worker's memory, so a restart
+    started both at zero: the frames an outage cost were invisible afterwards, and a site
+    reading the numbers could not tell a quiet day from a lost one. One row, updated in
+    place every few seconds and on a clean stop, so the count survives the process.
+    """
+
+    __tablename__ = "inference_counters"
+
+    # One row for the installation: this is the shared model's queue, not a per-camera figure.
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    completed: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    dropped: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
+    # When counting began. Without it a total that survives restarts is a number with no
+    # period attached to it, which is the same as no number at all.
+    counted_since: Mapped[datetime] = mapped_column(DateTime, default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=utc_now, onupdate=utc_now, nullable=False
+    )
 
 
 class ZoneGateDrop(Base):
@@ -610,6 +638,17 @@ class AlertSuppression(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     camera_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("cameras.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    # The violation this held-back alert belongs to: the newest row written for the same
+    # camera and rule, which is the incident a repeat is a repeat of. NULL when no violation
+    # row was written for that camera and rule in this process (a suppression can precede any
+    # stored violation, and inventing a link is worse than a null one). Rows written before
+    # this column existed keep NULL: a backfill would have to guess.
+    violation_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("violations.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
     )
     # The PPE rule the alert was for, in the product's own vocabulary: helmet, vest, gloves...
     rule: Mapped[str] = mapped_column(String(50), nullable=False)

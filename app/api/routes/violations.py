@@ -39,7 +39,7 @@ from app.core.violation_lifecycle import (
     stranded_role_names,
 )
 from app.db.audit import add_audit_event, hash_identifier, record_read_event
-from app.db.models import Camera, User, Violation, utc_now
+from app.db.models import AlertSuppression, Camera, User, Violation, utc_now
 from app.db.session import get_db
 from app.schemas.violation import (
     ViolationCloseRequest,
@@ -165,6 +165,28 @@ def _effective_due_at(v: Violation) -> datetime | None:
     return due_at_for(severity, v.timestamp)
 
 
+async def _suppression_counts(db: AsyncSession, violation_ids: list[int]) -> dict[int, int]:
+    """How many alerts were held back for each of these violations, in one query.
+
+    One query for the page rather than one per row: the console marks a row, it does not open
+    a second request per violation to find out.
+    """
+    ids = [violation_id for violation_id in violation_ids if violation_id is not None]
+    if not ids:
+        return {}
+    rows = await db.execute(
+        select(
+            AlertSuppression.violation_id,
+            func.sum(AlertSuppression.suppressed),
+        )
+        .where(AlertSuppression.violation_id.in_(ids))
+        .group_by(AlertSuppression.violation_id)
+    )
+    return {
+        violation_id: int(total) for violation_id, total in rows.all() if violation_id is not None
+    }
+
+
 def _to_response(
     v: Violation,
     names: dict[int, str] | None = None,
@@ -172,6 +194,7 @@ def _to_response(
     now: datetime | None = None,
     viewer_role: str | None = None,
     viewer_id: int | None = None,
+    suppressed_alerts: int | None = None,
 ) -> ViolationResponse:
     names = names or {}
     moment = now or utc_now()
@@ -230,6 +253,7 @@ def _to_response(
         closed_by_name=names.get(v.closed_by) if v.closed_by else None,
         action_taken=v.action_taken,
         closure_evidence=v.closure_evidence,
+        suppressed_alerts=suppressed_alerts,
     )
 
 
@@ -306,13 +330,21 @@ async def list_violations(
     q = q.offset((page - 1) * page_size).limit(page_size)
     items = list((await db.execute(q)).scalars().all())
     names = await _names_for(db, items)
+    suppressed = await _suppression_counts(db, [v.id for v in items])
     moment = utc_now()
     return ViolationListResponse(
         total=total,
         page=page,
         page_size=page_size,
         items=[
-            _to_response(v, names, now=moment, viewer_role=user.role, viewer_id=user.id)
+            _to_response(
+                v,
+                names,
+                now=moment,
+                viewer_role=user.role,
+                viewer_id=user.id,
+                suppressed_alerts=suppressed.get(v.id, 0),
+            )
             for v in items
         ],
     )
@@ -710,8 +742,13 @@ async def get_violation(
     user: User = Depends(require_capability("view_violations")),
 ):
     violation = await _get_scoped_violation(violation_id, db, user)
+    suppressed = await _suppression_counts(db, [violation.id])
     return _to_response(
-        violation, await _names_for(db, [violation]), viewer_role=user.role, viewer_id=user.id
+        violation,
+        await _names_for(db, [violation]),
+        viewer_role=user.role,
+        viewer_id=user.id,
+        suppressed_alerts=suppressed.get(violation.id, 0),
     )
 
 
@@ -944,6 +981,83 @@ async def reopen_violation(
         target_id=violation.id,
         ip_hash=hash_identifier(get_client_ip(request)),
         site_id=camera.site_id if camera is not None else None,
+        details={
+            "camera_id": violation.camera_id,
+            "reason": payload.reason,
+            "before": before,
+            "after": _lifecycle_state(violation),
+        },
+    )
+    await db.commit()
+    await db.refresh(violation)
+    return _to_response(
+        violation, await _names_for(db, [violation]), viewer_role=user.role, viewer_id=user.id
+    )
+
+
+@router.post("/{violation_id}/reopen", response_model=ViolationResponse)
+async def reopen_violation(
+    violation_id: int,
+    payload: ViolationReopenRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_capability("resolve_violations")),
+):
+    """Return a closed violation to the open queue, keeping the closure it lifted.
+
+    Only an account that could close it may reopen it: reopening is the same authority in the
+    other direction. The closure record is copied into ``closure_history`` before the live
+    closure fields are cleared, so the row can be closed again without erasing who closed it
+    the first time, when, and what they said they did. Each entry also carries the reopen that
+    started that cycle, so a second cycle cannot overwrite the first reopen's reason on the row
+    without leaving it in the history.
+    """
+    violation = await _get_scoped_violation(violation_id, db, user, for_update=True)
+    if violation.resolved_at is None:
+        raise HTTPException(status_code=409, detail="This violation is not closed")
+    if not may_close(
+        user.role,
+        violation.responsible_role,
+        owner_user_id=violation.owner_user_id,
+        user_id=user.id,
+    ):
+        raise HTTPException(status_code=403, detail=_ownership_refusal(violation))
+
+    before = _lifecycle_state(violation)
+    history = list(violation.closure_history or [])
+    history.append(
+        {
+            "resolved_at": _iso(violation.resolved_at),
+            "closed_by": violation.closed_by,
+            "action_taken": violation.action_taken,
+            "closure_evidence": violation.closure_evidence,
+            # The reopen that started this cycle, before the new one overwrites the row.
+            "reopened_at": _iso(violation.reopened_at),
+            "reopened_by": violation.reopened_by,
+            "reopen_reason": violation.reopen_reason,
+        }
+    )
+    violation.closure_history = history
+    violation.reopened_at = utc_now()
+    violation.reopened_by = user.id
+    violation.reopen_reason = payload.reason
+    violation.resolved_at = None
+    violation.closed_by = None
+    violation.action_taken = None
+    violation.closure_evidence = None
+    # Back in the queue, unclaimed: the acknowledgement belonged to the closure cycle that was
+    # just lifted, and a reopened row that still says "acknowledged" is invisible to the open
+    # queue while nobody is working it.
+    violation.acknowledged_at = None
+    violation.acknowledged_by = None
+    violation.owner_user_id = None
+    await add_audit_event(
+        db,
+        "violation.reopened",
+        actor_user_id=user.id,
+        target_type="violation",
+        target_id=violation.id,
+        ip_hash=hash_identifier(get_client_ip(request)),
         details={
             "camera_id": violation.camera_id,
             "reason": payload.reason,

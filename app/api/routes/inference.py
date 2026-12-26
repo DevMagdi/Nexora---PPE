@@ -88,6 +88,9 @@ async def infer_image(
     async with request.app.state.inference_slots:
         try:
             detections = await asyncio.to_thread(request.app.state.detector.detect, frame)
+            # One detection this process ran, even though it did not come through the camera
+            # queue: the counter a console reads is about detections, not only about streams.
+            get_camera_manager(request).note_image_inference()
         except DetectionUnavailable as exc:
             # A deployment without an inference stack is a configuration, not a fault: the
             # screen says so in a sentence instead of showing an ImportError traceback.

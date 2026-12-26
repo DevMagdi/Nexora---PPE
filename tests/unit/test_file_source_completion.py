@@ -11,6 +11,7 @@ must still shout.
 from __future__ import annotations
 
 import asyncio
+import time
 
 import numpy as np
 
@@ -157,9 +158,14 @@ async def test_the_worker_still_reports_a_dead_stream(monkeypatch):
 
     entry = manager._entries[7]
     assert entry.health is not None
+    # A stream that never delivers is reported the moment the reader finds out - critical,
+    # because the site is unmonitored - rather than only when the watchdog's window passes.
+    assert ("stream_interrupted", SEVERITY_CRITICAL) in announced
+    # And one outage is one entry: the watchdog finds the silence already announced.
     entry.health.stale_seconds = 1
-    events = entry.health.check(entry.health.frame_at + 5.0)
-    assert [event.kind for event in events] == ["stream_lost"]
-    assert events[0].severity == SEVERITY_CRITICAL
+    assert entry.health.check(time.monotonic() + 5.0) == []
+    kinds = [kind for kind, _ in announced]
+    assert kinds.count("stream_interrupted") == 1
+    assert "stream_lost" not in kinds
 
     await manager.stop_camera(7)

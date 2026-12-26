@@ -26,6 +26,7 @@ def _base_secrets() -> dict[str, str]:
         "BOOTSTRAP_PASSWORD": "Str0ng-Bootstrap-Pass-2026",
         "BACKUP_ENCRYPTION_KEY": secrets.token_urlsafe(32),
         "CAMERA_CREDENTIAL_KEY": secrets.token_urlsafe(32),
+        "AUDIT_CHAIN_KEY": secrets.token_urlsafe(32),
     }
 
 
@@ -44,9 +45,8 @@ def _production(**overrides) -> Settings:
 
 
 def test_staging_now_requires_the_same_explicit_secrets_as_production():
-    # Without JWT_SECRET or AUDIT_CHAIN_KEY the audit-chain check speaks first, because that is
-    # the consequence that matters: the trail would be resealed with a random key per process.
-    with pytest.raises(ValueError, match="audit chain needs a stable key"):
+    """With nothing configured, the refusal names every secret that is missing at once."""
+    with pytest.raises(ValueError, match="staging requires explicitly configured secrets"):
         Settings(
             _env_file=None,
             APP_ENV="staging",
@@ -62,6 +62,21 @@ def test_staging_now_requires_the_same_explicit_secrets_as_production():
     }
     with pytest.raises(ValueError, match="staging requires explicitly configured secrets"):
         Settings(_env_file=None, **values)
+
+
+def test_staging_then_refuses_a_chain_key_borrowed_from_the_jwt_secret():
+    """Every secret set but the chain key: the refusal names the rotation consequence."""
+    with pytest.raises(ValueError, match="rotation"):
+        Settings(
+            _env_file=None,
+            APP_ENV="staging",
+            ALLOWED_RTSP_PREFIXES="rtsp://192.168.10.",
+            ALLOWED_VIDEO_DIR="/var/nexora/videos",
+            JWT_SECRET=secrets.token_urlsafe(48),
+            BOOTSTRAP_PASSWORD="Str0ng-Bootstrap-Pass-2026",
+            BACKUP_ENCRYPTION_KEY=secrets.token_urlsafe(32),
+            CAMERA_CREDENTIAL_KEY=secrets.token_urlsafe(32),
+        )
 
 
 def test_staging_starts_with_real_secrets():

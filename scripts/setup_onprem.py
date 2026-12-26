@@ -246,6 +246,10 @@ def setup(
         "CORS_ORIGINS": origin,
         "ALLOWED_HOSTS": host,
         "JWT_SECRET": secrets.token_urlsafe(48),
+        # The audit chain's own key: it survives a JWT_SECRET rotation, and without it the
+        # trail is keyed to the session secret (or to a per-process key), so rotating or
+        # restarting breaks verification of every row already written.
+        "AUDIT_CHAIN_KEY": secrets.token_urlsafe(32),
         "JWT_ALGORITHM": "HS256",
         "ACCESS_TOKEN_EXPIRE_MINUTES": "240",
         "MEDIA_TOKEN_EXPIRE_MINUTES": "10",

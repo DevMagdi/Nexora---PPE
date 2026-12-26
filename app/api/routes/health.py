@@ -48,7 +48,25 @@ async def ready(request: Request):
             status_code=503,
             content={"status": "unavailable", "database": "ok", "cameras": "unavailable"},
         )
-    return {"status": "ok", "database": "ok"}
+    camera_list = cameras.get("camera_list", "ok")
+    if camera_list != "ok":
+        # The database answers and the process is up, but its camera list has never been read:
+        # it is monitoring nothing, and a probe that called that ready would be the same lie as
+        # an empty plant. Both unread states count - `unavailable` after a failed read and
+        # `not_attempted` before the first one - because either way nothing was read, and a
+        # readiness answer that trusts the lifespan to have called start() is one refactor away
+        # from claiming ready over a manager watching nothing. The manager reads the list again
+        # on its own interval, so `unavailable` clears by itself once the database answers.
+        return JSONResponse(
+            status_code=503,
+            content={
+                "status": "unavailable",
+                "database": "ok",
+                "cameras": "unavailable",
+                "camera_list": camera_list,
+            },
+        )
+    return {"status": "ok", "database": "ok", "cameras": camera_list}
 
 
 async def _database_answers(timeout_seconds: float = 2.0) -> bool:

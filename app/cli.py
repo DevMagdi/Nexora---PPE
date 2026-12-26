@@ -77,6 +77,7 @@ def _parser() -> argparse.ArgumentParser:
         help="Optional ISO timestamp such as 2027-01-01T00:00:00; omit for no expiry",
     )
 
+
     # Demo data for a sales demonstration. Two commands, because a demo that cannot be taken
     # away again is a demo nobody dares to give.
     seed = commands.add_parser(

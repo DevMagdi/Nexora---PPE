@@ -101,12 +101,19 @@ async def test_the_demo_seed_seals_its_closure_rows(db_session, tmp_path, monkey
     313 rows carried no seal and scripts/verify_audit_chain.py printed BROKEN on data the
     product had just written itself.
     """
+    import pytest
+    from sqlalchemy import text
 
     from app.core.config import settings
     from app.demo import seed_demo
 
-    # No encoding guard: a non-UTF8 cluster is refused at startup now
-    # (assert_database_encoding_is_utf8), so this test runs where the product runs.
+    # The app refuses non-UTF8 clusters at startup; keep the lower-level seed test safe too.
+    # The only skip is for a genuinely unsupported non-UTF8 PostgreSQL cluster.
+    if db_session.bind.dialect.name == "postgresql":
+        encoding = (await db_session.execute(text("SHOW server_encoding"))).scalar() or ""
+        if encoding.upper().replace("-", "") != "UTF8":
+            pytest.skip(f"server_encoding is {encoding}; varchar(n) counts bytes there")
+
     frames = tmp_path / "frames"
     monkeypatch.setattr(settings, "FRAMES_DIR", str(frames))
 

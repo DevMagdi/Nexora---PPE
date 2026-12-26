@@ -33,6 +33,7 @@ VIOLATION_LABELS: dict[str, str] = {
 
 HEALTH_KIND_LABELS: dict[str, str] = {
     "stream_lost": "الكاميرا لا تبث فيديو",
+    "stream_interrupted": "انقطع استقبال الفيديو من الكاميرا",
     "stream_restored": "عاد بث الكاميرا",
     "view_changed": "تغيّرت زاوية تصوير الكاميرا",
     "view_confirmed": "تم تأكيد زاوية التصوير",
@@ -42,6 +43,7 @@ HEALTH_KIND_LABELS: dict[str, str] = {
 
 HEALTH_ICONS: dict[str, str] = {
     "stream_lost": "🔴",
+    "stream_interrupted": "🔴",
     "stream_restored": "🟢",
     "view_changed": "🟠",
     "view_confirmed": "🟢",
