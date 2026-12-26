@@ -511,6 +511,8 @@ function DegradedOverview({
 }) {
   // Read from the violation record directly: it is the table behind the numbers that still work.
   const events = useViolations({ page_size: 5, site_id: siteId })
+  // The last failed attempt, kept while the retry runs: `error` is cleared during a refetch.
+  const eventsFailure = readFailure(events.failureReason ?? events.error)
   const open = useViolations({ page_size: 1, status: "open", site_id: siteId })
   const unavailable = "غير متاح الآن"
   // Three states, not two: a count that has not arrived yet is not the same sentence as a count
@@ -617,28 +619,26 @@ function DegradedOverview({
             <ArrowUpLeft />
           </Button>
         </div>
-        {events.isPending ? (
+        {eventsFailure ? (
+          // Named, like the card above, and from the first failed attempt: the record is another
+          // read, and while its retry runs the panel must not go back to a spinner.
+          <div className="p-6">
+            <ReadUnavailableCard
+              failure={eventsFailure}
+              subject="سجل المخالفات"
+              resource="violations"
+              retry={() => void events.refetch()}
+              retryInFlight={events.fetchStatus === "fetching"}
+              databaseDown={databaseDown}
+            />
+          </div>
+        ) : events.isPending ? (
           <Loading />
         ) : events.isError ? (
-          // Named, like the card above: the record is another read, and it failed for its own
-          // reason. "Could not connect to the server" here would contradict the bar.
-          readFailure(events.error) ? (
-            <div className="p-6">
-              <ReadUnavailableCard
-                failure={readFailure(events.error)!}
-                subject="سجل المخالفات"
-                resource="violations"
-                retry={() => void events.refetch()}
-                retryInFlight={events.fetchStatus === "fetching"}
-                databaseDown={databaseDown}
-              />
-            </div>
-          ) : (
-            <ErrorPanel error={events.error} retry={() => void events.refetch()} />
-          )
+          <ErrorPanel error={events.error} retry={() => void events.refetch()} />
         ) : (
           <EventTable
-            items={events.data.items}
+            items={events.data?.items ?? []}
             cameras={cameras}
             canOperate={canOperate}
             pendingId={pendingId}
