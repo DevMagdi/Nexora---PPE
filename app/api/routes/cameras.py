@@ -31,13 +31,13 @@ from app.camera.source_security import (
 )
 from app.camera.types import NETWORK_TYPES, RTSP_TYPES
 from app.camera.zone_gate import zone_gate_counts
-from app.core.auth import get_current_user, require_capability
+from app.core.auth import require_capability
 from app.core.logging import get_logger
 from app.core.model_status import rules_the_checkpoint_cannot_alert
 from app.core.ppe import sanitize_enabled_classes
 from app.core.rate_limit import get_client_ip
 from app.core.zone_windows import ALWAYS, HOURS, describe, format_clock, window_from_row
-from app.core.zones import Zone, normalize_polygon, zone_conflicts
+from app.core.zones import WORK_ZONE, Zone, normalize_polygon, zone_conflicts
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.models import Camera, CameraZone, Site, User
 from app.db.secret_box import credentials_are_bound, decrypt_credentials, encrypt_credentials
@@ -93,6 +93,8 @@ def _to_response(cam: Camera, manager: CameraManager, detector=None) -> CameraRe
             "zones_stale",
             "zone_missing",
             "rules_the_checkpoint_cannot_raise",
+            # Derived from the loaded zones below, not from the row.
+            "work_zone_missing",
             # Filled from zone_gate_drops by the route that has a session, not from the row.
             "zone_gate_dropped_last_hour",
             "zone_gate_dropped_last_day",
@@ -114,7 +116,9 @@ def _to_response(cam: Camera, manager: CameraManager, detector=None) -> CameraRe
     # Only answered when the caller loaded the zones: a route that did not must say "not asked"
     # rather than trigger a lazy load or claim a camera has none.
     if "zones" in getattr(cam, "__dict__", {}):
-        values["zone_missing"] = not list(cam.__dict__.get("zones") or [])
+        zones = list(cam.__dict__.get("zones") or [])
+        values["zone_missing"] = not zones
+        values["work_zone_missing"] = not any(zone.kind == WORK_ZONE for zone in zones)
     values["source_uri"] = _redact_source_uri(cam.source_type, cam.source_uri)
     status = manager.get_connection_status(cam.id)
     error = manager.get_last_error(cam.id)
@@ -133,6 +137,25 @@ def _to_response(cam: Camera, manager: CameraManager, detector=None) -> CameraRe
     if isinstance(progress, tuple) and len(progress) == 2:
         values["frames_analysed"], values["frames_total"] = progress
     return CameraResponse(**values, is_running=running, connection_status=status)
+
+
+async def _camera_for_user(db: AsyncSession, camera_id: int, user: User) -> Camera:
+    """The camera this account may read, or 404.
+
+    The site and portfolio checks used to be a single site comparison written at every call
+    site, so a portfolio owner (site NULL) passed all of them. One helper now loads the
+    camera's site and applies the same rule the list route applies.
+    """
+    cam = (
+        await db.execute(
+            select(Camera).where(Camera.id == camera_id).options(selectinload(Camera.zones))
+        )
+    ).scalar_one_or_none()
+    if cam is None:
+        raise HTTPException(status_code=404, detail="Camera not found")
+    site = await db.get(Site, cam.site_id) if cam.site_id is not None else None
+    require_visible_camera(cam, user, site)
+    return cam
 
 
 _SOURCE_FIELDS = {
@@ -408,12 +431,11 @@ async def get_camera(
     camera_id: int,
     request: Request,
     db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
+    # The same capability the list route requires: an auditor and a contractor user do not
+    # hold view_live, and reading one camera by id is reading the live installation.
+    user: User = Depends(require_capability("view_live")),
 ):
-    cam = await db.get(Camera, camera_id)
-    if cam is None:
-        raise HTTPException(status_code=404, detail="Camera not found")
-    require_visible_camera(cam, user)
+    cam = await _camera_for_user(db, camera_id, user)
     response = _to_response(
         cam, get_camera_manager(request), getattr(request.app.state, "detector", None)
     )
@@ -431,10 +453,7 @@ async def update_camera(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("manage_cameras")),
 ):
-    cam = await db.get(Camera, camera_id)
-    if cam is None:
-        raise HTTPException(status_code=404, detail="Camera not found")
-    require_visible_camera(cam, user)
+    cam = await _camera_for_user(db, camera_id, user)
 
     changes: list[str] = []
     if "site_id" in body.model_fields_set:
@@ -490,10 +509,7 @@ async def delete_camera(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("manage_cameras")),
 ):
-    cam = await db.get(Camera, camera_id)
-    if cam is None:
-        raise HTTPException(status_code=404, detail="Camera not found")
-    require_visible_camera(cam, user)
+    cam = await _camera_for_user(db, camera_id, user)
 
     manager: CameraManager = get_camera_manager(request)
     await manager.stop_camera(camera_id)
@@ -509,10 +525,7 @@ async def start_camera(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("manage_cameras")),
 ):
-    cam = await db.get(Camera, camera_id)
-    if cam is None:
-        raise HTTPException(status_code=404, detail="Camera not found")
-    require_visible_camera(cam, user)
+    cam = await _camera_for_user(db, camera_id, user)
 
     manager: CameraManager = get_camera_manager(request)
     # Persist restart intent before processing starts. A short video may reach
@@ -578,10 +591,7 @@ async def stop_camera(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("manage_cameras")),
 ):
-    cam = await db.get(Camera, camera_id)
-    if cam is None:
-        raise HTTPException(status_code=404, detail="Camera not found")
-    require_visible_camera(cam, user)
+    cam = await _camera_for_user(db, camera_id, user)
 
     manager: CameraManager = get_camera_manager(request)
     await manager.stop_camera(camera_id)
@@ -598,11 +608,7 @@ async def stop_camera(
 
 
 async def _zone_camera(db: AsyncSession, camera_id: int, user: User) -> Camera:
-    cam = await db.get(Camera, camera_id)
-    if cam is None:
-        raise HTTPException(status_code=404, detail="Camera not found")
-    require_visible_camera(cam, user)
-    return cam
+    return await _camera_for_user(db, camera_id, user)
 
 
 def _window_response(zone: CameraZone) -> ZoneWindowResponse | None:

@@ -21,6 +21,12 @@ GRANT USAGE ON SCHEMA public TO nexora_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO nexora_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO nexora_app;
 
+-- Audit rows are append-only for the serving role. The application never updates or deletes
+-- one, and a role that can NULL entry_hash can silence the chain: the verifier used to call
+-- that "row predates the chain" and stop looking. On an existing installation run
+-- scripts/audit_insert_only.sql, which carries the same REVOKE without recreating the roles.
+REVOKE UPDATE, DELETE ON audit_logs FROM nexora_app;
+
 -- Tables the migration role creates later carry the same grant, so a new table is usable by
 -- the application without a second pass.
 ALTER DEFAULT PRIVILEGES FOR ROLE nexora_migrate IN SCHEMA public

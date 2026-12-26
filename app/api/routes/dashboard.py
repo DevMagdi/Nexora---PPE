@@ -30,7 +30,7 @@ router = APIRouter(tags=["industrial dashboard"])
 async def dashboard(
     request: Request,
     range_key: Literal["24h", "7d"] = Query(default="24h", alias="range"),
-    site_id: int | None = Query(default=None, gt=0),
+    site_id: int | None = Query(default=None, gt=0, le=2_147_483_647),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_capability("view_violations")),
 ):
@@ -168,9 +168,11 @@ async def dashboard(
         "running_cameras": len(live),
         "sites": (
             await db.execute(
-                select(func.count(Site.id)).where(
-                    *([Site.id == scope_site_id] if scope_site_id else [])
-                )
+                apply_portfolio_scope(
+                    apply_site_scope(select(func.count(Site.id)), user, Site.id),
+                    user,
+                    Site.id,
+                ).where(*([Site.id == scope_site_id] if scope_site_id else []))
             )
         ).scalar_one(),
         "live_people": sum(item.get("person", 0) for item in live),

@@ -261,6 +261,7 @@ async def test_a_contractor_administrator_cannot_create_the_clients_own_roles(
             "role": "contractor_user",
             "site_id": site.id,
             "zone": "A",
+            "access_expires_at": "2027-12-31T00:00:00",
         },
         headers=headers,
     )

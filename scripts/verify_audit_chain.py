@@ -18,10 +18,15 @@ from app.db.session import AsyncSessionLocal
 
 async def main() -> int:
     async with AsyncSessionLocal() as session:
-        ok, bad_id, reason = await verify_audit_chain(session)
-    if ok:
+        ok, bad_id, reason, unsealed = await verify_audit_chain(session)
+    if ok and not unsealed:
         print(f"audit chain: {reason}")
         return 0
+    if ok:
+        # The chain is intact but the trail is not fully sealed: an install that has not run
+        # scripts/audit_insert_only.sql can still remove a seal. Not a clean verdict.
+        print(f"audit chain: NOT FULLY SEALED - {reason}", file=sys.stderr)
+        return 1
     print(f"audit chain: BROKEN at row {bad_id}: {reason}", file=sys.stderr)
     return 1
 

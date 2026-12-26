@@ -169,6 +169,7 @@ CAPABILITIES: dict[str, frozenset[str]] = {
             APPROVE_DETECTION_RULE,
             MANAGE_SITE_SETTINGS,
             APPROVE_DUAL_CONTROL,
+            VIEW_AUDIT,
             VIEW_MODEL_IDENTITY,
         }
     ),

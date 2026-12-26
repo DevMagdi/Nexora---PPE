@@ -553,5 +553,19 @@ async def _load_service_token(db: AsyncSession, raw: str) -> tuple[User, set[str
         capabilities = set(json.loads(row.capabilities or "[]"))
     except ValueError:
         return None
-    row.last_used_at = now
+    # Written on its own short session: get_db never commits a read, so assigning this on the
+    # request's row was rolled back and the column stayed stale. Best-effort, like the read
+    # audit row - a failed touch must not fail authentication.
+    try:
+        from app.db.session import AsyncSessionLocal
+
+        async with AsyncSessionLocal() as session:
+            await session.execute(
+                ServiceAccountToken.__table__.update()
+                .where(ServiceAccountToken.id == row.id)
+                .values(last_used_at=now)
+            )
+            await session.commit()
+    except Exception:  # noqa: BLE001 - a stale touch is not an authentication failure
+        pass
     return user, capabilities

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ViolationResponse(BaseModel):
@@ -56,6 +56,18 @@ class ViolationListResponse(BaseModel):
     page: int
     page_size: int
     items: list[ViolationResponse]
+
+
+class ViolationReopenRequest(BaseModel):
+    """Reopening a closed violation requires a reason, in words.
+
+    A reopen is a statement that the closure was wrong or incomplete. Without the sentence, the
+    record says an incident went backwards for no stated reason, which is worse than leaving it
+    closed.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=3, max_length=500)
 
 
 class ViolationCloseRequest(BaseModel):

@@ -29,6 +29,7 @@ def _entry_hash(
     target_id: str | None,
     ip_hash: str | None,
     details: dict[str, Any],
+    site_id: int | None = None,
 ) -> str:
     """One row's place in the chain: HMAC over the row and the row before it.
 
@@ -44,6 +45,9 @@ def _entry_hash(
             "target_id": target_id,
             "ip_hash": ip_hash,
             "details": details,
+            # Folded in only when present: rows written before the column existed have no
+            # site, and adding a null field would break every seal in an installed database.
+            **({"site": site_id} if site_id is not None else {}),
         },
         ensure_ascii=False,
         sort_keys=True,
@@ -65,6 +69,8 @@ async def add_audit_event(
     target_id: str | int | None = None,
     ip_hash: str | None = None,
     details: dict[str, Any] | None = None,
+    site_id: int | None = None,
+    created_at: Any | None = None,
 ) -> None:
     """Append one audit row, linked to the row before it.
 
@@ -79,6 +85,24 @@ async def add_audit_event(
     # A strict JSON round-trip prevents accidental non-serializable data and
     # rejects custom encoder hooks from user-controlled values.
     normalized_details = json.loads(json.dumps(safe_details, ensure_ascii=False, default=str))
+    # The site is written at append time, not read back out of the JSON later. Callers that
+    # act on a site pass it explicitly; the actor's own site is the honest fallback, and an
+    # installation-wide action stays NULL.
+    if site_id is None:
+        # Trusted only because every call site builds ``details`` from server-side values. If a
+        # route ever puts request data here, validate it against the action's real subject
+        # first: otherwise a caller can plant a row in another site's trail.
+        raw_site = normalized_details.get("site_id")
+        if isinstance(raw_site, int):
+            site_id = raw_site
+    if site_id is None and actor_user_id is not None:
+        # The actor's own site, for actions that carry no site of their own (a login, a read).
+        # A platform operator has none, and the row stays installation-wide.
+        from sqlalchemy import select
+
+        from app.db.models import User
+
+        site_id = (await db.execute(select(User.site_id).where(User.id == actor_user_id))).scalar()
     normalized_action = action[:100]
     normalized_target_type = target_type[:50] if target_type else None
     normalized_target_id = str(target_id)[:100] if target_id is not None else None
@@ -106,6 +130,7 @@ async def add_audit_event(
         target_id=normalized_target_id,
         ip_hash=ip_hash,
         details=normalized_details,
+        site_id=site_id,
     )
     row = AuditLog(
         actor_user_id=actor_user_id,
@@ -114,9 +139,12 @@ async def add_audit_event(
         target_id=normalized_target_id,
         ip_hash=ip_hash,
         details=normalized_details,
+        site_id=site_id,
         prev_hash=head,
         entry_hash=entry_hash,
     )
+    if created_at is not None:
+        row.created_at = created_at
     db.add(row)
     await db.flush()
     await db.execute(
@@ -134,6 +162,8 @@ async def record_read_event(
     target_id: str | int | None = None,
     ip_hash: str | None = None,
     details: dict[str, Any] | None = None,
+    site_id: int | None = None,
+    created_at: Any | None = None,
 ) -> None:
     """Write one audit row for a read, on its own short session.
 
@@ -168,13 +198,20 @@ async def record_read_event(
 
 async def verify_audit_chain(
     db: AsyncSession, *, limit: int | None = None
-) -> tuple[bool, int | None, str]:
+) -> tuple[bool, int | None, str, int]:
     """Walk the trail and say whether it is intact.
 
-    Returns (ok, first_bad_id, reason). A row whose seal does not match its own contents, or
-    whose `prev_hash` is not the seal of the row before it, is the first break: everything
-    after it is suspect, and the answer says which row to look at rather than "the trail is
-    wrong".
+    Returns (ok, first_bad_id, reason, unsealed). A row whose seal does not match its own
+    contents, or whose ``prev_hash`` is not the seal of the row before it, is the first break:
+    everything after it is suspect, and the answer says which row to look at rather than "the
+    trail is wrong".
+
+    An unsealed row is legitimate only as a prefix: rows written before the chain existed have
+    no seal, and there is nothing before them to chain onto. An unsealed row after a sealed one
+    is a break - it is not a legacy gap, it is a row whose seal was removed. Treating every
+    unsealed row as harmless made the verifier unable to fail in the direction that matters:
+    nulling the seal on the newest row (the first row an incident review reads) left the verdict
+    intact.
     """
     from sqlalchemy import select
 
@@ -184,12 +221,24 @@ async def verify_audit_chain(
     rows = (await db.execute(query)).scalars().all()
 
     previous: str | None = None
+    unsealed = 0
+    sealed_started = False
     for row in rows:
         if row.entry_hash is None:
-            # Written before the chain existed: the verifier says so instead of pretending.
-            return False, row.id, "row predates the chain and carries no seal"
+            if sealed_started:
+                # A gap in the middle or at the tail: the seal was removed, not never written.
+                return (
+                    False,
+                    row.id,
+                    "an unsealed row follows a sealed one; its seal was removed",
+                    unsealed,
+                )
+            # Before the first sealed row: this is what predates the chain.
+            unsealed += 1
+            continue
+        sealed_started = True
         if row.prev_hash != previous:
-            return False, row.id, "prev_hash does not match the seal of the row before it"
+            return False, row.id, "prev_hash does not match the seal of the row before it", unsealed
         expected = _entry_hash(
             prev_hash=row.prev_hash,
             action=row.action,
@@ -198,8 +247,16 @@ async def verify_audit_chain(
             target_id=row.target_id,
             ip_hash=row.ip_hash,
             details=row.details,
+            site_id=row.site_id,
         )
         if not hmac.compare_digest(expected, row.entry_hash):
-            return False, row.id, "the row's contents do not match its seal"
+            return False, row.id, "the row's contents do not match its seal", unsealed
         previous = row.entry_hash
-    return True, None, "the trail is intact"
+    if unsealed:
+        return (
+            True,
+            None,
+            f"the sealed trail is intact; {unsealed} legacy row(s) before the first seal",
+            unsealed,
+        )
+    return True, None, "the trail is intact", 0

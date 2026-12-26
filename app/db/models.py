@@ -126,6 +126,11 @@ class AuditLog(Base):
     target_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     details: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    # The site this action happened on, written at append time. ``details`` carried it for
+    # most actions, but a JSON key is not a column: it cannot be indexed or filtered honestly,
+    # and a reader had to trust that every writer remembered the key. NULL means the action was
+    # installation-wide (a platform login) or predates the column.
+    site_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     # The chain: this row's seal, and the seal of the row before it.
     prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     entry_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
@@ -337,6 +342,13 @@ class Violation(Base):
     # phone at the far end of a plant may only have the sentence.
     action_taken: Mapped[str | None] = mapped_column(Text, nullable=True)
     closure_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Reopening keeps the closure record instead of erasing it: each reopen appends the
+    # closure it lifted to this list, then the live closure fields are cleared for the next
+    # cycle. The audit row carries the same before/after.
+    reopened_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    reopened_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reopen_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    closure_history: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
 
     camera: Mapped[Camera] = relationship("Camera", back_populates="violations")
     alert_logs: Mapped[list[AlertLog]] = relationship(

@@ -129,8 +129,19 @@ def apply_portfolio_scope(query, user: User, site_column):
     return query.where(site_column.in_(select(Site.id).where(Site.portfolio == portfolio)))
 
 
-def portfolio_visible(user: User, site_id: int | None) -> bool:
-    return True
+def portfolio_visible(user: User, site_portfolio: str | None) -> bool:
+    """Whether a site belongs to the portfolio this account answers for.
+
+    The object-level twin of ``apply_portfolio_scope``. It used to answer True for every
+    caller and was called nowhere, so a portfolio owner - whose account carries no site - read
+    any camera, violation or report on the installation by id while the list routes showed
+    only its own sites. A portfolio owner with no portfolio key sees nothing, exactly like the
+    query filter.
+    """
+    if not requires_portfolio(user.role):
+        return True
+    own = (user.portfolio or "").strip()
+    return bool(own) and (site_portfolio or "").strip() == own
 
 
 def zone_visible(user: User, zone: str | None) -> bool:
@@ -150,11 +161,21 @@ def zone_visible(user: User, zone: str | None) -> bool:
     return not row_zone or row_zone == own
 
 
-def camera_visible(user: User, camera: Camera) -> bool:
-    return user.site_id is None or camera.site_id == user.site_id
+def camera_visible(user: User, camera: Camera, site: Site | None = None) -> bool:
+    """The object-level half of the camera list's scope: site first, then portfolio.
+
+    ``site`` is the camera's site row. It is required for a portfolio owner, because the
+    portfolio key lives on the site rather than on the camera; a camera with no site is not in
+    anybody's portfolio.
+    """
+    if user.site_id is not None and camera.site_id != user.site_id:
+        return False
+    if requires_portfolio(user.role):
+        return portfolio_visible(user, getattr(site, "portfolio", None))
+    return True
 
 
-def require_visible_camera(camera: Camera, user: User) -> None:
+def require_visible_camera(camera: Camera, user: User, site: Site | None = None) -> None:
     """Answer exactly like a missing row so out-of-scope cameras are not discoverable."""
-    if not camera_visible(user, camera):
+    if not camera_visible(user, camera, site):
         raise HTTPException(status_code=404, detail="Camera not found")

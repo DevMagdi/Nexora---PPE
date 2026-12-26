@@ -568,17 +568,22 @@ async def seed_demo(
             # A resolved violation carries the audit row the console writes when a person
             # closes one. Without it the row says it was resolved and nothing says by whom or
             # when, which is exactly the gap an inspector asks about.
+            camera_sites = {camera.id: camera.site_id for camera in cameras}
             for planned, violation in zip(plan.violations, violations, strict=True):
                 if planned.resolved_at is None:
                     continue
-                db.add(
-                    AuditLog(
-                        action="violation.resolved",
-                        target_type="violation",
-                        target_id=str(violation.id),
-                        details={"source": "demo_seed", "demo": True},
-                        created_at=planned.resolved_at,
-                    )
+                # Sealed through the one writer, so a fresh demo install verifies: inserting
+                # AuditLog rows directly left 61 of 313 rows without a seal and made
+                # scripts/verify_audit_chain.py report BROKEN on data the product had just
+                # written itself.
+                await add_audit_event(
+                    db,
+                    "violation.resolved",
+                    target_type="violation",
+                    target_id=violation.id,
+                    details={"source": "demo_seed", "demo": True},
+                    site_id=camera_sites.get(violation.camera_id),
+                    created_at=planned.resolved_at,
                 )
 
             for event in plan.health_events:
