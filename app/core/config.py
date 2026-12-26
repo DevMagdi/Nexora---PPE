@@ -437,7 +437,10 @@ class Settings(BaseSettings):
                 "BACKUP_ENCRYPTION_KEY",
                 "CAMERA_CREDENTIAL_KEY",
             )
-            if name not in self.model_fields_set
+            # Presence is not a value: `AUDIT_CHAIN_KEY=` in a .env sets the field and leaves it
+            # empty, which used to pass here and then fail at the first audited action - a 500
+            # after a clean boot.
+            if name not in self.model_fields_set or not str(getattr(self, name) or "").strip()
         ]
         if missing_secrets:
             message = f"{self.APP_ENV} requires explicitly configured secrets: " + ", ".join(
@@ -457,6 +460,7 @@ class Settings(BaseSettings):
         # value: it starts, it looks configured, and it protects nothing.
         for name in (
             "JWT_SECRET",
+            "AUDIT_CHAIN_KEY",
             "BOOTSTRAP_PASSWORD",
             "BACKUP_ENCRYPTION_KEY",
             "CAMERA_CREDENTIAL_KEY",

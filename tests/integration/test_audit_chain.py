@@ -94,25 +94,17 @@ async def test_a_nulled_seal_after_a_sealed_row_is_a_break(db_session):
     assert "unsealed" in reason
 
 
-async def test_the_demo_seed_seals_its_closure_rows(db_session, tmp_path, monkeypatch):
+async def test_the_demo_seed_seals_its_closure_rows(
+    db_session, tmp_path, monkeypatch, utf8_database
+):
     """A fresh demo install verifies: the seed writes through the one sealing writer.
 
     It used to insert AuditLog objects directly for its ``violation.resolved`` rows, so 61 of
     313 rows carried no seal and scripts/verify_audit_chain.py printed BROKEN on data the
     product had just written itself.
     """
-    import pytest
-    from sqlalchemy import text
-
     from app.core.config import settings
     from app.demo import seed_demo
-
-    # The app refuses non-UTF8 clusters at startup; keep the lower-level seed test safe too.
-    # The only skip is for a genuinely unsupported non-UTF8 PostgreSQL cluster.
-    if db_session.bind.dialect.name == "postgresql":
-        encoding = (await db_session.execute(text("SHOW server_encoding"))).scalar() or ""
-        if encoding.upper().replace("-", "") != "UTF8":
-            pytest.skip(f"server_encoding is {encoding}; varchar(n) counts bytes there")
 
     frames = tmp_path / "frames"
     monkeypatch.setattr(settings, "FRAMES_DIR", str(frames))

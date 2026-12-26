@@ -313,16 +313,15 @@ async def pg_session(postgres_url: str):
 
 @pytest.fixture
 async def utf8_database(db_session: AsyncSession) -> None:
-    """Skip a test that stores non-ASCII text on a server that counts bytes.
+    """Fail when a PostgreSQL cluster cannot store the product's Arabic text correctly.
 
     PostgreSQL's ``varchar(n)`` counts characters only on a cluster whose ``server_encoding`` is
     UTF8. On a SQL_ASCII or LATIN1 cluster the same 118-character Arabic name is 118 bytes that
-    the type still calls "too long" for a 200-character column, so a test that proves a name
-    fits fails for an environment reason and the next person spends an afternoon on it - a
-    cluster of exactly that shape is what produced a false "the demo seed is broken" finding.
-    The rule is one fixture rather than a guard written into each test, so the next test that
-    stores Arabic text inherits it. SQLite has no such rule and is skipped over.
+    the type still calls "too long" for a 200-character column. The product refuses such a
+    cluster at startup, so tests must fail with the deployment reason rather than skip it.
+    SQLite has no such rule and passes this check.
     """
+
     bind = db_session.bind
     if bind is None or bind.dialect.name != "postgresql":
         return
@@ -330,9 +329,9 @@ async def utf8_database(db_session: AsyncSession) -> None:
 
     encoding = str((await db_session.execute(text("SHOW server_encoding"))).scalar_one())
     if encoding.upper() != "UTF8":
-        pytest.skip(
-            f"server_encoding is {encoding}: varchar(n) counts bytes, not characters, so a "
-            "multi-byte name that fits in characters can still be too long here"
+        pytest.fail(
+            f"server_encoding is {encoding}: Nexora requires UTF8 because varchar(n) must "
+            "count characters for Arabic names, not bytes"
         )
 
 

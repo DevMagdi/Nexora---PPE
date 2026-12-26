@@ -245,3 +245,24 @@ def test_production_refuses_a_chain_key_borrowed_from_the_jwt_secret():
         Settings(_env_file=None, **values)
     assert "AUDIT_CHAIN_KEY" in str(raised.value)
     assert "rotation" in str(raised.value)
+
+
+@pytest.mark.parametrize("value", ["", "   "])
+def test_an_empty_chain_key_is_missing_not_present(value):
+    """Blank and whitespace-only values both count as missing, not configured."""
+    values = _production_values()
+    values["AUDIT_CHAIN_KEY"] = value
+    with pytest.raises(ValidationError) as raised:
+        Settings(_env_file=None, **values)
+
+    message = str(raised.value)
+    assert "AUDIT_CHAIN_KEY" in message
+    assert "requires explicitly configured secrets" in message
+
+
+def test_a_placeholder_chain_key_is_refused_like_the_other_secrets():
+    """A guessable chain key seals a trail anybody can forge, so it is refused by name."""
+    values = _production_values()
+    values["AUDIT_CHAIN_KEY"] = "changeme"
+    with pytest.raises(ValidationError, match="AUDIT_CHAIN_KEY looks like a placeholder"):
+        Settings(_env_file=None, **values)

@@ -58,3 +58,22 @@ def test_its_own_key_is_used_when_it_is_set(monkeypatch):
     with_chain_key = _entry()
     monkeypatch.setattr(settings, "AUDIT_CHAIN_KEY", "another-chain-key-0123456789")
     assert _entry() != with_chain_key
+
+
+async def test_the_verifier_reports_could_not_verify_instead_of_blaming_the_trail(
+    monkeypatch, capsys
+):
+    """Exit 1 means the trail is not intact. A missing key is not that, and must not read as it."""
+    from scripts import verify_audit_chain as script
+
+    async def cannot_verify(_session):
+        raise RuntimeError("AUDIT_CHAIN_KEY is not set, and this installation is not in dev")
+
+    monkeypatch.setattr(script, "verify_audit_chain", cannot_verify)
+
+    assert await script.main() == 2
+
+    stderr = capsys.readouterr().err
+    assert "could not verify" in stderr
+    assert "AUDIT_CHAIN_KEY" in stderr
+    assert "BROKEN" not in stderr
