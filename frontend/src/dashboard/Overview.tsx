@@ -27,7 +27,7 @@ import { Button } from "@/components/ui/button"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import AlertFailuresPanel from "@/alerts/AlertFailuresPanel"
 import { CannotAlertSummary } from "@/cameras/CannotAlertNotice"
-import { camerasThatCannotAlert } from "@/cameras/alerting"
+import { camerasWithNoPpeAlert } from "@/cameras/alerting"
 import HeadStatePanel from "@/dashboard/HeadStatePanel"
 import EventTable from "@/violations/EventTable"
 import {
@@ -157,7 +157,7 @@ export default function Overview({
         </p>
       ) : null}
       <CannotAlertSummary
-        cameras={camerasThatCannotAlert(cameras)}
+        cameras={camerasWithNoPpeAlert(cameras)}
         onOpenCameras={() => onNavigate("cameras")}
       />
       <AlertFailuresPanel canView={canViewAlertFailures} />

@@ -1,25 +1,18 @@
 import { useState } from "react"
 import { useMutation } from "@tanstack/react-query"
-import {
-  Cctv,
-  Loader2,
-  Map,
-  Pencil,
-  Play,
-  Plus,
-  Search,
-  Square,
-  Trash2,
-  TriangleAlert,
-} from "lucide-react"
+import { Cctv, Loader2, Map, Pencil, Play, Plus, Search, Square, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Empty, InlineError } from "@/components/Feedback"
 import Modal from "@/components/Modal"
 import CameraForm from "@/cameras/CameraForm"
 import ZoneEditor from "@/cameras/ZoneEditor"
 import ZoneGateDrops from "@/cameras/ZoneGateDrops"
-import { CannotAlertBanner, CannotAlertCard } from "@/cameras/CannotAlertNotice"
-import { camerasThatCannotAlert, cannotAlert } from "@/cameras/alerting"
+import {
+  CannotAlertBanner,
+  CannotAlertCard,
+  ZoneNotAppliedNotice,
+} from "@/cameras/CannotAlertNotice"
+import { camerasWithNoPpeAlert, cannotRaisePpeAlert } from "@/cameras/alerting"
 import {
   CONNECTION_LABEL,
   SOURCE_LABEL,
@@ -155,7 +148,7 @@ export default function CamerasPage({
   )
   // Counted over every camera, not over the filtered list: a search for one camera must not
   // make the other blind ones disappear from the count at the top of the screen.
-  const blind = camerasThatCannotAlert(cameras)
+  const blind = camerasWithNoPpeAlert(cameras)
   return (
     <div className="space-y-7">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -211,10 +204,12 @@ export default function CamerasPage({
               <div className="camera-preview">
                 <Cctv />
                 <HealthBadge camera={camera} />
-                {cannotAlert(camera) && (
+                {cannotRaisePpeAlert(camera) && (
                   // On the thumbnail, where a grid of cameras is scanned: the badge says the
-                  // one thing the picture cannot, that this camera alerts nobody.
-                  <span className="badge badge-danger absolute bottom-4 start-4">لا تُنبّه</span>
+                  // one thing the picture cannot, that no PPE alert comes from this camera.
+                  <span className="badge badge-danger absolute bottom-4 start-4">
+                    لا تنبيه للوقاية
+                  </span>
                 )}
                 <span className="latin absolute bottom-4 end-4 text-[9px] text-muted-foreground">
                   CAM-{String(camera.id).padStart(3, "0")}
@@ -260,46 +255,19 @@ export default function CamerasPage({
                   confirming={confirmView.isPending}
                   onConfirmView={(id) => confirmView.mutate(id)}
                 />
-                {cannotAlert(camera) ? (
+                {cannotRaisePpeAlert(camera) ? (
                   <CannotAlertCard
                     camera={camera}
                     canManageZones={canManageZones}
                     onDrawZones={setZonesFor}
                   />
-                ) : camera.zone_missing ? (
-                  // The companion of an account with no zone: the server says this camera has
-                  // none drawn, so every detection from it lands outside every zone. A
-                  // configuration error the site administrator fixes, said where the camera is.
-                  <div role="alert" className="notice notice-error mb-5 flex items-start gap-3">
-                    <TriangleAlert
-                      className="mt-0.5 size-4 shrink-0 text-destructive"
-                      aria-hidden="true"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-destructive">
-                        خطأ إعداد: الكاميرا بلا مناطق
-                      </p>
-                      <p className="mt-1 text-[11px] leading-relaxed">
-                        لم تُرسم منطقة واحدة على «{camera.name}»، فكل رصد منها يُسجَّل «خارج
-                        المناطق» ولا يُنسب إلى منطقة عمل ولا إلى مسؤولها.
-                        {canManageZones
-                          ? " ارسم منطقة واحدة على الأقل من زر المناطق في بطاقة الكاميرا."
-                          : " رسم المناطق يحتاج صلاحية إدارة المناطق؛ أبلغ مسؤول السلامة في موقعك."}
-                      </p>
-                      {canManageZones && (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="mt-3"
-                          onClick={() => setZonesFor(camera)}
-                        >
-                          <Map />
-                          رسم المناطق
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                ) : null}
+                ) : (
+                  <ZoneNotAppliedNotice
+                    camera={camera}
+                    canManageZones={canManageZones}
+                    onDrawZones={setZonesFor}
+                  />
+                )}
                 {camera.source_type === "usb" && (
                   <p className="source-help mb-5">
                     USB محلي — تطوير وتجربة فقط، غير مسموح للإنتاج.

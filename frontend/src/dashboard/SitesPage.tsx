@@ -36,7 +36,9 @@ function SiteForm({ site, onSuccess }: { site?: Site; onSuccess: () => void }) {
           id="site-name"
           className="field"
           required
-          maxLength={100}
+          // The server widened sites.name to 200: a real plant name (118 Arabic characters was
+          // the case that started it) was refused with a 422 by a form that stopped at 100.
+          maxLength={200}
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="مثال: مصنع المنطقة الصناعية"

@@ -123,9 +123,10 @@ export function AlertFailureNotice({ summary }: { summary: AlertFailureSummary }
         >
           <p className="text-xs font-medium">{heldAlerts(held)}</p>
           <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-            رصدها النظام وسجّلها كمخالفة، لكن قواعد التكرار حجبت التنبيه: تنبيه واحد لكل حادثة، ثم
-            تهدئة ثم إعادة تسليح قبل تنبيه جديد عن المخالفة نفسها. المخالفة مسجّلة في السجل، ولم يصل
-            عنها تنبيه؛ صفحة هادئة هنا لا تعني أنها انتهت أو أنها عولجت.
+            رصدها النظام، لكن قواعد التكرار حجبت التنبيه عن المخالفة المسجّلة: تنبيه واحد لكل حادثة،
+            ثم تهدئة ثم إعادة تسليح قبل تنبيه جديد عن الحادثة نفسها. الحادثة مسجّلة في السجل مرة
+            واحدة، وهذه التكرارات ليست مخالفات جديدة ولم يصل عنها تنبيه؛ صفحة هادئة هنا لا تعني أنها
+            انتهت أو أنها عولجت.
           </p>
           <p className="mt-1 text-[11px] text-muted-foreground">
             آخر ساعة: <span className="latin text-foreground">{num(heldHour)}</span> — آخر 24 ساعة:{" "}

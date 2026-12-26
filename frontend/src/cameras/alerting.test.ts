@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { camerasThatCannotAlert, cannotAlert } from "./alerting"
+import { camerasWithNoPpeAlert, cannotRaisePpeAlert } from "./alerting"
 import type { Camera } from "@/types"
 
 function camera(overrides: Partial<Camera> = {}): Camera {
@@ -30,40 +30,58 @@ function camera(overrides: Partial<Camera> = {}): Camera {
   }
 }
 
-describe("a camera that cannot alert", () => {
-  it("is a silent camera with no zone drawn", () => {
-    expect(cannotAlert(camera({ zone_missing: true }))).toBe(true)
+describe("a camera that raises no PPE alert", () => {
+  it("is a silent camera with no work zone", () => {
+    expect(cannotRaisePpeAlert(camera({ work_zone_missing: true, zone_missing: true }))).toBe(true)
   })
 
-  it("is not a silent camera that has a zone", () => {
-    // The gate has something to match, so the camera alerts inside it.
-    expect(cannotAlert(camera({ zone_missing: false }))).toBe(false)
+  it("is a silent camera whose only zones are not work zones", () => {
+    // The gate derives silent from the configured mode whenever no work zone exists, so a camera
+    // with a restricted or ignore polygon and nothing else drops every PPE detection too. This is
+    // the operator who drew the hazard area on the gate camera and stopped.
+    expect(cannotRaisePpeAlert(camera({ work_zone_missing: true, zone_missing: false }))).toBe(true)
   })
 
-  it("is not a whole-frame camera with no zone", () => {
-    // The grandfathered behaviour: it alerts on the whole picture. Loud, but not blind.
-    expect(cannotAlert(camera({ zone_mode: "whole_frame", zone_missing: true }))).toBe(false)
+  it("is not a silent camera that has a work zone", () => {
+    expect(cannotRaisePpeAlert(camera({ work_zone_missing: false, zone_missing: false }))).toBe(
+      false,
+    )
+  })
+
+  it("is not a whole-frame camera with no work zone", () => {
+    // The grandfathered behaviour: it raises PPE alerts on the whole picture. Loud, not silent.
+    expect(
+      cannotRaisePpeAlert(
+        camera({ zone_mode: "whole_frame", work_zone_missing: true, zone_missing: true }),
+      ),
+    ).toBe(false)
   })
 
   it("is not a camera whose zone gate is off", () => {
     // With the gate off the zones are not applied at all, so a silent mode is inert.
-    expect(cannotAlert(camera({ zone_missing: true, zone_gate_mode: "off" }))).toBe(false)
+    expect(cannotRaisePpeAlert(camera({ work_zone_missing: true, zone_gate_mode: "off" }))).toBe(
+      false,
+    )
   })
 
   it("is not a camera the API did not answer for", () => {
-    // An older response leaves zone_missing out. "Not asked" is not "none drawn".
-    expect(cannotAlert(camera())).toBe(false)
-    expect(cannotAlert(camera({ zone_missing: undefined }))).toBe(false)
+    // An older response leaves work_zone_missing out. "Not asked" is not "none drawn", and the
+    // old `zone_missing` answer does not stand in for it.
+    expect(cannotRaisePpeAlert(camera())).toBe(false)
+    expect(cannotRaisePpeAlert(camera({ zone_missing: true }))).toBe(false)
+    expect(cannotRaisePpeAlert(camera({ work_zone_missing: undefined }))).toBe(false)
+    // `null` is the server saying it did not load the zones for this response.
+    expect(cannotRaisePpeAlert(camera({ work_zone_missing: null }))).toBe(false)
   })
 })
 
-describe("the cameras that cannot alert", () => {
-  it("counts only the blind ones", () => {
-    const list = camerasThatCannotAlert([
-      camera({ id: 1, zone_missing: true }),
-      camera({ id: 2, zone_mode: "whole_frame", zone_missing: true }),
-      camera({ id: 3, zone_missing: false }),
-      camera({ id: 4, zone_missing: true }),
+describe("the cameras that raise no PPE alert", () => {
+  it("counts only those, including the ones whose zones are not work zones", () => {
+    const list = camerasWithNoPpeAlert([
+      camera({ id: 1, work_zone_missing: true, zone_missing: true }),
+      camera({ id: 2, zone_mode: "whole_frame", work_zone_missing: true }),
+      camera({ id: 3, work_zone_missing: false }),
+      camera({ id: 4, work_zone_missing: true, zone_missing: false }),
     ])
     expect(list.map((item) => item.id)).toEqual([1, 4])
   })

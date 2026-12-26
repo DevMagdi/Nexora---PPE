@@ -223,12 +223,6 @@ export function normalizeLiveCounts(raw: unknown): LiveCounts | null {
 }
 
 /** Arabic counts its nouns: one camera, two cameras, three to ten, eleven and up. */
-/** Alerts the repeat rules held back, counted in Arabic: "مخالفة واحدة", "مخالفتان", "189 مخالفة". */
-export function heldAlerts(count: number): string {
-  if (count === 1) return "مخالفة واحدة رصدها النظام ولم يُرسل تنبيهها"
-  if (count === 2) return "مخالفتان رصدهما النظام ولم يُرسل تنبيههما"
-  return `${num(count)} مخالفة رصدها النظام ولم يُرسل تنبيهها`
-}
 export function cameraCount(count: number): string {
   const noun =
     count === 1
@@ -239,4 +233,16 @@ export function cameraCount(count: number): string {
           ? "كاميرات"
           : "كاميرا"
   return count === 1 || count === 2 ? noun : `${num(count)} ${noun}`
+}
+/**
+ * Alerts the repeat rules held back, counted in Arabic.
+ *
+ * Counted as alerts, not as incidents: the rows are suppressed alerts about violations the system
+ * recorded, and one standing violation produces many of them. "189 مخالفة" would put a larger
+ * number of incidents in a supervisor's head than happened.
+ */
+export function heldAlerts(count: number): string {
+  if (count === 1) return "تنبيه واحد محتجز لم يُرسل"
+  if (count === 2) return "تنبيهان محتجزان لم يُرسلا"
+  return `${num(count)} تنبيهًا محتجزًا لم يُرسل`
 }

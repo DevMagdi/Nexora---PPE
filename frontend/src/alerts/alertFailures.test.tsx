@@ -88,10 +88,14 @@ describe("alerts the repeat rules held back", () => {
         })}
       />,
     )
-    expect(html).toContain("177 مخالفة رصدها النظام ولم يُرسل تنبيهها")
+    expect(html).toContain("177 تنبيهًا محتجزًا لم يُرسل")
     expect(html).toContain("كاميرا خط التعبئة")
-    // The supervisor has to understand that the incident was not resolved by the quiet.
+    // The supervisor has to understand that the incident was not resolved by the quiet, and
+    // that the repeats above are not violations of their own: only the incident is in the log.
     expect(html).toContain("صفحة هادئة هنا لا تعني أنها انتهت")
+    expect(html).toContain("الحادثة مسجّلة في السجل مرة واحدة")
+    expect(html).toContain("هذه التكرارات ليست مخالفات جديدة")
+    expect(html).not.toContain("المخالفة مسجّلة في السجل")
     // Counted by the rule that held them, in Arabic rather than the handler's key.
     expect(html).toContain("التهدئة")
     expect(html).toContain("إعادة التسليح")
@@ -105,13 +109,13 @@ describe("alerts the repeat rules held back", () => {
         summary={summary({ suppressed: [{ camera: "أ", last_hour: 1, last_day: 1 }] })}
       />,
     )
-    expect(one).toContain("مخالفة واحدة رصدها النظام ولم يُرسل تنبيهها")
+    expect(one).toContain("تنبيه واحد محتجز لم يُرسل")
     const two = renderToStaticMarkup(
       <AlertFailureNotice
         summary={summary({ suppressed: [{ camera: "أ", last_hour: 2, last_day: 2 }] })}
       />,
     )
-    expect(two).toContain("مخالفتان رصدهما النظام ولم يُرسل تنبيههما")
+    expect(two).toContain("تنبيهان محتجزان لم يُرسلا")
   })
 
   it("keeps them on screen when no channel is configured at all", () => {
@@ -128,7 +132,7 @@ describe("alerts the repeat rules held back", () => {
       />,
     )
     expect(html).toContain("التنبيهات لا تصل إلى أي شخص")
-    expect(html).toContain("177 مخالفة رصدها النظام ولم يُرسل تنبيهها")
+    expect(html).toContain("177 تنبيهًا محتجزًا لم يُرسل")
     expect(html).toContain("كاميرا خط التعبئة")
   })
 })
