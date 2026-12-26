@@ -14,6 +14,7 @@ import {
 } from "@/lib/api"
 import { getErrorMessage } from "@/lib/utils"
 import { VEST_COLOURS, defaultTolerance, vestColour } from "./vestColours"
+import { windowProblem } from "./zoneWindow"
 import type { Camera, VestColour, ZoneKind } from "@/types"
 
 // ISO weekdays, the numbering the API stores. The site works Sunday to Thursday, so the
@@ -70,6 +71,10 @@ export default function ZoneEditor({
   // the ground an alert is measured on is a new zone, and it leaves a create/delete trail.
   const [editing, setEditing] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // The window rules the form can check itself. The API refuses the same shapes, in English,
+  // after the request; a rule this screen can state is a rule it should not hand over.
+  const windowError =
+    kind === "restricted" ? windowProblem({ mode: windowMode, days, start, end }) : null
   // Local copy: the camera object handed in is a snapshot, so after a successful save the
   // radio would keep showing the old policy until the whole list refetched.
   const [mode, setLocalMode] = useState<"silent" | "whole_frame">(camera.zone_mode)
@@ -309,11 +314,23 @@ export default function ZoneEditor({
             </select>
             {kind === "restricted" && (
               <div className="space-y-2 rounded-lg border border-red-500/40 bg-red-500/5 p-3">
-                <p className="text-xs font-medium">متى تكون المنطقة محظورة؟</p>
+                <label className="block text-xs font-medium" htmlFor="zone-window-mode">
+                  متى تكون المنطقة محظورة؟
+                </label>
                 <select
+                  id="zone-window-mode"
                   className="field"
                   value={windowMode}
-                  onChange={(event) => setWindowMode(event.target.value as "always" | "hours")}
+                  onChange={(event) => {
+                    const next = event.target.value as "always" | "hours"
+                    setWindowMode(next)
+                    // Hours with no day ticked is the state the API refuses, so the seven days
+                    // are ticked for the operator instead of left as a rule to discover. A
+                    // window they then narrow is a decision they made, and what is ticked is
+                    // visible before they save.
+                    if (next === "hours" && days.length === 0)
+                      setDays(WEEKDAYS.map((day) => day.value))
+                  }}
                 >
                   <option value="always">على مدار اليوم</option>
                   <option value="hours">في ساعات وأيام محددة</option>
@@ -365,6 +382,11 @@ export default function ZoneEditor({
                       إلى 06:00 يوم الجمعة يعني من ليلة الجمعة حتى صباح السبت. خارج هذه الساعات لا
                       يصدر أي تنبيه.
                     </p>
+                    {windowError && (
+                      <p role="alert" className="text-[11px] font-medium text-amber-300">
+                        {windowError}
+                      </p>
+                    )}
                   </>
                 )}
                 <div className="space-y-2 border-t border-red-500/20 pt-3">
@@ -468,7 +490,7 @@ export default function ZoneEditor({
               <div className="flex gap-2">
                 <Button
                   size="sm"
-                  disabled={saveEdit.isPending}
+                  disabled={saveEdit.isPending || windowError !== null}
                   onClick={() => saveEdit.mutate(editing)}
                 >
                   حفظ التعديل
@@ -481,7 +503,7 @@ export default function ZoneEditor({
           )}
           <Button
             className="w-full"
-            disabled={points.length < 3 || save.isPending}
+            disabled={points.length < 3 || save.isPending || windowError !== null}
             onClick={() => save.mutate()}
           >
             {save.isPending ? <Loader2 className="animate-spin" /> : null}
