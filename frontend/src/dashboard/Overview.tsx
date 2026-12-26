@@ -34,11 +34,11 @@ import EventTable from "@/violations/EventTable"
 import {
   CHART_COLORS,
   LOCALE,
-  classLabel,
   processedEvents,
   formatDate,
   formatTime,
   num,
+  violationLabel,
 } from "@/lib/formatters"
 import { useViolations } from "@/hooks/useNexora"
 import { readFailure, type ReadFailure } from "@/lib/readFailure"
@@ -411,7 +411,7 @@ export default function Overview({
                         className="size-2 rounded-sm"
                         style={{ background: CHART_COLORS[index % CHART_COLORS.length] }}
                       />
-                      {classLabel(item.type)}
+                      {violationLabel(item.type)}
                     </span>
                     <span className="latin">{num(item.count)}</span>
                   </div>

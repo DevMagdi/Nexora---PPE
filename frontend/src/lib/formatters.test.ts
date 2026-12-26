@@ -77,6 +77,16 @@ describe("an event row names the event that happened", () => {
     expect(violationLabel("NO-Safety Vest")).toBe("بدون سترة عاكسة")
   })
 
+  it("keeps the detection-class fallback away from an event's type", () => {
+    // The overview legend and the events table both label a row from its violation type.
+    // classLabel() is for detection classes; asked for a violation type it still answers
+    // «فئة غير مدعومة», which is exactly the sentence that must not appear on an event the
+    // product recorded. The overview legend called it with the type, so a restricted-zone
+    // entry was unsupported on the landing screen too.
+    expect(classLabel("restricted_zone")).toBe("فئة غير مدعومة")
+    expect(violationLabel("restricted_zone")).toBe("دخول منطقة محظورة")
+  })
+
   it("prints a type it does not know as its own code, not as an unsupported class", () => {
     // «فئة غير مدعومة» claims the product cannot handle the event, which is a different and
     // worse statement than "this screen has no words for this code yet" - and the code is
