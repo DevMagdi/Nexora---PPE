@@ -25,7 +25,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from app.core.zone_windows import ZoneWindow
+from app.core.zone_windows import ZoneWindow, window_from_row
 
 WORK_ZONE = "work"
 IGNORE_ZONE = "ignore"
@@ -76,6 +76,35 @@ class Zone:
             raise ValueError("Only a restricted zone carries a window of hours")
         if self.vest_colour is not None and self.kind != RESTRICTED_ZONE:
             raise ValueError("Only a restricted zone carries a vest colour")
+
+
+def zone_from_row(row) -> Zone:
+    """One stored ``camera_zones`` row as the Zone the frame loop reads.
+
+    Every field a zone can carry has to travel from the row, and it has to travel the same
+    way from every place that builds one. The console start, the push after a zone edit and
+    the service restart each built this list on their own, and they did not agree: the start
+    dropped the name, and later the hours and the vest colour. A restricted zone without its
+    window is not a smaller zone, it is an armed one, so two paths that disagree here
+    disagree about whether a closed area is closed.
+
+    Kept in one place for that reason: a caller that wants a zone from a row does not get to
+    choose which of its fields matter.
+    """
+    window = None
+    if getattr(row, "kind", "") == RESTRICTED_ZONE:
+        # Only a restricted zone carries hours. A row that somehow has a window on another
+        # kind is still loaded armed round the clock, rather than refusing to start a camera
+        # over a bad row.
+        window = window_from_row(row)
+    return Zone(
+        kind=row.kind,
+        polygon=normalize_polygon(row.polygon),
+        name=row.name,
+        window=window,
+        vest_colour=getattr(row, "vest_colour", None),
+        vest_tolerance_degrees=getattr(row, "vest_tolerance_degrees", None),
+    )
 
 
 def normalize_polygon(points: Iterable[Sequence[float]]) -> Polygon:

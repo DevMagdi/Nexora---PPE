@@ -41,7 +41,7 @@ from app.core.model_status import rules_the_checkpoint_cannot_alert
 from app.core.ppe import sanitize_enabled_classes
 from app.core.rate_limit import get_client_ip
 from app.core.zone_windows import ALWAYS, HOURS, describe, format_clock, window_from_row
-from app.core.zones import WORK_ZONE, Zone, normalize_polygon, zone_conflicts
+from app.core.zones import WORK_ZONE, normalize_polygon, zone_conflicts, zone_from_row
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.availability import database_refused_statement
 from app.db.models import Camera, CameraZone, Site, User
@@ -580,14 +580,12 @@ async def start_camera(
         .scalars()
         .all()
     )
-    # The name travels with the polygon: it is what the violation and the alert say instead
-    # of "المنطقة 3". Without it here, every camera started from this screen produced
-    # events with an empty zone while a service restart produced them with the right one.
-    zone_objects = [
-        Zone(kind=row.kind, polygon=normalize_polygon(row.polygon), name=row.name)
-        for row in zone_rows
-        if row.is_enabled
-    ]
+    # The whole row travels, not just the polygon: the name is what the violation and the
+    # alert say instead of "المنطقة 3", and a restricted zone's hours are what decides
+    # whether it is armed at all. Built here field by field, this list disagreed with the one
+    # the service builds on restart, and a zone handed over without its hours is an armed
+    # zone: a closed area alerted until the next reboot.
+    zone_objects = [zone_from_row(row) for row in zone_rows if row.is_enabled]
     try:
         ok = await manager.start_camera(
             camera_id,
@@ -719,17 +717,7 @@ async def _push_zones(db: AsyncSession, camera_id: DbId, request: Request) -> No
         .all()
     )
     try:
-        zones = [
-            Zone(
-                kind=row.kind,
-                polygon=normalize_polygon(row.polygon),
-                name=row.name,
-                window=window_from_row(row) if row.kind == "restricted" else None,
-                vest_colour=getattr(row, "vest_colour", None),
-                vest_tolerance_degrees=getattr(row, "vest_tolerance_degrees", None),
-            )
-            for row in rows
-        ]
+        zones = [zone_from_row(row) for row in rows]
     except ValueError as exc:
         # A stored polygon that cannot be read is a data problem, not a reason to report the
         # write that already succeeded as a failure. The worker keeps the zones it has, and

@@ -40,8 +40,7 @@ from app.core.logging import get_logger
 from app.core.ppe import canonical_class_name, display_classes, sanitize_enabled_classes
 from app.core.restricted import RestrictedEntryChecker, restricted_entries
 from app.core.violation_checker import ViolationChecker, apply_persist_floor
-from app.core.zone_windows import window_from_row
-from app.core.zones import Zone, apply_zones, dropped_by_gate, normalize_polygon, owning_person
+from app.core.zones import apply_zones, dropped_by_gate, owning_person, zone_from_row
 from app.db.repository import record_alert_log, record_health_event, save_violation
 
 logger = get_logger(__name__)
@@ -294,23 +293,9 @@ class CameraManager:
                 )
                 zones_by_camera: dict[int, list] = {}
                 for row in zone_result.scalars().all():
-                    zones_by_camera.setdefault(row.camera_id, []).append(
-                        Zone(
-                            kind=row.kind,
-                            polygon=normalize_polygon(row.polygon),
-                            name=row.name,
-                            # Only a restricted zone carries hours. A row that somehow has a
-                            # window on another kind is still loaded, armed round the clock,
-                            # rather than refusing to start the camera over a bad row.
-                            window=(
-                                window_from_row(row)
-                                if getattr(row, "kind", "") == "restricted"
-                                else None
-                            ),
-                            vest_colour=getattr(row, "vest_colour", None),
-                            vest_tolerance_degrees=getattr(row, "vest_tolerance_degrees", None),
-                        )
-                    )
+                    # Every field of the row, from the one place that knows them all: a zone
+                    # built here and a zone built by a console start must be the same zone.
+                    zones_by_camera.setdefault(row.camera_id, []).append(zone_from_row(row))
         except Exception as exc:
             self._cameras_loaded = False
             logger.error(

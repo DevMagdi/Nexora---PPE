@@ -31,6 +31,7 @@ from app.core.zones import (
     apply_zones,
     normalize_polygon,
     zone_conflicts,
+    zone_from_row,
 )
 from app.db.models import Camera
 
@@ -235,6 +236,62 @@ def test_a_stored_window_comes_back_as_it_was_set() -> None:
     assert window.days == (5, 6)
     assert window.start == time(22, 0)
     assert window.end == time(6, 0)
+
+
+def test_a_zone_row_reaches_the_frame_loop_with_every_field_it_was_stored_with() -> None:
+    """A stored row becomes a Zone in exactly one place, and nothing is left behind.
+
+    The console start, the push after a zone edit and the service restart each used to build
+    this list themselves, and they did not agree: the start dropped the zone's name, and
+    later its hours and its vest colour. A restricted zone without its hours is not a zone
+    with fewer options, it is an armed one - which is how a zone closed between 03:00 and
+    03:30 alerted at 00:22.
+    """
+
+    class Row:
+        kind = RESTRICTED_ZONE
+        polygon = [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]]
+        name = "مخزن المواد الكيميائية"
+        window_mode = HOURS
+        window_days = [6, 7]
+        window_start = "03:00"
+        window_end = "03:30"
+        vest_colour = "yellow"
+        vest_tolerance_degrees = 12
+
+    zone = zone_from_row(Row())
+    assert zone.name == "مخزن المواد الكيميائية"
+    assert zone.polygon == normalize_polygon(Row.polygon)
+    assert zone.window is not None
+    assert zone.window.days == (6, 7)
+    assert zone.window.start == time(3, 0)
+    assert zone.window.end == time(3, 30)
+    assert zone.vest_colour == "yellow"
+    assert zone.vest_tolerance_degrees == 12
+    # Read, not assumed: this zone is disarmed at 00:22 Cairo and armed at 03:10.
+    assert not zone.window.armed(datetime(2026, 12, 26, 22, 22, tzinfo=UTC))
+    assert zone.window.armed(datetime(2026, 12, 27, 1, 10, tzinfo=UTC))
+
+
+def test_a_work_zone_row_is_armed_round_the_clock_even_with_a_stray_window() -> None:
+    """A work zone has no hours, so a stray window on its row must not arm or disarm it.
+
+    A bad row is a reason to say so, never a reason to refuse to start the camera or to
+    change what the gate does with the ground it describes.
+    """
+
+    class Row:
+        kind = WORK_ZONE
+        polygon = [[0.0, 0.0], [0.5, 0.0], [0.5, 1.0], [0.0, 1.0]]
+        name = "خط التعبئة"
+        window_mode = HOURS
+        window_days = [1]
+        window_start = "03:00"
+        window_end = "03:30"
+
+    zone = zone_from_row(Row())
+    assert zone.window is None
+    assert zone.kind == WORK_ZONE
 
 
 # ---------------------------------------------------------------------------

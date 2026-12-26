@@ -1,21 +1,48 @@
 """A console start must carry what the camera was configured with.
 
-Two things were dropped on this path and both are invisible until a client reads an alert:
+Four things were dropped on this path and every one of them is invisible until a client
+reads an alert:
 
 - the work zone's name, so every event produced after a start from the screen had an empty
   zone while the same camera restarted by the service named the area correctly;
-- the zone gate mode, so a camera set to `off` or `unanchored` came back as `anchored`.
+- the zone gate mode, so a camera set to `off` or `unanchored` came back as `anchored`;
+- the hours a restricted zone is armed for, so a zone closed between 03:00 and 03:30 was
+  handed to the frame loop with no window at all - which the detector reads as armed round
+  the clock - and alerted at 00:22. The service restart passed the window, so the same zone
+  was honoured after a reboot and ignored after a click on «تشغيل المصدر»;
+- the vest colour a restricted zone authorises, so the whole authorisation layer was off
+  after a console start and every entry was stored as a plain restricted entry.
 
-The service-restart path already passed both, which is why nothing failed loudly: the two
-start paths disagreed, and only one of them was ever exercised by the demo.
+The service-restart path passed all four, which is why nothing failed loudly: the two start
+paths disagreed, and only one of them was ever exercised by the demo. The last two are the
+same mistake as the first - a Zone built field by field in a second place - so the tests
+below are written against what the frame loop does with the zone, not against the keyword.
 """
 
 from __future__ import annotations
+
+from datetime import UTC, datetime
 
 import pytest
 
 from app.api.routes import cameras as cameras_route
 from app.core.config import settings
+from app.core.detector import Detection
+from app.core.restricted import RestrictedEntryChecker, restricted_entries
+
+FRAME_WIDTH = 1280
+FRAME_HEIGHT = 720
+# The instant from the report that found this: 00:22 Cairo, outside a 03:00-03:30 window.
+OUTSIDE_THE_WINDOW = datetime(2026, 12, 26, 22, 22, tzinfo=UTC)
+# 03:10 Cairo the same night, inside it.
+INSIDE_THE_WINDOW = datetime(2026, 12, 27, 1, 10, tzinfo=UTC)
+
+
+def person_inside_the_zone() -> Detection:
+    """One person whose ground point (bottom-centre) falls inside the polygons below."""
+    return Detection(
+        class_id=0, class_name="Person", confidence=0.86, x1=300, y1=200, x2=500, y2=600
+    )
 
 
 class RecordingManager:
@@ -110,3 +137,113 @@ async def test_start_passes_the_zone_name_and_the_configured_gate(
     assert [z.kind for z in zones] == ["work"]
     assert call["zone_gate_mode"] == "off"
     assert call["zone_mode"] == "silent"
+
+
+async def _started_zones(test_client, monkeypatch, zone_payload):
+    """Create a camera and one zone, start it from the console route, and return the zones
+    the route handed to the manager - the list the frame loop actually reads."""
+    manager = RecordingManager()
+    monkeypatch.setattr(cameras_route, "get_camera_manager", lambda request: manager)
+
+    camera = await test_client.post(
+        "/api/v1/cameras",
+        json={
+            "name": "CAM-02",
+            "source_type": "rtsp",
+            "source_uri": "rtsp://192.168.10.21:554/stream1",
+            "enabled_classes": ["helmet", "vest"],
+        },
+    )
+    assert camera.status_code == 201, camera.text
+    camera_id = camera.json()["id"]
+
+    zone = await test_client.post(f"/api/v1/cameras/{camera_id}/zones", json=zone_payload)
+    assert zone.status_code == 201, zone.text
+
+    started = await test_client.post(f"/api/v1/cameras/{camera_id}/start")
+    assert started.status_code == 200, started.text
+    assert len(manager.calls) == 1
+    return camera_id, manager.calls[0]["zones"]
+
+
+async def test_a_restricted_zone_started_from_the_console_stays_disarmed_outside_its_hours(
+    test_client, rtsp_policy, monkeypatch
+):
+    """A restricted zone with hours that exclude now must write nothing after a console start.
+
+    This is the defect as it was seen on a running stack: a zone configured 03:00-03:30 on
+    all seven days wrote a critical restricted-zone violation at 00:22 Cairo. The rule in
+    ZoneWindow was right and the service restart honoured it; the console start handed the
+    worker the same polygon with no window, and no window means armed round the clock.
+    """
+    camera_id, zones = await _started_zones(
+        test_client,
+        monkeypatch,
+        {
+            "name": "منطقة محظورة — نافذة مغلقة",
+            "kind": "restricted",
+            "polygon": [[0.1, 0.2], [0.9, 0.2], [0.9, 0.95], [0.1, 0.95]],
+            "is_enabled": True,
+            "window": {
+                "mode": "hours",
+                "days": [1, 2, 3, 4, 5, 6, 7],
+                "start": "03:00",
+                "end": "03:30",
+            },
+        },
+    )
+
+    frame = [person_inside_the_zone()]
+    # Nothing inside the zone at the disarmed instant, so the frame loop's violation list
+    # stays empty: restricted_entries is the only thing that feeds the restricted checker.
+    assert (
+        restricted_entries(frame, zones, FRAME_WIDTH, FRAME_HEIGHT, moment=OUTSIDE_THE_WINDOW) == []
+    )
+    # And the alert path itself stays silent through the sustain window, not only the frame.
+    checker = RestrictedEntryChecker(cooldown_seconds=60, persist_seconds=8)
+    entries = restricted_entries(frame, zones, FRAME_WIDTH, FRAME_HEIGHT, moment=OUTSIDE_THE_WINDOW)
+    assert checker.check(camera_id, entries, now=0.0) == []
+    assert checker.check(camera_id, entries, now=30.0) == []
+
+    # The control: the same zone and the same person inside the window still alert, so the
+    # test cannot be satisfied by handing the worker a zone that never fires.
+    armed = restricted_entries(frame, zones, FRAME_WIDTH, FRAME_HEIGHT, moment=INSIDE_THE_WINDOW)
+    assert [entry.zone for entry in armed] == ["منطقة محظورة — نافذة مغلقة"]
+    # The sustain window has to pass before the alert is written, exactly as in the frame loop.
+    assert checker.check(camera_id, armed, now=60.0) == []
+    assert [event.violation_type for event in checker.check(camera_id, armed, now=69.0)] == [
+        "restricted_zone"
+    ]
+
+
+async def test_a_restricted_zone_started_from_the_console_keeps_its_vest_colour(
+    test_client, rtsp_policy, monkeypatch
+):
+    """The authorisation layer must survive a console start too.
+
+    A zone that names the colour its authorised people wear reports authorised, unauthorised
+    or undetermined. Started from the console it was handed over with no colour, which reads
+    as "this zone has no authorisation layer", so every entry was stored as a plain
+    restricted entry and a person in the wrong colour was never named as unauthorised.
+    """
+    _camera_id, zones = await _started_zones(
+        test_client,
+        monkeypatch,
+        {
+            "name": "مخزن المواد الكيميائية",
+            "kind": "restricted",
+            "polygon": [[0.1, 0.2], [0.9, 0.2], [0.9, 0.95], [0.1, 0.95]],
+            "is_enabled": True,
+            "vest_colour": "yellow",
+            "vest_tolerance_degrees": 12,
+        },
+    )
+
+    # No frame supplied, so the colour cannot be read: the honest verdict is undetermined,
+    # which is a different violation type from the plain entry. A zone with no colour at all
+    # never reaches this type, so this is the authorisation layer being present and speaking.
+    entries = restricted_entries(
+        [person_inside_the_zone()], zones, FRAME_WIDTH, FRAME_HEIGHT, moment=OUTSIDE_THE_WINDOW
+    )
+    assert [entry.violation_type for entry in entries] == ["restricted_zone_undetermined"]
+    assert entries[0].verdict == "undetermined"
