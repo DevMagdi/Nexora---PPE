@@ -585,7 +585,27 @@ async def start_camera(
     # whether it is armed at all. Built here field by field, this list disagreed with the one
     # the service builds on restart, and a zone handed over without its hours is an armed
     # zone: a closed area alerted until the next reboot.
-    zone_objects = [zone_from_row(row) for row in zone_rows if row.is_enabled]
+    #
+    # A row that cannot be read is a data problem the operator has to see, not a traceback.
+    # zone_from_row validates the polygon and the window, and both live in the database, so a
+    # corrupt row used to answer 500 at the moment somebody pressed تشغيل المصدر - which says
+    # nothing about which zone is bad. The answer names the row and leaves the camera stopped
+    # rather than running on a guess about a closed area; the zone edit push path answers the
+    # same ValueError by keeping the zones it has.
+    zone_objects = []
+    for row in zone_rows:
+        if not row.is_enabled:
+            continue
+        try:
+            zone_objects.append(zone_from_row(row))
+        except ValueError:
+            cam.is_active = False
+            cam.last_error = (
+                f"تعذّر تشغيل الكاميرا: المنطقة المحفوظة #{row.id} لا يمكن قراءتها. "
+                "افتح مناطق هذه الكاميرا وأعد رسم المنطقة أو احذفها، ثم شغّلها من جديد."
+            )
+            await db.commit()
+            raise HTTPException(status_code=422, detail=cam.last_error) from None
     # The drawing is checked here too: a contradiction saved before this start is still a
     # contradiction, and the operator hears about it now rather than at the next zone edit.
     report_zone_conflicts(camera_id, zone_objects)

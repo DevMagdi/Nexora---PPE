@@ -24,11 +24,13 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import update
 
 from app.api.routes import cameras as cameras_route
 from app.core.config import settings
 from app.core.detector import Detection
 from app.core.restricted import RestrictedEntryChecker, restricted_entries
+from app.db.models import Camera, CameraZone
 from tests.support import log_records
 
 FRAME_WIDTH = 1280
@@ -302,3 +304,102 @@ async def test_a_contradictory_drawing_warns_when_the_camera_is_started(
         "restricted zone منطقة محظورة overlaps ignore zone منطقة تجاهل" in message
         for message in messages
     ), messages
+
+
+async def test_a_stored_zone_that_cannot_be_read_answers_422_and_names_it(
+    test_client, rtsp_policy, monkeypatch, db_session
+):
+    """A corrupt zone row is a 422 that names the zone, not a traceback.
+
+    Once the start route began reading the stored window, a window nobody can parse raised
+    ValueError inside the request and answered 500 - an answer that tells the operator nothing
+    about which zone to fix, at the moment they pressed «تشغيل المصدر». A polygon that cannot be
+    read was already a 500 on the same line, so both are answered here: the camera stays stopped,
+    the worker is handed nothing, and the message names the row. The zone-edit push path answers
+    the same error by keeping the zones it has, which is right for a write that already
+    succeeded; a start has nothing to keep, so it refuses instead.
+    """
+    manager = RecordingManager()
+    monkeypatch.setattr(cameras_route, "get_camera_manager", lambda request: manager)
+
+    camera = await test_client.post(
+        "/api/v1/cameras",
+        json={
+            "name": "CAM-04",
+            "source_type": "rtsp",
+            "source_uri": "rtsp://192.168.10.23:554/stream1",
+            "enabled_classes": ["helmet"],
+        },
+    )
+    assert camera.status_code == 201, camera.text
+    camera_id = camera.json()["id"]
+    zone = await test_client.post(
+        f"/api/v1/cameras/{camera_id}/zones",
+        json={
+            "name": "منطقة محظورة — نافذة مغلقة",
+            "kind": "restricted",
+            "polygon": [[0.1, 0.2], [0.9, 0.2], [0.9, 0.95], [0.1, 0.95]],
+            "is_enabled": True,
+            "window": {"mode": "hours", "days": [1, 2, 3], "start": "03:00", "end": "03:30"},
+        },
+    )
+    assert zone.status_code == 201, zone.text
+    zone_id = zone.json()["id"]
+
+    # A row written by an older client, or edited by hand, can hold a clock the parser refuses.
+    await db_session.execute(
+        update(CameraZone).where(CameraZone.id == zone_id).values(window_start="03:0x")
+    )
+    await db_session.commit()
+
+    started = await test_client.post(f"/api/v1/cameras/{camera_id}/start")
+    assert started.status_code == 422, started.text
+    assert f"#{zone_id}" in started.json()["detail"]
+    assert manager.calls == []
+
+    row = await db_session.get(Camera, camera_id)
+    await db_session.refresh(row)
+    assert row.is_active is False
+    assert row.last_error and f"#{zone_id}" in row.last_error
+
+
+async def test_a_stored_polygon_that_cannot_be_read_answers_422_too(
+    test_client, rtsp_policy, monkeypatch, db_session
+):
+    """The same line validates the polygon, so it is covered by the same answer."""
+    manager = RecordingManager()
+    monkeypatch.setattr(cameras_route, "get_camera_manager", lambda request: manager)
+
+    camera = await test_client.post(
+        "/api/v1/cameras",
+        json={
+            "name": "CAM-05",
+            "source_type": "rtsp",
+            "source_uri": "rtsp://192.168.10.24:554/stream1",
+            "enabled_classes": ["helmet"],
+        },
+    )
+    assert camera.status_code == 201, camera.text
+    camera_id = camera.json()["id"]
+    zone = await test_client.post(
+        f"/api/v1/cameras/{camera_id}/zones",
+        json={
+            "name": "خط التعبئة",
+            "kind": "work",
+            "polygon": [[0.1, 0.2], [0.9, 0.2], [0.9, 0.95]],
+            "is_enabled": True,
+        },
+    )
+    assert zone.status_code == 201, zone.text
+    zone_id = zone.json()["id"]
+
+    # Two points are not a polygon: normalize_polygon refuses it, and so does the route.
+    await db_session.execute(
+        update(CameraZone).where(CameraZone.id == zone_id).values(polygon=[[0.1, 0.2], [0.9, 0.2]])
+    )
+    await db_session.commit()
+
+    started = await test_client.post(f"/api/v1/cameras/{camera_id}/start")
+    assert started.status_code == 422, started.text
+    assert f"#{zone_id}" in started.json()["detail"]
+    assert manager.calls == []
