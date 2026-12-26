@@ -8,6 +8,7 @@ import {
   normalizeLiveCounts,
   num,
   parseTs,
+  violationLabel,
 } from "@/lib/formatters"
 import { resolveFrameUrl } from "@/lib/api"
 
@@ -60,5 +61,28 @@ describe("UTC timestamps and protected evidence", () => {
     expect(resolveFrameUrl("https://external.invalid/frames/evidence.jpg")).toBeNull()
     expect(resolveFrameUrl("/frames/../private")).toBeNull()
     expect(resolveFrameUrl("/frames/camera_1/event.jpg")).toBe("/frames/camera_1/event.jpg")
+  })
+})
+
+describe("an event row names the event that happened", () => {
+  it("gives each restricted-zone type its own words", () => {
+    // These four rows were printed as «فئة غير مدعومة» on the events table, so an operator
+    // reading EVT-00012 could not tell an authorised entry from an intrusion.
+    expect(violationLabel("restricted_zone")).toBe("دخول منطقة محظورة")
+    expect(violationLabel("restricted_zone_authorized")).toBe("دخول شخص مصرح")
+    expect(violationLabel("restricted_zone_unauthorized")).toBe("دخول شخص غير مصرح")
+    expect(violationLabel("restricted_zone_undetermined")).toBe("دخول — تعذّر تحديد التصريح")
+    // The PPE rows keep the words they already had: this table is not the place to rename them.
+    expect(violationLabel("NO-Hardhat")).toBe("بدون خوذة أمان")
+    expect(violationLabel("NO-Safety Vest")).toBe("بدون سترة عاكسة")
+  })
+
+  it("prints a type it does not know as its own code, not as an unsupported class", () => {
+    // «فئة غير مدعومة» claims the product cannot handle the event, which is a different and
+    // worse statement than "this screen has no words for this code yet" - and the code is
+    // something an operator can read back to support. The drift test beside the fixture is
+    // what keeps this branch out of a shipped build.
+    expect(violationLabel("restricted_zone_proposed")).toBe("restricted_zone_proposed")
+    expect(violationLabel("restricted_zone_proposed")).not.toBe("فئة غير مدعومة")
   })
 })

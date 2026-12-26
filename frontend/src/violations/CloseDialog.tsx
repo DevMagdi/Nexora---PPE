@@ -3,7 +3,7 @@ import { Loader2, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InlineError } from "@/components/Feedback"
 import Modal from "@/components/Modal"
-import { classLabel, formatDate, formatTime } from "@/lib/formatters"
+import { formatDate, formatTime, violationLabel } from "@/lib/formatters"
 import { severityLabel, statusLabel, overdueText, isOverdue } from "@/violations/lifecycle"
 import type { Violation, ViolationClosePayload } from "@/types"
 
@@ -50,7 +50,7 @@ export default function CloseDialog({
       title={`إغلاق الحدث EVT-${String(violation?.id ?? "").padStart(5, "0")}`}
       description={
         violation
-          ? `${classLabel(violation.violation_type)} · ${formatDate(violation.timestamp)} ${formatTime(violation.timestamp)} · ${statusLabel(violation)}${isOverdue(violation) ? ` · ${overdueText(violation)}` : ""}`
+          ? `${violationLabel(violation.violation_type)} · ${formatDate(violation.timestamp)} ${formatTime(violation.timestamp)} · ${statusLabel(violation)}${isOverdue(violation) ? ` · ${overdueText(violation)}` : ""}`
           : "توثيق الإجراء الذي أُغلق به الحدث"
       }
     >

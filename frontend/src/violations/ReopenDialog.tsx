@@ -3,7 +3,7 @@ import { Loader2, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { InlineError } from "@/components/Feedback"
 import Modal from "@/components/Modal"
-import { classLabel, formatDate, formatTime } from "@/lib/formatters"
+import { formatDate, formatTime, violationLabel } from "@/lib/formatters"
 import { statusLabel } from "@/violations/lifecycle"
 import { MIN_REOPEN_REASON, closureCyclesText, reopenReady } from "@/violations/reopen"
 import type { Violation, ViolationReopenPayload } from "@/types"
@@ -51,7 +51,7 @@ export default function ReopenDialog({
       title={`إعادة فتح الحدث EVT-${String(violation?.id ?? "").padStart(5, "0")}`}
       description={
         violation
-          ? `${classLabel(violation.violation_type)} · ${formatDate(violation.timestamp)} ${formatTime(violation.timestamp)} · ${statusLabel(violation)}`
+          ? `${violationLabel(violation.violation_type)} · ${formatDate(violation.timestamp)} ${formatTime(violation.timestamp)} · ${statusLabel(violation)}`
           : "إعادة الحدث إلى قائمة العمل مع تسجيل السبب"
       }
     >

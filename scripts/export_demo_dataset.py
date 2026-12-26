@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.alerts.arabic import VIOLATION_LABELS
+from app.core.alert_sounds import alert_type_catalogue
 from app.core.ppe import PPE_CLASSES
 from app.demo.plan import (
     DEMO_MARKER,
@@ -83,6 +84,11 @@ def payload() -> dict[str, object]:
             for key, config in PPE_CLASSES.items()
         ],
         "shifts": [{"key": shift.key, "label": shift.label} for shift in SHIFTS.values()],
+        # Every violation type the API can store, in the order the alert catalogue lists them.
+        # The console labels an event row from this list: a type it does not know used to reach
+        # an operator as «فئة غير مدعومة», so the console's test compares its own label table
+        # with these keys and fails the build when one is added here and not there.
+        "alert_types": alert_type_catalogue(),
         "counts": {
             "sites": len(plan.sites),
             "cameras": len(plan.cameras),

@@ -1,7 +1,7 @@
 import { CheckCheck, Eye, FileClock, Image, Loader2, RotateCcw } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Empty } from "@/components/Feedback"
-import { classLabel, formatDate, formatTime } from "@/lib/formatters"
+import { formatDate, formatTime, violationLabel } from "@/lib/formatters"
 import {
   isOverdue,
   ownerLabel,
@@ -65,7 +65,7 @@ export default function EventTable({
                     className={`h-7 w-0.5 rounded-full ${item.is_resolved ? "bg-success" : "bg-destructive"}`}
                   />
                   <div className="font-medium text-foreground">
-                    {classLabel(item.violation_type)}
+                    {violationLabel(item.violation_type)}
                     <span className="latin mt-1 block text-[9px] tracking-wide text-muted-foreground">
                       EVT-{String(item.id).padStart(5, "0")}
                     </span>

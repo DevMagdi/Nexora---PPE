@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import dataset from "../fixtures/demo-dataset.json"
-import { NEGATIVE_LABELS, RULE_LABEL, SITE_LABEL } from "@/lib/formatters"
+import { NEGATIVE_LABELS, RULE_LABEL, SITE_LABEL, VIOLATION_TYPE_KEYS } from "@/lib/formatters"
 import type { RuleKey, SiteKind, ZoneKind } from "@/types"
 
 /**
@@ -87,5 +87,16 @@ describe("the demo dataset the console is shown", () => {
 
   it("uses the evidence prefix the CSV export and the frames route both carry", () => {
     expect(dataset.evidence_prefix).toBe("demo_")
+  })
+
+  it("labels every violation type the API can store, and invents none", () => {
+    // The events table labels a row from this table. A type the API stores and the console has
+    // no words for reaches an operator as a code in the middle of an Arabic row, and before
+    // this test it reached them as «فئة غير مدعومة» - a claim that the product does not
+    // support an event it had just recorded. The catalogue is stated in Python
+    // (app/core/alert_sounds.py), exported by scripts/export_demo_dataset.py, and compared
+    // here, so a new violation type is a failing build on both sides rather than a screen
+    // that tells an operator nothing.
+    expect([...VIOLATION_TYPE_KEYS]).toEqual(dataset.alert_types.map((item) => item.key))
   })
 })

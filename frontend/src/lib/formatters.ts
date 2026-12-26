@@ -157,6 +157,58 @@ export const CHART_COLORS = [
 export function classLabel(value: string): string {
   return CLASS_LABELS[value] ?? "فئة غير مدعومة"
 }
+
+/**
+ * The violation types the API can store, and what each one is called on the screen.
+ *
+ * An event row is not a detection class. A restricted-zone entry has no PPE item in it at all,
+ * and the events table printed «فئة غير مدعومة» for all four of its types, so an operator
+ * reading EVT-00012 could not tell an authorised entry from an intrusion - on a safety screen,
+ * a row that says nothing is worse than a row that says the wrong thing, because it looks like
+ * the product does not understand its own event.
+ *
+ * The keys are the catalogue app/core/alert_sounds.py names, which is the same list the API
+ * accepts as a violation filter. frontend/tests/unit/demoDataset.drift.test.ts compares this
+ * list with the exported catalogue, so a type added there and not here fails the console build
+ * instead of reaching an operator as a blank label.
+ */
+export const VIOLATION_TYPE_KEYS = [
+  "NO-Hardhat",
+  "NO-Safety Vest",
+  "NO-Gloves",
+  "NO-Boot",
+  "NO-Goggles",
+  "restricted_zone",
+  "restricted_zone_authorized",
+  "restricted_zone_unauthorized",
+  "restricted_zone_undetermined",
+] as const
+export type ViolationType = (typeof VIOLATION_TYPE_KEYS)[number]
+export const VIOLATION_TYPE_LABELS: Record<ViolationType, string> = {
+  "NO-Hardhat": NEGATIVE_LABELS["NO-Hardhat"],
+  "NO-Safety Vest": NEGATIVE_LABELS["NO-Safety Vest"],
+  "NO-Gloves": NEGATIVE_LABELS["NO-Gloves"],
+  "NO-Boot": NEGATIVE_LABELS["NO-Boot"],
+  "NO-Goggles": NEGATIVE_LABELS["NO-Goggles"],
+  // A place, a time and a picture, exactly like a PPE event. The words are the ones the
+  // supervisor's alert already uses (app/alerts/arabic.py), so the phone and the screen say the
+  // same thing about the same entry.
+  restricted_zone: "دخول منطقة محظورة",
+  restricted_zone_authorized: "دخول شخص مصرح",
+  restricted_zone_unauthorized: "دخول شخص غير مصرح",
+  restricted_zone_undetermined: "دخول — تعذّر تحديد التصريح",
+}
+
+/**
+ * The label for one event's violation type.
+ *
+ * An unknown type prints its own code rather than «فئة غير مدعومة»: the code is something an
+ * operator can read back to support, and it does not claim the event was a class the product
+ * cannot handle. The drift test is what keeps this branch out of a shipped build.
+ */
+export function violationLabel(value: string): string {
+  return VIOLATION_TYPE_LABELS[value as ViolationType] ?? value
+}
 export function parseTs(value: string): Date {
   const trimmed = String(value ?? "").trim()
   if (!trimmed) return new Date(NaN)

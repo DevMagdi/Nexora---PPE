@@ -11,7 +11,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
 import { getViolationQueue } from "@/lib/api"
-import { classLabel, formatDate, formatTime, num } from "@/lib/formatters"
+import { formatDate, formatTime, num, violationLabel } from "@/lib/formatters"
 import {
   isOverdue,
   ownerLabel,
@@ -124,7 +124,7 @@ export default function SupervisorPage({
               <tr key={item.id}>
                 <td>
                   <div className="font-medium text-foreground">
-                    {classLabel(item.violation_type)}
+                    {violationLabel(item.violation_type)}
                   </div>
                   <span className="latin mt-1 block text-[9px] tracking-wide text-muted-foreground">
                     EVT-{String(item.id).padStart(5, "0")} · {statusLabel(item)}

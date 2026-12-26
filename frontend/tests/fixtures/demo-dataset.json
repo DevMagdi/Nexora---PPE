@@ -133,6 +133,62 @@
       "label": "الوردية الليلية"
     }
   ],
+  "alert_types": [
+    {
+      "key": "NO-Hardhat",
+      "label_ar": "بدون خوذة أمان",
+      "label_en": "No Hardhat",
+      "default_sound": "siren"
+    },
+    {
+      "key": "NO-Safety Vest",
+      "label_ar": "بدون سترة عاكسة",
+      "label_en": "No Safety Vest",
+      "default_sound": "chime"
+    },
+    {
+      "key": "NO-Gloves",
+      "label_ar": "بدون قفازات عمل",
+      "label_en": "No Gloves",
+      "default_sound": "beep"
+    },
+    {
+      "key": "NO-Boot",
+      "label_ar": "بدون حذاء أمان",
+      "label_en": "No Safety Boots",
+      "default_sound": "pulse"
+    },
+    {
+      "key": "NO-Goggles",
+      "label_ar": "بدون نظارات واقية",
+      "label_en": "No Goggles",
+      "default_sound": "alarm"
+    },
+    {
+      "key": "restricted_zone",
+      "label_ar": "دخول منطقة محظورة",
+      "label_en": "Restricted area entry",
+      "default_sound": "alarm"
+    },
+    {
+      "key": "restricted_zone_authorized",
+      "label_ar": "دخول شخص مصرح",
+      "label_en": "Authorised entry",
+      "default_sound": "chime"
+    },
+    {
+      "key": "restricted_zone_unauthorized",
+      "label_ar": "دخول شخص غير مصرح",
+      "label_en": "Unauthorised entry",
+      "default_sound": "siren"
+    },
+    {
+      "key": "restricted_zone_undetermined",
+      "label_ar": "دخول — تعذّر تحديد التصريح",
+      "label_en": "Entry, authorisation undetermined",
+      "default_sound": "pulse"
+    }
+  ],
   "counts": {
     "sites": 2,
     "cameras": 4,
