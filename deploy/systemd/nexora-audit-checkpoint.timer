@@ -1,0 +1,26 @@
+# Run the audit-chain checkpoint every hour.
+#
+# Install together with nexora-audit-checkpoint.service, then:
+#   systemctl daemon-reload && systemctl enable --now nexora-audit-checkpoint.timer
+#
+# Hourly is the cadence the trail's own documentation asks for (docs/AUDIT_TRAIL_ROLES.md): a
+# shorter gap anchors more precisely and costs one row per run, a longer one leaves more of the
+# newest rows outside the anchor.
+[Unit]
+Description=Hourly anchor of the Mantik PPE audit trail
+Documentation=file:/opt/nexora/docs/AUDIT_TRAIL_ROLES.md
+
+[Timer]
+OnCalendar=hourly
+# A checkpoint a few minutes late anchors the same rows, and the spread keeps every install
+# from hitting the database on the hour together with everything else on the host.
+AccuracySec=1min
+RandomizedDelaySec=10min
+# A host that was off over the fire time still writes the anchor on the next boot instead of
+# losing the window: the rows written in between are exactly the ones a gap would leave
+# unanchored.
+Persistent=true
+Unit=nexora-audit-checkpoint.service
+
+[Install]
+WantedBy=timers.target

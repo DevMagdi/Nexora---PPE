@@ -108,6 +108,53 @@ services:
           memory: 512M
     restart: unless-stopped
 
+  checkpoint:
+    # The audit trail's anchor, and the reason it is a service of its own rather than something
+    # the API does: the trail is append-only for the serving role, and a checkpoint written by
+    # the process the trail records is worth less than one written beside it. On the
+    # single-server install this is deploy/systemd/nexora-audit-checkpoint.timer; a container
+    # stack has no timer, so the same command runs here on the same hourly cadence.
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    env_file:
+      - .env
+    environment:
+      APP_ENV: prod
+      # Same two URLs as the app service, for the same reason: an existing .env may still carry
+      # the SQLite default, and a checkpoint written into a container's own filesystem anchors
+      # nothing that survives the container.
+      DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Run scripts/setup_onprem.py first, or on an existing volume add NEXORA_APP_PASSWORD and NEXORA_MIGRATE_PASSWORD to .env and run scripts/upgrade_to_two_roles.sql}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}}
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
+    command:
+      - sh
+      - -c
+      - |
+        while :; do
+          python -m app.cli audit-checkpoint || echo "audit checkpoint failed; the trail is not anchored" >&2
+          sleep 3600
+        done
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      data: {}
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "2"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+    restart: unless-stopped
+
   db:
     image: postgres:16-alpine
     environment:

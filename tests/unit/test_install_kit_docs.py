@@ -13,12 +13,15 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 from pathlib import Path
 
 from app.core.ppe import SHIPPED_MODEL_CLASSES, capability_report
 from scripts import ppe_pixel_budget as budget
 
-DOCS = Path(__file__).resolve().parents[2] / "docs"
+ROOT = Path(__file__).resolve().parents[2]
+DOCS = ROOT / "docs"
+SYSTEMD = ROOT / "deploy" / "systemd"
 PLACEMENT_EN = DOCS / "CAMERA_PLACEMENT.md"
 PLACEMENT_AR = DOCS / "CAMERA_PLACEMENT_AR.md"
 INSTALL_KIT = DOCS / "INSTALL_KIT_AR.md"
@@ -99,11 +102,68 @@ def test_the_install_kit_names_files_that_exist():
     for referenced, path in (
         ("deploy/systemd/nexora-api.service", "deploy/systemd/nexora-api.service"),
         ("deploy/systemd/nexora-caddy.service", "deploy/systemd/nexora-caddy.service"),
+        ("deploy/systemd/nexora-audit-checkpoint.service", "deploy/systemd/nexora-audit-checkpoint.service"),
+        ("deploy/systemd/nexora-audit-checkpoint.timer", "deploy/systemd/nexora-audit-checkpoint.timer"),
         ("scripts/setup_onprem.py", "scripts/setup_onprem.py"),
         ("scripts.commission_site", "scripts/commission_site.py"),
     ):
         assert referenced in kit, f"the kit must name {referenced}"
         assert (DOCS.parent / path).is_file(), f"{path} does not exist"
+
+
+def test_the_audit_checkpoint_timer_ships_with_the_unit_it_fires():
+    """The anchor is inert unless something runs it, and nothing in the product ran it.
+
+    An append-only trail cannot see its own tail: deleting the newest rows leaves a shorter
+    trail that verifies from its own beginning. The checkpoint is the anchor outside the table,
+    and these two files are the only thing in the installation that writes one on a schedule.
+    A regression that removes the timer puts the operator back to a trail that always reads
+    intact, which is worse than a visible failure.
+    """
+    service = (SYSTEMD / "nexora-audit-checkpoint.service").read_text(encoding="utf-8")
+    timer = (SYSTEMD / "nexora-audit-checkpoint.timer").read_text(encoding="utf-8")
+
+    # A timer that fires a unit nobody installed anchors nothing, and so does one that fires
+    # only on a manual start.
+    assert "Unit=nexora-audit-checkpoint.service" in timer
+    assert "WantedBy=timers.target" in timer
+    assert "OnCalendar=hourly" in timer
+    # A host that was off over the fire time must catch up: the rows written in between are
+    # exactly the ones a skipped window leaves unanchored.
+    assert "Persistent=true" in timer
+
+    assert "-m app.cli audit-checkpoint" in service
+    assert "EnvironmentFile=/opt/nexora/.env" in service
+    assert "WorkingDirectory=/opt/nexora" in service
+    # Oneshot, because it writes one row and exits; and no Restart=, because a broken trail is
+    # reported by the unit failing rather than retried in a loop until it looks fine.
+    assert "Type=oneshot" in service
+    assert "Restart=" not in service
+
+
+def test_the_timer_installer_rewrites_the_site_root():
+    """A unit that runs /opt/nexora on a site installed elsewhere fails at 03:00, unwatched."""
+    script = ROOT / "scripts" / "install_audit_checkpoint_timer.sh"
+    result = subprocess.run(
+        ["bash", str(script), "--site-root", "/srv/nexora-test", "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "/srv/nexora-test/.venv/bin/python" in result.stdout
+    assert "/srv/nexora-test/.env" in result.stdout
+    assert "/opt/nexora" not in result.stdout, "a path was left pointing at the default install"
+
+
+def test_the_compose_stack_anchors_the_trail_without_a_host_timer():
+    """The container install has no systemd: the anchor has to be part of the stack."""
+    compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
+    assert "\n  checkpoint:\n" in compose, "the compose stack must ship the anchor as a service"
+    assert "python -m app.cli audit-checkpoint" in compose
+    assert "MIGRATION_DATABASE_URL" in compose.split("\n  checkpoint:\n", 1)[1].split(
+        "\n  db:\n", 1
+    )[0], "the checkpoint service must migrate as the migration role, like the app"
 
 
 def test_the_dry_run_record_does_not_claim_the_compose_path_was_executed():

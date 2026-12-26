@@ -1,0 +1,43 @@
+# Anchor the audit trail's length and last seal.
+#
+# Install together with nexora-audit-checkpoint.timer, then:
+#   systemctl daemon-reload && systemctl enable --now nexora-audit-checkpoint.timer
+#
+# scripts/install_audit_checkpoint_timer.sh does the copy and rewrites the checkout path when
+# the site is installed somewhere other than the default.
+#
+# The trail is append-only for the serving role, but an append-only table cannot see its own
+# tail: deleting the newest rows leaves a shorter trail that still verifies from its own
+# beginning. A checkpoint is the anchor outside the table, and it is only worth something when
+# something writes it on a schedule - docs/AUDIT_TRAIL_ROLES.md.
+#
+# This is a oneshot, not a daemon: it runs, writes one row, and exits. Exit code 2 means the
+# checkpoint could not be written (the trail did not verify, or the database was unreachable),
+# and systemd records the unit as failed so `systemctl --failed` and `journalctl -u
+# nexora-audit-checkpoint` show it instead of the anchor going quietly stale.
+[Unit]
+Description=Mantik PPE audit-chain checkpoint
+Documentation=file:/opt/nexora/docs/AUDIT_TRAIL_ROLES.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+User=mantik
+Group=mantik
+WorkingDirectory=/opt/nexora
+EnvironmentFile=/opt/nexora/.env
+ExecStart=/opt/nexora/.venv/bin/python -m app.cli audit-checkpoint
+# The command opens one connection, reads the trail and inserts one row; a run that has not
+# finished in two minutes is a database that is not answering, not a slow checkpoint.
+TimeoutStartSec=120
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true

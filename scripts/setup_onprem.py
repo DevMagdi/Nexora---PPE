@@ -489,6 +489,17 @@ def main() -> int:
     print("Keep the generated backup key and .env backup in separate, access-controlled storage.")
     if args.mode == "venv":
         print(
+            "The audit trail's anchor is its own unit: copy "
+            "deploy/systemd/nexora-audit-checkpoint.service and "
+            "deploy/systemd/nexora-audit-checkpoint.timer next to the API and Caddy units, "
+            "then `systemctl enable --now nexora-audit-checkpoint.timer`. It runs "
+            "`python -m app.cli audit-checkpoint` hourly. Without it the trail verifies from its "
+            "own beginning but cannot see its own tail: the newest audit rows can be deleted and "
+            "the verifier still says the trail is intact. "
+            "scripts/install_audit_checkpoint_timer.sh does the copy and rewrites the paths when "
+            "the site is not installed at /opt/nexora."
+        )
+        print(
             "Single-server install: create the database, then the two roles with "
             "`psql -d <db> -v migrate_password=... -v app_password=... -v dbname=<db> "
             "-f scripts/db_roles.sql` (passwords are NEXORA_MIGRATE_PASSWORD and "
@@ -505,6 +516,12 @@ def main() -> int:
             "An existing volume does not run that file: add NEXORA_APP_PASSWORD and "
             "NEXORA_MIGRATE_PASSWORD to .env, run scripts/upgrade_to_two_roles.sql as the "
             "database owner, then start the stack."
+        )
+        print(
+            "The stack anchors the audit trail by itself: the `checkpoint` service runs "
+            "`python -m app.cli audit-checkpoint` hourly in the app image, so the container "
+            "install needs no host cron. `docker compose logs checkpoint` shows the row it wrote, "
+            "and a run that could not anchor says so there instead of going quiet."
         )
         print("The sequence is docs/INSTALL_KIT_AR.md, path B.")
     return 0

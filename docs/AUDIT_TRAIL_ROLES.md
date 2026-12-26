@@ -40,5 +40,14 @@ must UPDATE to advance the head, so it is deliberately not append-only for the s
 On a fresh install the audit revoke comes from the `20261236auditgrant` migration, not from
 `scripts/db_roles.sql` (which runs before the schema exists and only re-applies it when it does).
 
-The anchor is inert unless something runs it: schedule `python -m app.cli audit-checkpoint`
-from cron, hourly or daily, and keep its output. A checkpoint nobody writes protects nothing.
+The anchor is inert unless something runs it. `deploy/systemd/nexora-audit-checkpoint.timer`
+ships with the product and runs `python -m app.cli audit-checkpoint` hourly on the single-server
+install; `scripts/install_audit_checkpoint_timer.sh` installs it, and the container stack runs
+the same command from its `checkpoint` service. Either way the operator gets the anchor without
+writing a cron line, and `docs/INSTALL_KIT_AR.md` says how to check that it ran. A cron entry
+running the same command is still fine where a host already has one; two anchors an hour apart
+are two anchors, not a conflict.
+
+The verifier names the state either way: `the trail is intact; checkpoint N anchors M row(s)`, or
+`no checkpoint: the tail is unanchored`. A run that cannot write the checkpoint exits 2, so a
+broken trail fails the timer instead of being anchored over.

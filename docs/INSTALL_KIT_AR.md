@@ -158,11 +158,43 @@ nexora-api` وإلا التغيير مش موجود على الشاشة.
 ### ٨. الترحيل والتشغيل
 
 ```bash
-sudo cp deploy/systemd/nexora-api.service deploy/systemd/nexora-caddy.service /etc/systemd/system/
+sudo cp deploy/systemd/nexora-api.service deploy/systemd/nexora-caddy.service \
+        deploy/systemd/nexora-audit-checkpoint.service deploy/systemd/nexora-audit-checkpoint.timer \
+        /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now nexora-api nexora-caddy
+sudo systemctl enable --now nexora-audit-checkpoint.timer
 journalctl -u nexora-api -n 40 --no-pager
 ```
+
+**الـtimer اللي بيقفل سجل التدقيق.** سجل التدقيق ممنوع يتعدّل على الدور اللي بيخدم، بس الجدول
+نفسه مش شايف ديله: لو أحدث الصفوف اتمسحت، السلسلة اللي فاضلة بتتحقق من أولها وبتقول «سليمة»،
+والصفوف اللي اتشالت مش باينة. الـcheckpoint هو المرساة اللي بره الجدول، والوحدة
+`nexora-audit-checkpoint.timer` بتشغّل `python -m app.cli audit-checkpoint` **كل ساعة** — نفس
+الأمر اللي في `docs/AUDIT_TRAIL_ROLES.md`، بس متسطّب مع المنتج مش مكتوب في ورقة.
+
+- الساعة دي كفاية: كل صف جديد بعد آخر checkpoint بيبقى هو الجزء اللي لسه مش مربوط، وساعة من
+  الصفوف أرخص بكتير من ديل ممسوح مش باين.
+- `Persistent=true`: لو السيرفر كان مقفول وقت الميعاد، الـtimer بيشتغل أول ما يفتح بدل ما يفوّت
+  النافذة.
+- لو التشغيل فشل — السجل مش متحقق، أو القاعدة مش رادة — الأمر بيرجع بكود ٢ والوحدة بتتسجل
+  `failed`، فبتشوفها في `systemctl --failed` وفي `journalctl -u nexora-audit-checkpoint`. مفيش
+  فشل صامت.
+
+**إزاي تتأكد إنه شغال فعلًا:**
+
+```bash
+systemctl list-timers nexora-audit-checkpoint.timer --no-pager
+journalctl -u nexora-audit-checkpoint -n 20 --no-pager
+sudo -u mantik /opt/nexora/.venv/bin/python scripts/verify_audit_chain.py
+```
+
+المتوقع في السجل سطر زي `Audit checkpoint 1: 42 sealed rows, last seal 9f3c…`، وفي آخر أمر
+`audit chain: the trail is intact; checkpoint 1 anchors 42 row(s)`. ولو الـtimer مش شغال، الأمر
+الأخير بيقول `no checkpoint: the tail is unanchored` — وده بالظبط اللي الوحدة دي بتمنعه.
+
+لو التركيب مش في `/opt/nexora`، متنسخش الوحدات بإيدك: `sudo scripts/install_audit_checkpoint_timer.sh --site-root <مسار التركيب>` بيكتب المسارات الصح، بيعمل enable، وبيجرّب أول
+تشغيل قبل ما يسيبك.
 
 الخدمة بتطبّق ترحيلات Alembic بنفسها عند الإقلاع، وبتنشئ حساب المدير الأول **لو وفقط لو** جدول
 المستخدمين فاضي. المتوقع في السجل:
@@ -323,6 +355,39 @@ sudo docker compose exec app python -m app.cli list-users
 sudo docker compose exec app python -m scripts.commission_site --base-url https://<host> ...
 ```
 
+**قفل سجل التدقيق في المسار (ب).** نفس المرساة، بشكل تاني: مفيش systemd على السيرفر ده،
+فالـ`docker-compose.yml` فيه خدمة `checkpoint` بتشغّل `python -m app.cli audit-checkpoint` كل
+ساعة جوه صورة التطبيق. مفيش حاجة على السيرفر نفسه مطلوبة.
+
+```bash
+sudo docker compose logs checkpoint --tail 20      # سطر الحفظ: Audit checkpoint N: M sealed rows
+```
+
+ولو عايز الحكم الكامل من الفيريفاير جوه نفس الصورة (مجلد `scripts/` مش جوه صورة النشر، فالملف
+بيتقرا من الاستدعاء ده):
+
+```bash
+sudo docker compose exec -T app python - <<'PY'
+import asyncio
+from app.db.audit import verify_audit_chain
+from app.db.session import AsyncSessionLocal
+
+async def main():
+    async with AsyncSessionLocal() as db:
+        ok, bad, reason, unsealed = await verify_audit_chain(db)
+        print(reason)
+
+asyncio.run(main())
+PY
+```
+
+المتوقع `the trail is intact; checkpoint N anchors M row(s)`، وأول ما الـtimer يشتغل مرة تانية
+الرقم `M` بيكبر. لو الـtimer واقف، السطر بيقول `no checkpoint: the tail is unanchored`.
+
+الخدمة دي بتقرأ نفس `.env`، وبتستخدم `DATABASE_URL` و`MIGRATION_DATABASE_URL` زي التطبيق. لو
+سطر `checkpoint` في اللوج بيقول `audit checkpoint failed`، يبقى السجل مش متحقق أو القاعدة مش
+رادة — اقرأ السطر اللي قبله، ومتعتبرهاش مشكلة توقيت.
+
 **اللي لازم يتقال بصراحة:** المسار ده مبني على `docker-compose.yml` الموجود في المستودع،
 و`scripts/ci.sh deployed` بيبني الصورة ويشغّل الترحيل على قاعدة compose في CI — لكن **مفيش
 تشغيل كامل له على موقع أو في هذه البيئة**. أول واحد بيشغّله لازم يعتبر نفسه أول من يشغّله،
@@ -378,4 +443,6 @@ sudo docker compose exec app python -c "from app.core.config import settings; pr
 - القاعدة SQLite والتشغيل `APP_ENV=prod` (بيرفض يقلع أصلًا، وده صح).
 - الكاميرا «متصلة» ومفيش إطار مُعالج.
 - الحدث ظهر من غير منطقة.
+- الـtimer بتاع قفل السجل مش شغال، أو آخر تشغيل ليه `failed` في `systemctl --failed` (مساره (أ))،
+  أو `docker compose logs checkpoint` بيقول `audit checkpoint failed` (مساره (ب)).
 - فحص واحد من فحوص `commission_site` رجع فاشل.
