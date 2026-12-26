@@ -19,6 +19,8 @@ export interface SharedReadState {
   failed: boolean
   error?: unknown
   retry: () => void
+  /** Whether an attempt is in flight, so a card's retry button must be disabled. */
+  fetching: boolean
   /** What the failure means, named once from the response (see lib/readFailure). */
   failure?: ReadFailure | null
 }

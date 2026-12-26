@@ -114,24 +114,6 @@ export function readFailure(error: unknown): ReadFailure | null {
  * window, and repeating them is how eighteen requests leave a screen in thirty seconds. The
  * screen owns the retry in that case, on the server's own Retry-After.
  */
-/**
- * When the read's one promised retry is due, or null when there is none to wait for.
- *
- * Read off the query's own state: it last failed at `errorUpdatedAt`, the API asked for
- * `retryAfter` seconds, and React Query will make the attempt itself because `shouldRetry`
- * allowed exactly one. The card prints this number; it never owns the timer that fires.
- */
-export function retryDeadline(
-  query: { status: string; failureCount: number; errorUpdatedAt: number },
-  failure: ReadFailure | null | undefined,
-): number | null {
-  if (query.status !== "error") return null
-  if (!failure || failure.retryAfter === undefined) return null
-  if (failure.kind === "refused" || failure.kind === "missing") return null
-  if (query.failureCount > 0) return null
-  return query.errorUpdatedAt + failure.retryAfter * 1000
-}
-
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   const failure = readFailure(error)
   if (!failure) return failureCount < 1

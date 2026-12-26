@@ -9,7 +9,14 @@ import {
 } from "./sharedReads"
 
 function read(overrides: Partial<SharedReadState> = {}): SharedReadState {
-  return { asked: true, pending: false, failed: false, retry: () => {}, ...overrides }
+  return {
+    asked: true,
+    pending: false,
+    failed: false,
+    fetching: false,
+    retry: () => {},
+    ...overrides,
+  }
 }
 
 function reads(overrides: Partial<Record<SharedReadName, SharedReadState>> = {}) {

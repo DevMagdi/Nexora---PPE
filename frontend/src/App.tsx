@@ -209,6 +209,7 @@ export default function App({ user }: { user: MeResponse }) {
       failed: canViewLive && cameras.isError,
       error: cameras.error,
       retry: () => void cameras.refetch(),
+      fetching: cameras.fetchStatus === "fetching",
       failure: readFailure(cameras.error),
     },
     sites: {
@@ -217,6 +218,7 @@ export default function App({ user }: { user: MeResponse }) {
       failed: sites.isError,
       error: sites.error,
       retry: () => void sites.refetch(),
+      fetching: sites.fetchStatus === "fetching",
     },
   }
   // A shared read that leaves this tab with nothing to render takes this tab down and only this
@@ -249,6 +251,7 @@ export default function App({ user }: { user: MeResponse }) {
             subject={READ_LABEL[blocking.name]}
             resource={blocking.name}
             retry={blocking.read.retry}
+            retryInFlight={blocking.read.fetching}
             databaseDown={databaseDown}
             scope={`هذه الشاشة مبنية على ${READ_LABEL[blocking.name]}، وبقية الشاشات تعمل ببياناتها الفعلية.`}
           />

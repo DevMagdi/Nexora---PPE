@@ -32,7 +32,7 @@ export function ReadUnavailableCard({
   subject,
   resource,
   retry,
-  retryInFlight = false,
+  retryInFlight,
   databaseDown = false,
   scope,
   extra,
@@ -48,20 +48,15 @@ export function ReadUnavailableCard({
   resource: ReadResource
   /** What could not be read, in the operator's words: «قائمة الكاميرات». */
   subject: string
-  /**
-   * When the read's one promised retry is due, or null when there is none.
-   *
-   * The countdown is a promise: whoever reads it waits instead of pressing the button, so it is
-   * printed only from a deadline the query itself will honour (see `retryDeadline`).
-   */
   retry: () => void
   /**
    * Whether an attempt is already on its way.
    *
    * The button is disabled while it is: pressing it would fire a concurrent refetch and spend
-   * the single retry that was already coming, leaving the read with none.
+   * the single retry that was already coming, leaving the read with none. Required on purpose -
+   * a default of false is the permissive hole this closes.
    */
-  retryInFlight?: boolean
+  retryInFlight: boolean
   /** Whether the readiness probe says the database is not answering. */
   databaseDown?: boolean
   /** The sentence about the rest of the screen, when the caller has a better one. */

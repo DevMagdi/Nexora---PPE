@@ -9,6 +9,7 @@ function render(failure: ReadFailure, extra?: string) {
       failure={failure}
       subject="قائمة الكاميرات"
       resource="cameras"
+      retryInFlight={false}
       retry={() => {}}
       extra={extra}
     />,
@@ -77,6 +78,7 @@ describe("a failed read on a screen that keeps working", () => {
         }}
         subject="سجل المخالفات"
         resource="violations"
+        retryInFlight={false}
         retry={() => {}}
       />,
     )
@@ -95,6 +97,7 @@ describe("a failed read on a screen that keeps working", () => {
         }}
         subject="قائمة الكاميرات"
         resource="cameras"
+        retryInFlight={false}
         retry={() => {}}
       />,
     )
@@ -108,6 +111,7 @@ describe("a failed read on a screen that keeps working", () => {
         }}
         subject="سجل المخالفات"
         resource="violations"
+        retryInFlight={false}
         retry={() => {}}
       />,
     )
@@ -122,6 +126,7 @@ describe("a failed read on a screen that keeps working", () => {
         failure={{ kind: "unreadable", reason: "timeout", detail: "the request timed out" }}
         subject="سجل المخالفات"
         resource="violations"
+        retryInFlight={false}
         retry={() => {}}
       />,
     )
