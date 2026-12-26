@@ -173,7 +173,9 @@ describe("the cameras screen when the list cannot be read", () => {
     const markup = renderUnavailable()
     expect(markup).toContain("الخدمة لا تستطيع قراءة هذه البيانات الآن")
     expect(markup).toContain("قائمة الكاميرات")
-    expect(markup).toContain("إعادة المحاولة تلقائيًا بعد")
+    // The page passes no scheduled retry to the card, so it shows the button and no clock.
+    expect(markup).not.toContain("إعادة المحاولة تلقائيًا بعد")
+    expect(markup).toContain("إعادة المحاولة الآن")
   })
 
   it("does not pretend the site has no cameras", () => {

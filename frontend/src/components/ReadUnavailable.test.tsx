@@ -8,6 +8,7 @@ function render(failure: ReadFailure, extra?: string) {
     <ReadUnavailableCard
       failure={failure}
       subject="قائمة الكاميرات"
+      retryScheduled
       retry={() => {}}
       extra={extra}
     />,
@@ -23,6 +24,22 @@ describe("a failed read on a screen that keeps working", () => {
     expect(markup).toContain("إعادة المحاولة تلقائيًا بعد")
     expect(markup).toContain(">5<")
     expect(markup).toContain("إعادة المحاولة الآن")
+  })
+
+  it("promises no wait when no retry is scheduled for the read", () => {
+    // A cancelled retry - the query unobserved after the screen switched branches - leaves a
+    // card that must not count down to an attempt that cannot come. The button is the offer.
+    const markup = renderToStaticMarkup(
+      <ReadUnavailableCard
+        failure={{ kind: "unreadable", reason: "permission_denied", retryAfter: 5 }}
+        subject="قائمة الكاميرات"
+        retryScheduled={false}
+        retry={() => {}}
+      />,
+    )
+    expect(markup).not.toContain("إعادة المحاولة تلقائيًا بعد")
+    expect(markup).toContain("إعادة المحاولة الآن")
+    expect(markup).toContain("الخدمة لا تستطيع قراءة هذه البيانات الآن")
   })
 
   it("keeps the server's own sentence out of the Arabic paragraph", () => {

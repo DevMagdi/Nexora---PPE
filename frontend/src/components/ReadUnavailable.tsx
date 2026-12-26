@@ -33,6 +33,7 @@ export function ReadUnavailableCard({
   failure,
   subject,
   resource,
+  retryScheduled = false,
   retry,
   databaseDown = false,
   scope,
@@ -49,6 +50,14 @@ export function ReadUnavailableCard({
   resource?: string
   /** What could not be read, in the operator's words: «قائمة الكاميرات». */
   subject: string
+  /**
+   * Whether a retry is actually scheduled for this read right now.
+   *
+   * The countdown is a promise: whoever reads it waits instead of pressing the button. A read
+   * whose retry has been cancelled - its query unobserved after the screen switched branches -
+   * must show the button alone rather than a clock that counts to nothing.
+   */
+  retryScheduled?: boolean
   retry: () => void
   /** Whether the readiness probe says the database is not answering. */
   databaseDown?: boolean
@@ -66,6 +75,7 @@ export function ReadUnavailableCard({
       failure={failure}
       subject={subject}
       resource={resource}
+      retryScheduled={retryScheduled}
       retry={retry}
       databaseDown={databaseDown}
       scope={scope}
@@ -78,6 +88,7 @@ function ReadUnavailableBody({
   failure,
   subject,
   resource,
+  retryScheduled,
   retry,
   databaseDown,
   scope,
@@ -86,12 +97,22 @@ function ReadUnavailableBody({
   failure: ReadFailure
   subject: string
   resource?: string
+  /**
+   * Whether a retry is actually scheduled for this read right now.
+   *
+   * The countdown is a promise: a person who reads it waits instead of pressing the button. A
+   * read whose retry was cancelled - its query unobserved after the screen switched branches -
+   * must show the button alone rather than a clock that counts to nothing.
+   */
+  retryScheduled?: boolean
   retry: () => void
   databaseDown: boolean
   scope?: string
   extra?: string
 }) {
-  const { secondsLeft, dismiss } = useRetryCountdown(failure)
+  const { secondsLeft: scheduledSeconds, dismiss } = useRetryCountdown(failure)
+  // No scheduled retry, no clock: the manual button is the whole offer.
+  const secondsLeft = retryScheduled ? scheduledSeconds : null
   return (
     <section role="alert" className="notice notice-error">
       <div className="flex items-start gap-3">

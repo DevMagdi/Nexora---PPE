@@ -268,6 +268,7 @@ export default function App({ user }: { user: MeResponse }) {
         canViewAlertFailures={canDo(user, "view_alert_failures")}
         canViewRecord={canViewRecord}
         statsFailure={statsFailure}
+        statsRetryScheduled={stats.fetchStatus === "fetching"}
         camerasFailure={camerasFailure}
         sitesCount={siteList.length}
         sitesFailure={readFailure(sites.error)}
