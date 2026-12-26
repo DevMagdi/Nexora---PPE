@@ -1,10 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import secrets
 import uuid
-import asyncio
 from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
@@ -1229,9 +1229,7 @@ async def verify_audit_log(
                 return _verdict_response(verdict, computed_at, cached=True)
         moment = utc_now()
         verdict = await verify_audit_trail(db)
-        _verdict_cache.update(
-            key=key, verdict=verdict, computed_at=moment, walked_at=moment
-        )
+        _verdict_cache.update(key=key, verdict=verdict, computed_at=moment, walked_at=moment)
     logger.info(
         "audit.verify total_rows=%s checked_rows=%s complete=%s ok=%s deep=%s",
         verdict["total_rows"],

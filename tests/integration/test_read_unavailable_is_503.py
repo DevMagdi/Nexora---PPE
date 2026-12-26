@@ -115,10 +115,14 @@ async def test_a_refused_write_is_described_as_a_write(test_client, refusing):
 
 async def test_the_classifier_reads_both_states_and_names_the_relation():
     refused = DBAPIError(
-        "SELECT cameras.id FROM cameras", {}, _DriverError("permission denied for table cameras", "42501")
+        "SELECT cameras.id FROM cameras",
+        {},
+        _DriverError("permission denied for table cameras", "42501"),
     )
     missing = DBAPIError(
-        'SELECT cameras.id FROM cameras', {}, _DriverError('relation "cameras" does not exist', "42P01")
+        "SELECT cameras.id FROM cameras",
+        {},
+        _DriverError('relation "cameras" does not exist', "42P01"),
     )
     assert database_cannot_read(refused) and database_cannot_read(missing)
     assert unreadable_reason(refused) == "permission_denied"

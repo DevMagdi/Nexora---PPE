@@ -103,8 +103,14 @@ def test_the_install_kit_names_files_that_exist():
     for referenced, path in (
         ("deploy/systemd/nexora-api.service", "deploy/systemd/nexora-api.service"),
         ("deploy/systemd/nexora-caddy.service", "deploy/systemd/nexora-caddy.service"),
-        ("deploy/systemd/nexora-audit-checkpoint.service", "deploy/systemd/nexora-audit-checkpoint.service"),
-        ("deploy/systemd/nexora-audit-checkpoint.timer", "deploy/systemd/nexora-audit-checkpoint.timer"),
+        (
+            "deploy/systemd/nexora-audit-checkpoint.service",
+            "deploy/systemd/nexora-audit-checkpoint.service",
+        ),
+        (
+            "deploy/systemd/nexora-audit-checkpoint.timer",
+            "deploy/systemd/nexora-audit-checkpoint.timer",
+        ),
         ("scripts/setup_onprem.py", "scripts/setup_onprem.py"),
         ("scripts.commission_site", "scripts/commission_site.py"),
     ):
@@ -221,9 +227,7 @@ def _paths_the_image_copies(dockerfile: Path) -> set[str]:
     # Only the final stage survives into the image; a builder stage's COPY lines describe files
     # that are thrown away with it.
     last_from = max(
-        index
-        for index, line in enumerate(lines)
-        if line.strip().upper().startswith("FROM ")
+        index for index, line in enumerate(lines) if line.strip().upper().startswith("FROM ")
     )
     for raw in lines[last_from:]:
         line = raw.strip()

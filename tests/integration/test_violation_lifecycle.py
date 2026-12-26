@@ -852,9 +852,7 @@ async def test_a_reopen_reason_of_spaces_is_refused_like_a_closure_of_spaces(
     assert violation.reopen_reason == "seen again ten minutes later"
 
 
-async def test_reopening_clears_the_escalation_so_the_row_can_climb_again(
-    test_client, db_session
-):
+async def test_reopening_clears_the_escalation_so_the_row_can_climb_again(test_client, db_session):
     """The sweep only takes rows whose `escalated_at` is null.
 
     A reopened row that kept its escalation would sit past its due time for ever without ever

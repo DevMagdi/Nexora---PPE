@@ -503,9 +503,7 @@ async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY
 
     total_rows = (await db.execute(select(func.count(AuditLog.id)))).scalar_one()
     sealed_total = (
-        await db.execute(
-            select(func.count(AuditLog.id)).where(AuditLog.entry_hash.is_not(None))
-        )
+        await db.execute(select(func.count(AuditLog.id)).where(AuditLog.entry_hash.is_not(None)))
     ).scalar_one()
     checkpoint = (
         await db.execute(
@@ -575,11 +573,7 @@ async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY
 
     # The newest segment, walked oldest-first so each row can be checked against the one before.
     newest = (
-        (
-            await db.execute(
-                select(AuditLog).order_by(AuditLog.id.desc()).limit(max_rows)
-            )
-        )
+        (await db.execute(select(AuditLog).order_by(AuditLog.id.desc()).limit(max_rows)))
         .scalars()
         .all()
     )

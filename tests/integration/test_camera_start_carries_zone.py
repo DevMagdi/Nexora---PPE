@@ -349,9 +349,7 @@ async def test_a_running_camera_keeps_its_row_and_its_worker_when_a_stored_zone_
     )
     assert zone.status_code == 201, zone.text
     await db_session.execute(
-        update(CameraZone)
-        .where(CameraZone.id == zone.json()["id"])
-        .values(window_end="99:00")
+        update(CameraZone).where(CameraZone.id == zone.json()["id"]).values(window_end="99:00")
     )
     row = await db_session.get(Camera, camera_id)
     row.is_active = True

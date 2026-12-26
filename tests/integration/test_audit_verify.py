@@ -95,23 +95,17 @@ async def test_the_route_answers_with_the_verifiers_own_verdict(test_client, db_
     auth_routes._verdict_cache["walked_at"] = body["computed_at"] and (
         datetime.fromisoformat(body["computed_at"]) - timedelta(seconds=11)
     )
-    deep = (
-        await test_client.get("/api/v1/auth/audit-log/verify", params={"deep": "true"})
-    ).json()
+    deep = (await test_client.get("/api/v1/auth/audit-log/verify", params={"deep": "true"})).json()
     assert deep["cached"] is False
 
 
 async def test_the_route_reports_a_broken_trail_instead_of_a_clean_one(test_client, db_session):
     await _seed(db_session, 3)
-    row = (
-        (await db_session.execute(select(AuditLog).order_by(AuditLog.id).limit(1))).scalar_one()
-    )
+    row = (await db_session.execute(select(AuditLog).order_by(AuditLog.id).limit(1))).scalar_one()
     row.details = {"edited": True}
     await db_session.commit()
 
-    body = (
-        await test_client.get("/api/v1/auth/audit-log/verify", params={"deep": "true"})
-    ).json()
+    body = (await test_client.get("/api/v1/auth/audit-log/verify", params={"deep": "true"})).json()
     assert body["ok"] is False
     assert body["first_bad_id"] == row.id
 
@@ -217,7 +211,7 @@ async def test_a_window_with_no_sealed_row_is_not_reported_as_verified(db_sessio
     The shape this is for is an upgrade carrying more than 20,000 unsealed rows: the whole
     window is unsealed, and "ok" over it would be a green verdict on a trail with no seal in it.
     """
-    for index in range(6):
+    for _index in range(6):
         db_session.add(
             AuditLog(
                 action="legacy.event",
