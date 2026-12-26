@@ -415,6 +415,11 @@ async def list_cameras(
                     + (f" on {target}" if target else "")
                     + ". Nothing was changed; this clears when the grant is restored."
                 ),
+                # The same three keys the outage handler answers with, so the console reads one
+                # shape whether the refusal came from this route or from an endpoint with no
+                # guard of its own.
+                "status": "unavailable",
+                "database": "ok",
                 "cameras": "unavailable",
                 "reason": "permission_denied",
             },

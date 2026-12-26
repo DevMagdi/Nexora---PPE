@@ -32,8 +32,11 @@ from app.db.availability import (
     SATURATED_DETAIL,
     SATURATED_RETRY_AFTER_SECONDS,
     UNAVAILABLE_DETAIL,
+    UNAVAILABLE_READ_DETAIL,
+    database_cannot_read,
     database_saturated,
     database_unreachable,
+    unreadable_resource,
 )
 from app.db.driver_hints import database_backend_label, database_startup_hint
 from app.db.models import Camera, User, Violation
@@ -342,6 +345,35 @@ def create_app() -> FastAPI:
                 headers={"Retry-After": str(SATURATED_RETRY_AFTER_SECONDS)},
             )
         if not database_unreachable(exc):
+            if database_cannot_read(exc):
+                # The database answered and could not serve this read: a table that is not there
+                # (42P01) or a role without the privilege (42501). One place answers both, for
+                # every endpoint, because the four reads the console opens with had each been
+                # left to answer 500 - "the console is broken" - while /ready said the same
+                # table was unreadable. 503 names the state, the resource is named when the
+                # driver's message names the relation, and Retry-After says it clears on its own
+                # once an operator restores the grant or the table.
+                resource = unreadable_resource(exc)
+                logger.error(
+                    "Database could not read %s during %s %s (%s)",
+                    resource or "a relation this request needs",
+                    request.method,
+                    request.url.path,
+                    type(exc).__name__,
+                )
+                body = {
+                    "detail": UNAVAILABLE_READ_DETAIL,
+                    "status": "unavailable",
+                    "database": "ok",
+                    "reason": "unreadable",
+                }
+                if resource:
+                    body[resource] = "unavailable"
+                return JSONResponse(
+                    status_code=503,
+                    content=body,
+                    headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+                )
             raise exc
         logger.error(
             "Database unreachable during %s %s (%s)",

@@ -22,6 +22,7 @@ database being unreachable, and nothing else here is.
 
 from __future__ import annotations
 
+import re
 import socket
 from collections.abc import Iterator
 
@@ -34,6 +35,14 @@ UNAVAILABLE_DETAIL = (
     "Nothing was changed; try again shortly."
 )
 RETRY_AFTER_SECONDS = 5
+# A read the database answered but could not serve: the table is not there, or the role the API
+# runs as has no grant on it. Nothing was changed and nothing is down, so the sentence says what
+# an operator has to fix rather than blaming the request or the network.
+UNAVAILABLE_READ_DETAIL = (
+    "The database is answering, but it could not serve this read: a table it needs is missing "
+    "or the role this API runs as has no privilege on it. Nothing was changed; this clears "
+    "when the table or the grant is restored, without a restart."
+)
 # A pool with no free connection is a different fact from a database that is not there, and
 # it clears in seconds: the client is told to come back, not that the store is gone.
 SATURATED_DETAIL = (
@@ -160,13 +169,73 @@ def database_saturated(exc: BaseException) -> bool:
     return isinstance(exc, sqlalchemy_errors.TimeoutError)
 
 
+def _sqlstate(exc: BaseException) -> str | None:
+    original = getattr(exc, "orig", None)
+    return getattr(original, "sqlstate", None) or getattr(original, "pgcode", None)
+
+
+# The two ways a statement the database answered is still a read this API cannot serve: the
+# role lacks the privilege (42501) or the relation is not there at all (42P01). Neither is an
+# outage - the database is up and answering - and neither is the caller's credential.
+_UNREADABLE_SQLSTATES = frozenset({"42501", "42P01"})
+
+# The console names a read in its own vocabulary (`cameras`, `violations`, ...) and reads that
+# name out of a 503 body to say which card is affected. The driver's message names a relation;
+# this is the only place the two vocabularies meet.
+_READ_RESOURCES = {
+    "cameras": "cameras",
+    "camera_zones": "cameras",
+    "sites": "sites",
+    "violations": "violations",
+    "alert_logs": "alert-failures",
+    "alert_sound_settings": "alert-sounds",
+    "users": "users",
+}
+
+_RELATION_IN_MESSAGE = re.compile(
+    r"(?:relation|table|view)\s+\"?([a-zA-Z_][\w.]*)\"?\s+(?:does not exist|permission denied)"
+    r"|permission denied for (?:table|relation|view)\s+([a-zA-Z_][\w.]*)",
+    re.IGNORECASE,
+)
+
+
+def database_cannot_read(exc: BaseException) -> bool:
+    """True when the database answered, and could not serve this read.
+
+    A revoked grant and a missing relation reach the client as 500 on every endpoint that has
+    no guard of its own, which tells an operator that the console is broken instead of that one
+    table cannot be read. They are states - the database is up, nothing was changed, and both
+    clear without a restart once the grant or the table is restored - so the answer is the one
+    ``/ready`` already gives: 503, naming the read.
+    """
+    return _sqlstate(exc) in _UNREADABLE_SQLSTATES
+
+
+def unreadable_resource(exc: BaseException) -> str | None:
+    """The console's name for the read that failed, when the driver says which relation it was.
+
+    None when the message does not name one: the answer is still 503, it just cannot say which
+    card is affected, and guessing a resource would put a diagnosis on the wrong table.
+    """
+    original = getattr(exc, "orig", None)
+    for candidate in (str(original or ""), str(exc)):
+        match = _RELATION_IN_MESSAGE.search(candidate)
+        if match:
+            relation = (match.group(1) or match.group(2) or "").split(".")[-1].strip('"').lower()
+            return _READ_RESOURCES.get(relation)
+    return None
+
+
 __all__ = [
     "DatabaseNotAnswering",
     "RETRY_AFTER_SECONDS",
     "SATURATED_DETAIL",
     "SATURATED_RETRY_AFTER_SECONDS",
     "UNAVAILABLE_DETAIL",
+    "UNAVAILABLE_READ_DETAIL",
+    "database_cannot_read",
     "database_refused_statement",
     "database_saturated",
     "database_unreachable",
+    "unreadable_resource",
 ]
