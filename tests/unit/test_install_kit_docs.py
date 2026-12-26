@@ -157,6 +157,35 @@ def test_the_timer_installer_rewrites_the_site_root():
     assert "/opt/nexora" not in result.stdout, "a path was left pointing at the default install"
 
 
+def test_the_checkpoint_unit_does_not_require_a_service_the_host_may_not_have():
+    """A hard Requires= on postgresql.service is the one failure this unit must not have.
+
+    The app can run under systemd while PostgreSQL runs in a container - the shape the repository's
+    own docker-compose.yml db service describes. That host has no postgresql.service, so a
+    Requires= fails the whole transaction: the timer stays installed and enabled while the anchor
+    never runs, and the operator believes the trail is anchored. Ordering after the unit where it
+    exists, and letting the command report an unreachable database, works in both shapes.
+    """
+    service = (SYSTEMD / "nexora-audit-checkpoint.service").read_text(encoding="utf-8")
+    unit_section = service.split("[Unit]", 1)[1].split("[Service]", 1)[0]
+    assert "Requires=" not in unit_section, (
+        "the checkpoint unit must not Require= a unit the host may not have; a host with a "
+        "container database would keep the timer enabled and never write an anchor"
+    )
+    after = unit_section.split("After=", 1)[1].splitlines()[0]
+    assert "postgresql.service" in after, (
+        "where the host does have postgresql.service, the checkpoint still starts after it"
+    )
+
+
+def test_the_timer_installer_says_which_database_shape_the_host_is():
+    """The installer knows whether the database is a host unit, a container, or neither."""
+    script = (ROOT / "scripts" / "install_audit_checkpoint_timer.sh").read_text(encoding="utf-8")
+    assert "list-unit-files postgresql.service" in script
+    assert "PostgreSQL in a container" in script
+    assert "neither postgresql.service" in script
+
+
 def test_the_compose_stack_anchors_the_trail_without_a_host_timer():
     """The container install has no systemd: the anchor has to be part of the stack."""
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")

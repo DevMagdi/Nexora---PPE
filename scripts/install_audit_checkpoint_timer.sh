@@ -89,6 +89,22 @@ if [ ! -f "$SITE_ROOT/.env" ]; then
     echo "warning: $SITE_ROOT/.env is missing; the unit reads its database URL from it." >&2
 fi
 
+# Which database shape is this host? The unit deliberately does not Require= postgresql.service,
+# because a host can run PostgreSQL in a container, where that unit does not exist and a hard
+# requirement would leave the timer installed and enabled while the anchor never runs. The
+# operator still has to know which case they are in: in two of the three the first run can fail
+# until the database answers.
+if systemctl list-unit-files postgresql.service --no-legend 2>/dev/null | grep -q '^postgresql\.service'; then
+    echo "database: PostgreSQL on this host (postgresql.service exists). The checkpoint is ordered after it."
+elif command -v docker >/dev/null 2>&1 && docker ps --format '{{.Image}}' 2>/dev/null | grep -qi postgres; then
+    echo "database: PostgreSQL in a container (no postgresql.service on this host). The unit does not"
+    echo "          wait for a system unit; a run that finds the database still starting exits 2 and the"
+    echo "          next hourly run anchors instead."
+else
+    echo "database: neither postgresql.service nor a running postgres container was found."
+    echo "          The timer installs, and every run exits 2 until the database is reachable."
+fi
+
 for unit in nexora-audit-checkpoint.service nexora-audit-checkpoint.timer; do
     render "$unit" > "$UNIT_DIR/$unit"
     chmod 0644 "$UNIT_DIR/$unit"
@@ -99,7 +115,9 @@ systemctl enable --now nexora-audit-checkpoint.timer
 
 # Prove the anchor once, now, instead of waiting an hour to find out the unit cannot start.
 if ! systemctl start nexora-audit-checkpoint.service; then
-    echo "the first checkpoint run failed; journalctl -u nexora-audit-checkpoint -n 40" >&2
+    echo "the first checkpoint run failed; the timer is installed and retries hourly." >&2
+    echo "if the database was still starting, the next run anchors; otherwise read the reason:" >&2
+    echo "  journalctl -u nexora-audit-checkpoint -n 40" >&2
     exit 1
 fi
 

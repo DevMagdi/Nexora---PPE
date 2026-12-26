@@ -15,12 +15,18 @@
 # checkpoint could not be written (the trail did not verify, or the database was unreachable),
 # and systemd records the unit as failed so `systemctl --failed` and `journalctl -u
 # nexora-audit-checkpoint` show it instead of the anchor going quietly stale.
+#
+# It does NOT Require= postgresql.service. A host that runs the app under systemd and PostgreSQL
+# in a container - the shape docker-compose.yml's db service describes - has no such unit, and a
+# hard requirement fails the whole transaction: the timer stays installed and enabled while the
+# anchor never runs, which is the one failure an anchor must not have. Ordering after it is
+# enough where it exists; where it does not, the command itself reports the unreachable database
+# and exits 2.
 [Unit]
 Description=Mantik PPE audit-chain checkpoint
 Documentation=file:/opt/nexora/docs/AUDIT_TRAIL_ROLES.md
 After=network-online.target postgresql.service
-Wants=network-online.target
-Requires=postgresql.service
+Wants=network-online.target postgresql.service
 
 [Service]
 Type=oneshot
