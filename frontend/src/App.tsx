@@ -268,7 +268,6 @@ export default function App({ user }: { user: MeResponse }) {
         canViewAlertFailures={canDo(user, "view_alert_failures")}
         canViewRecord={canViewRecord}
         statsFailure={statsFailure}
-        statsRetryScheduled={stats.fetchStatus === "fetching"}
         camerasFailure={camerasFailure}
         sitesCount={siteList.length}
         sitesFailure={readFailure(sites.error)}
@@ -300,7 +299,6 @@ export default function App({ user }: { user: MeResponse }) {
         canOperate={canManageCameras}
         canManageZones={canDo(user, "manage_zones")}
         unavailable={camerasFailure}
-        unavailableRetryScheduled={cameras.fetchStatus === "fetching"}
         retryUnavailable={() => void cameras.refetch()}
         databaseDown={databaseDown}
         onLive={live}

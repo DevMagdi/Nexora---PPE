@@ -98,4 +98,22 @@ describe("one retry engine per read", () => {
     await vi.advanceTimersByTimeAsync(30_000)
     expect(queryFn).toHaveBeenCalledTimes(1)
   })
+
+  it("still retries a read that stops its own polling on error", async () => {
+    vi.useFakeTimers()
+    const qc = client()
+    const queryFn = vi.fn(async () => {
+      throw unreadableTable("cameras")
+    })
+    // fetchQuery takes no refetchInterval; the option that matters here is the query's own
+    // retry budget, which is what the app's reads were overriding to false.
+    const run = qc.fetchQuery({ queryKey: ["cameras-polled"], queryFn }).catch(() => "failed")
+    await vi.advanceTimersByTimeAsync(100)
+    expect(queryFn).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(5_100)
+    expect(queryFn).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(queryFn).toHaveBeenCalledTimes(2)
+    await run
+  })
 })

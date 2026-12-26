@@ -56,7 +56,6 @@ export default function Overview({
   canViewAlertFailures,
   canViewRecord,
   statsFailure,
-  statsRetryScheduled = false,
   camerasFailure,
   sitesCount,
   sitesFailure,
@@ -81,8 +80,7 @@ export default function Overview({
   canViewRecord: boolean
   /** The dashboard read failed, with what the API said about why. */
   statsFailure?: ReadFailure | null
-  /** Whether the dashboard read still has a retry scheduled, so its card may promise one. */
-  statsRetryScheduled?: boolean
+  /** When the dashboard read's one promised retry is due, if it has one. */
   /** The camera list failed: only the camera-derived numbers are unavailable. */
   camerasFailure?: ReadFailure | null
   /** The site list, which the sites tile can still count when the dashboard cannot be read. */
@@ -138,7 +136,6 @@ export default function Overview({
     return (
       <DegradedOverview
         failure={statsFailure}
-        statsRetryScheduled={statsRetryScheduled}
         camerasFailure={camerasFailure}
         sitesCount={sitesCount}
         sitesFailure={sitesFailure}
@@ -470,7 +467,6 @@ type TileState = "value" | "pending" | "unavailable"
 
 function DegradedOverview({
   failure,
-  statsRetryScheduled = false,
   camerasFailure,
   sitesCount,
   sitesFailure,
@@ -489,8 +485,7 @@ function DegradedOverview({
   onEvidence,
 }: {
   failure: ReadFailure
-  /** Whether the dashboard read still has a retry scheduled, so its card may promise one. */
-  statsRetryScheduled?: boolean
+  /** When the dashboard read's one promised retry is due, if it has one. */
   camerasFailure?: ReadFailure | null
   sitesCount: number
   sitesFailure?: ReadFailure | null
@@ -564,7 +559,6 @@ function DegradedOverview({
         failure={failure}
         subject="لوحة المتابعة"
         resource="dashboard"
-        retryScheduled={statsRetryScheduled}
         retry={retry}
         databaseDown={databaseDown}
         scope="الأرقام أدناه تُقرأ من سجل المخالفات وقائمة المواقع مباشرة، وهي أرقام حقيقية. ما يحتاج قراءة الجدول غير المتاح مكتوب عليه ذلك."
@@ -627,7 +621,6 @@ function DegradedOverview({
                 failure={readFailure(events.error)!}
                 subject="سجل المخالفات"
                 resource="violations"
-                retryScheduled={events.fetchStatus === "fetching"}
                 retry={() => void events.refetch()}
                 databaseDown={databaseDown}
               />

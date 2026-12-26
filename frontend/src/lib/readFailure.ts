@@ -15,6 +15,26 @@ import axios from "axios"
  */
 export type ReadFailureKind = "offline" | "unreadable" | "refused" | "missing" | "unknown"
 
+/**
+ * The reads the console can lose, named the way the API names them in a 503 body.
+ *
+ * One list, used by the card's prop type, by the tabs' required reads and by the test that holds
+ * the two sides together. A card that passes a name outside it does not compile, so a typo can no
+ * longer suppress a diagnosis silently.
+ */
+export const READ_RESOURCES = [
+  "cameras",
+  "sites",
+  "violations",
+  "dashboard",
+  "alert-failures",
+  "alert-sounds",
+  "alerts",
+  "users",
+] as const
+
+export type ReadResource = (typeof READ_RESOURCES)[number]
+
 export interface ReadFailure {
   kind: ReadFailureKind
   /** The reason the API named, in its own vocabulary (`permission_denied`, `timeout`, ...). */
@@ -94,6 +114,24 @@ export function readFailure(error: unknown): ReadFailure | null {
  * window, and repeating them is how eighteen requests leave a screen in thirty seconds. The
  * screen owns the retry in that case, on the server's own Retry-After.
  */
+/**
+ * When the read's one promised retry is due, or null when there is none to wait for.
+ *
+ * Read off the query's own state: it last failed at `errorUpdatedAt`, the API asked for
+ * `retryAfter` seconds, and React Query will make the attempt itself because `shouldRetry`
+ * allowed exactly one. The card prints this number; it never owns the timer that fires.
+ */
+export function retryDeadline(
+  query: { status: string; failureCount: number; errorUpdatedAt: number },
+  failure: ReadFailure | null | undefined,
+): number | null {
+  if (query.status !== "error") return null
+  if (!failure || failure.retryAfter === undefined) return null
+  if (failure.kind === "refused" || failure.kind === "missing") return null
+  if (query.failureCount > 0) return null
+  return query.errorUpdatedAt + failure.retryAfter * 1000
+}
+
 export function shouldRetry(failureCount: number, error: unknown): boolean {
   const failure = readFailure(error)
   if (!failure) return failureCount < 1

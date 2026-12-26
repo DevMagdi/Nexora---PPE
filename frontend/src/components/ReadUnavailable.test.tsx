@@ -8,7 +8,7 @@ function render(failure: ReadFailure, extra?: string) {
     <ReadUnavailableCard
       failure={failure}
       subject="قائمة الكاميرات"
-      retryScheduled
+      resource="cameras"
       retry={() => {}}
       extra={extra}
     />,
@@ -20,26 +20,17 @@ describe("a failed read on a screen that keeps working", () => {
     const markup = render({ kind: "unreadable", reason: "permission_denied", retryAfter: 5 })
     expect(markup).toContain("الخدمة لا تستطيع قراءة هذه البيانات الآن")
     expect(markup).toContain("قائمة الكاميرات")
-    // The countdown is on screen: the reader sees a wait, not a hang.
-    expect(markup).toContain("إعادة المحاولة تلقائيًا بعد")
-    expect(markup).toContain(">5<")
     expect(markup).toContain("إعادة المحاولة الآن")
   })
 
-  it("promises no wait when no retry is scheduled for the read", () => {
-    // A cancelled retry - the query unobserved after the screen switched branches - leaves a
-    // card that must not count down to an attempt that cannot come. The button is the offer.
-    const markup = renderToStaticMarkup(
-      <ReadUnavailableCard
-        failure={{ kind: "unreadable", reason: "permission_denied", retryAfter: 5 }}
-        subject="قائمة الكاميرات"
-        retryScheduled={false}
-        retry={() => {}}
-      />,
-    )
+  it("never prints a countdown it cannot keep", () => {
+    // The card holds no timer. The retry belongs to the read (one attempt, on the API's
+    // Retry-After); the card offers the button and says what happened, nothing more. A clock here
+    // could count down to an attempt that never comes, which is the loop this screen was fixed
+    // for - see lib/retryEngine.test.ts for the retry itself.
+    const markup = render({ kind: "unreadable", reason: "permission_denied", retryAfter: 5 })
     expect(markup).not.toContain("إعادة المحاولة تلقائيًا بعد")
     expect(markup).toContain("إعادة المحاولة الآن")
-    expect(markup).toContain("الخدمة لا تستطيع قراءة هذه البيانات الآن")
   })
 
   it("keeps the server's own sentence out of the Arabic paragraph", () => {
@@ -47,6 +38,7 @@ describe("a failed read on a screen that keeps working", () => {
       kind: "unreadable",
       reason: "permission_denied",
       retryAfter: 5,
+      resource: "cameras",
       detail: "the database role this API runs as lacks SELECT on cameras",
     })
     // The sentence survives: it is the honest evidence of what the server said.

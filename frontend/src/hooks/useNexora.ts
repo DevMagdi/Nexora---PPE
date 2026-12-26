@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { shouldRetry } from "@/lib/readFailure"
 import {
   getAlertFailures,
   getAlertSoundSettings,
@@ -19,6 +20,14 @@ import type { RangeKey, ViolationFilters } from "@/types"
 export function useMe() {
   return useQuery({ queryKey: ["me"], queryFn: me, retry: false, staleTime: 30_000 })
 }
+/**
+ * The retry every read that shows a card uses.
+ *
+ * Exported so a test can hold the reads' own options instead of building a query client of its
+ * own: the engine was correct and the reads were not using it, which a private default hid.
+ */
+export const READ_RETRY = { retry: shouldRetry } as const
+
 export function useCameras(enabled = true) {
   // The camera list is gated on view_live, so a role without it must not ask at all: a
   // refused request would surface as a failed screen the account cannot do anything about.
@@ -28,16 +37,15 @@ export function useCameras(enabled = true) {
     // A failing read stops polling: it is the screen's card, not a five-second timer, that
     // decides when to try again, and it does it on the server's Retry-After.
     refetchInterval: (query) => (query.state.status === "error" ? false : 5_000),
-    // No retry of its own: the screen's card owns the one attempt, on the server's Retry-After.
-    // React Query's default retries would fire under it, invisibly, and the countdown would be
-    // describing a schedule nobody was keeping.
-    retry: false,
+    // One retry for a failure that carries Retry-After, on that number, and none for a refusal.
+    // A per-query `retry: false` here silently cancelled the retry the API had promised, which
+    // is why these reads went quiet after their first request.
+    ...READ_RETRY,
     enabled,
   })
 }
 export function useSites() {
-  // Same rule as the cameras read: a failed read is the screen's card, not a hidden retry loop.
-  return useQuery({ queryKey: ["sites"], queryFn: getSites, retry: false })
+  return useQuery({ queryKey: ["sites"], queryFn: getSites, ...READ_RETRY })
 }
 export function useSystem(enabled = true) {
   // The installation's own model identity is a capability, so a role without it asks nothing:
@@ -99,7 +107,7 @@ export function useDashboard(range: RangeKey, siteId?: number, enabled = true) {
     queryKey: ["dashboard", range, siteId],
     queryFn: () => getDashboard(range, siteId),
     refetchInterval: (query) => (query.state.status === "error" ? false : 10_000),
-    retry: false,
+    ...READ_RETRY,
     enabled,
   })
 }
@@ -108,7 +116,7 @@ export function useViolations(params: ViolationFilters) {
     queryKey: ["violations", params],
     queryFn: () => getViolations(params),
     refetchInterval: (query) => (query.state.status === "error" ? false : 10_000),
-    retry: false,
+    ...READ_RETRY,
   })
 }
 /**

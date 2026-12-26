@@ -1,7 +1,6 @@
 import { RefreshCw, TriangleAlert } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { useRetryCountdown } from "@/hooks/useRetryCountdown"
-import { failureBody, failureTitle, type ReadFailure } from "@/lib/readFailure"
+import { failureBody, failureTitle, type ReadFailure, type ReadResource } from "@/lib/readFailure"
 
 /**
  * Whether the API's own sentence belongs on this card.
@@ -10,8 +9,7 @@ import { failureBody, failureTitle, type ReadFailure } from "@/lib/readFailure"
  * the one this card is about. False when the sentence names a different table: the screen then
  * says which read failed without repeating a diagnosis about another one.
  */
-export function attributable(failure: ReadFailure, resource?: string): boolean {
-  if (!resource) return true
+export function attributable(failure: ReadFailure, resource: ReadResource): boolean {
   // No named resource means the API did not say which read it was about, and a sentence that
   // cannot be attributed is exactly the confident wrong diagnosis this rule exists to stop.
   if (!failure.resource) return false
@@ -33,7 +31,6 @@ export function ReadUnavailableCard({
   failure,
   subject,
   resource,
-  retryScheduled = false,
   retry,
   databaseDown = false,
   scope,
@@ -47,17 +44,15 @@ export function ReadUnavailableCard({
    * card that repeats a sentence naming another table sends the reader to grant permission on
    * the wrong one, which is worse than saying nothing.
    */
-  resource?: string
+  resource: ReadResource
   /** What could not be read, in the operator's words: «قائمة الكاميرات». */
   subject: string
   /**
-   * Whether a retry is actually scheduled for this read right now.
+   * When the read's one promised retry is due, or null when there is none.
    *
-   * The countdown is a promise: whoever reads it waits instead of pressing the button. A read
-   * whose retry has been cancelled - its query unobserved after the screen switched branches -
-   * must show the button alone rather than a clock that counts to nothing.
+   * The countdown is a promise: whoever reads it waits instead of pressing the button, so it is
+   * printed only from a deadline the query itself will honour (see `retryDeadline`).
    */
-  retryScheduled?: boolean
   retry: () => void
   /** Whether the readiness probe says the database is not answering. */
   databaseDown?: boolean
@@ -75,7 +70,6 @@ export function ReadUnavailableCard({
       failure={failure}
       subject={subject}
       resource={resource}
-      retryScheduled={retryScheduled}
       retry={retry}
       databaseDown={databaseDown}
       scope={scope}
@@ -88,7 +82,6 @@ function ReadUnavailableBody({
   failure,
   subject,
   resource,
-  retryScheduled,
   retry,
   databaseDown,
   scope,
@@ -96,7 +89,7 @@ function ReadUnavailableBody({
 }: {
   failure: ReadFailure
   subject: string
-  resource?: string
+  resource: ReadResource
   /**
    * Whether a retry is actually scheduled for this read right now.
    *
@@ -104,15 +97,11 @@ function ReadUnavailableBody({
    * read whose retry was cancelled - its query unobserved after the screen switched branches -
    * must show the button alone rather than a clock that counts to nothing.
    */
-  retryScheduled?: boolean
   retry: () => void
   databaseDown: boolean
   scope?: string
   extra?: string
 }) {
-  const { secondsLeft: scheduledSeconds, dismiss } = useRetryCountdown(failure)
-  // No scheduled retry, no clock: the manual button is the whole offer.
-  const secondsLeft = retryScheduled ? scheduledSeconds : null
   return (
     <section role="alert" className="notice notice-error">
       <div className="flex items-start gap-3">
@@ -142,25 +131,10 @@ function ReadUnavailableBody({
           {scope && <p className="mt-1 text-[11px] text-muted-foreground">{scope}</p>}
           {extra && <p className="mt-1 text-[11px] text-muted-foreground">{extra}</p>}
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                dismiss()
-                retry()
-              }}
-            >
+            <Button variant="outline" size="sm" onClick={retry}>
               <RefreshCw />
               إعادة المحاولة الآن
             </Button>
-            {secondsLeft !== null && (
-              // The countdown is the promise: one attempt, on the server's number, and nothing in
-              // between. A supervisor can see the screen is waiting rather than stuck.
-              <span role="status" className="text-[11px] text-muted-foreground">
-                إعادة المحاولة تلقائيًا بعد{" "}
-                <span className="latin text-foreground">{secondsLeft}</span> ثانية
-              </span>
-            )}
           </div>
         </div>
       </div>
