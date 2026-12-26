@@ -727,7 +727,12 @@ export interface AuditChainVerdict {
   /** Sealed rows actually hashed. Zero means nothing was verified, whatever was read. */
   sealed_checked: number
   checkpoint: AuditCheckpointSummary | null
+  /**
+   * The anchor verified at its own position. Not "the tail is covered": rows written after the
+   * checkpoint are not anchored until the next run, and `rows_since_anchor` counts them.
+   */
   tail_anchored: boolean
+  rows_since_anchor: number
   checked_rows: number
   total_rows: number
   complete: boolean

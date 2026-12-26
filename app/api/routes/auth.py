@@ -1167,6 +1167,7 @@ def _verdict_response(
         sealed_checked=verdict["sealed_checked"],
         checkpoint=AuditCheckpointResponse(**checkpoint) if checkpoint else None,
         tail_anchored=verdict["tail_anchored"],
+        rows_since_anchor=verdict["rows_since_anchor"],
         checked_rows=verdict["checked_rows"],
         total_rows=verdict["total_rows"],
         complete=verdict["complete"],

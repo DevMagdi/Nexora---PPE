@@ -493,6 +493,11 @@ async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY
     verified window, and a green verdict over a trail with no seal in it is the one answer this
     function must never give. ``sealed_checked`` is how many sealed rows were actually hashed,
     and ``complete`` says whether that was the whole trail.
+
+    ``tail_anchored`` means the anchor verified *at its own position*, which is not the same as
+    the tail being anchored: rows written after the checkpoint are not covered by it until the
+    next run. ``rows_since_anchor`` is how many sealed rows sit after that position, so a reader
+    can see what the anchor does not reach instead of assuming it reaches everything.
     """
     from sqlalchemy import func, select
 
@@ -516,6 +521,10 @@ async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY
         if checkpoint is not None
         else None
     )
+    # Sealed rows written after the anchor. The anchor proves the trail up to its own position
+    # and nothing after it: a check that reported "the tail is anchored" without this number
+    # invited exactly the reading that the newest rows were covered when they were not.
+    rows_since_anchor = max(sealed_total - (checkpoint.row_count if checkpoint else 0), 0)
 
     if total_rows <= max_rows:
         ok, first_bad_id, reason, unsealed = await verify_audit_chain(db)
@@ -537,6 +546,7 @@ async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY
             "total_rows": total_rows,
             "complete": True,
             "tail_anchored": checkpoint is not None and ok,
+            "rows_since_anchor": rows_since_anchor,
             "checkpoint": anchor,
         }
 
@@ -559,6 +569,7 @@ async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY
             "total_rows": total_rows,
             "complete": False,
             "tail_anchored": False,
+            "rows_since_anchor": rows_since_anchor,
             "checkpoint": anchor,
         }
 
@@ -659,6 +670,7 @@ async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY
             "total_rows": total_rows,
             "complete": False,
             "tail_anchored": False,
+            "rows_since_anchor": rows_since_anchor,
             "checkpoint": anchor,
         }
 
@@ -714,5 +726,6 @@ async def verify_audit_trail(db: AsyncSession, *, max_rows: int = DEFAULT_VERIFY
         "total_rows": total_rows,
         "complete": False,
         "tail_anchored": tail_anchored,
+        "rows_since_anchor": rows_since_anchor,
         "checkpoint": anchor,
     }

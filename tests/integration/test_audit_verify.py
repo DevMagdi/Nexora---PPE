@@ -196,6 +196,9 @@ async def test_a_checkpoint_inside_the_window_is_compared_not_skipped(db_session
     verdict = await verify_audit_trail(db_session, max_rows=15)
     assert verdict["ok"] is True
     assert verdict["tail_anchored"] is True
+    # The anchor verified at its own position, and ten sealed rows were written after it: the
+    # number that stops "anchored" being read as "the tail is covered".
+    assert verdict["rows_since_anchor"] == 10
     assert "the seal at that position matches" in verdict["reason"]
 
     checkpoint.last_hash = "0" * 64

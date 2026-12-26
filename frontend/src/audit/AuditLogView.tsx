@@ -1,4 +1,4 @@
-import { AlertTriangle, Loader2, ScrollText, ShieldCheck, ShieldX } from "lucide-react"
+import { AlertTriangle, Loader2, RefreshCw, ScrollText, ShieldCheck, ShieldX } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Empty, InlineError } from "@/components/Feedback"
 import { formatDate, formatTime, num } from "@/lib/formatters"
@@ -35,6 +35,8 @@ export default function AuditLogView({
   verdict,
   verdictPending,
   verdictError,
+  verdictRetrying,
+  verdictRetryNote,
   onRetryVerdict,
   loadingOlder,
   hasMore,
@@ -49,6 +51,10 @@ export default function AuditLogView({
   verdict: AuditChainVerdict | null
   verdictPending: boolean
   verdictError: unknown
+  /** A walk is in flight. */
+  verdictRetrying: boolean
+  /** What the last retry established, when it was answered from the cache. */
+  verdictRetryNote: string | null
   onRetryVerdict: () => void
   loadingOlder: boolean
   hasMore: boolean
@@ -93,7 +99,14 @@ export default function AuditLogView({
               </Button>
             </div>
           ) : null}
-          {verdict ? <Verdict verdict={verdict} /> : null}
+          {verdict ? (
+            <Verdict
+              verdict={verdict}
+              onRetry={onRetryVerdict}
+              retrying={verdictRetrying}
+              retryNote={verdictRetryNote}
+            />
+          ) : null}
           <p className="text-[10px] leading-relaxed text-muted-foreground">
             <strong className="text-foreground">لماذا السجل غير قابل للتعديل:</strong> الخادم لا
             يخدم هذه الشاشة إلا بعد أن يتحقق عند التشغيل من أن دور قاعدة البيانات الذي يخدم الطلبات
@@ -307,12 +320,26 @@ const VERDICT_SENTENCES: Record<string, string> = {
  * rows this check read, and a panel that printed "the tail is anchored" whenever a checkpoint
  * row existed claimed an anchor the verifier had just declined to confirm.
  */
-function Verdict({ verdict }: { verdict: AuditChainVerdict }) {
+function Verdict({
+  verdict,
+  onRetry,
+  retrying,
+  retryNote,
+}: {
+  verdict: AuditChainVerdict
+  onRetry: () => void
+  retrying: boolean
+  retryNote: string | null
+}) {
   const unverified = verdict.code === "nothing_verified"
   const tone = verdict.ok ? "text-success" : unverified ? "text-foreground" : "text-destructive"
   const headline = verdict.ok ? "السلسلة سليمة" : unverified ? "لم يُتحقق من شيء" : "السلسلة مكسورة"
+  // The anchor covers its own position and nothing after it. Saying "the tail is anchored"
+  // over a checkpoint that sits ten rows back is the sentence an auditor counts rows against.
   const anchorLine = verdict.tail_anchored
-    ? `الذيل مُثبَّت بمرساة #${verdict.checkpoint?.id ?? ""}: ${num(verdict.checkpoint?.row_count ?? 0)} صفًا مختومًا، ${formatDate(verdict.checkpoint?.at ?? "")} ${formatTime(verdict.checkpoint?.at ?? "")}.`
+    ? verdict.rows_since_anchor > 0
+      ? `المرساة #${verdict.checkpoint?.id ?? ""} تُثبت الصفوف حتى موضعها: ${num(verdict.checkpoint?.row_count ?? 0)} صفًا مختومًا حتى ${formatDate(verdict.checkpoint?.at ?? "")} ${formatTime(verdict.checkpoint?.at ?? "")}. ${num(verdict.rows_since_anchor)} صفًا مختومًا بعدها ما زال غير مُثبَّت حتى تشغيل المرساة التالي.`
+      : `المرساة #${verdict.checkpoint?.id ?? ""} تُثبت السجل كله: ${num(verdict.checkpoint?.row_count ?? 0)} صفًا مختومًا، ولا صف مختوم بعدها.`
     : verdict.checkpoint
       ? `المرساة #${verdict.checkpoint.id} تغطي ${num(verdict.checkpoint.row_count)} صفًا، لكنها لا تُثبت الصفوف التي قرأها هذا الفحص: هي أقدم منها.`
       : "لا توجد مرساة: ذيل السلسلة غير مُثبَّت، وحذف أحدث الصفوف لا يُرى."
@@ -354,6 +381,20 @@ function Verdict({ verdict }: { verdict: AuditChainVerdict }) {
       <p className="text-[10px] leading-relaxed text-muted-foreground" dir="ltr">
         {verdict.reason}
       </p>
+      <div className="pt-1">
+        <Button variant="outline" size="sm" disabled={retrying} onClick={onRetry}>
+          {retrying ? <Loader2 /> : <RefreshCw />}
+          إعادة الفحص الآن
+        </Button>
+        {/* The floor is ten seconds between walks. A retry inside it is answered with the
+            verdict above, and the button says so rather than letting a reused answer pass for a
+            fresh one. */}
+        {retryNote ? (
+          <p role="status" className="mt-2 text-[10px] leading-relaxed text-muted-foreground">
+            {retryNote}
+          </p>
+        ) : null}
+      </div>
     </div>
   )
 }

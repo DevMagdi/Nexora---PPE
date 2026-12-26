@@ -30,6 +30,10 @@ export default function AuditLogPage({ canResolveNames }: { canResolveNames: boo
   // A recompute, not a refetch: the retry button must not be answered by the same cached
   // verdict it is retrying.
   const deep = useRef(false)
+  // What the last retry actually did. A retry inside the server's ten-second floor is answered
+  // with the verdict already on screen, and the button has to say that rather than let a reused
+  // answer pass for a fresh walk.
+  const [retryNote, setRetryNote] = useState<string | null>(null)
   const verdict = useQuery({
     queryKey: ["audit-verdict"],
     queryFn: () => getAuditVerdict(deep.current),
@@ -77,11 +81,22 @@ export default function AuditLogPage({ canResolveNames }: { canResolveNames: boo
       verdict={verdict.data ?? null}
       verdictPending={verdict.isPending}
       verdictError={verdict.isError ? verdict.error : null}
+      verdictRetrying={verdict.isFetching}
+      verdictRetryNote={retryNote}
       onRetryVerdict={() => {
         deep.current = true
-        void verdict.refetch().finally(() => {
-          deep.current = false
-        })
+        setRetryNote(null)
+        void verdict
+          .refetch()
+          .then((result) => {
+            if (result.data?.cached)
+              setRetryNote(
+                "أُعيد الفحص من النتيجة المحفوظة: لا يبدأ فحص جديد قبل 10 ثوانٍ من آخر فحص.",
+              )
+          })
+          .finally(() => {
+            deep.current = false
+          })
       }}
       loadingOlder={trail.isFetchingNextPage}
       hasMore={trail.hasNextPage}

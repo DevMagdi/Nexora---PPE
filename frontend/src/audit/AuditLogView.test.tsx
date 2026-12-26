@@ -27,6 +27,7 @@ const verdict: AuditChainVerdict = {
   sealed_checked: 25,
   checkpoint: { id: 3, row_count: 25, at: "2026-10-24T11:00:00" },
   tail_anchored: true,
+  rows_since_anchor: 0,
   checked_rows: 25,
   total_rows: 25,
   complete: true,
@@ -44,6 +45,7 @@ function render(
     scope?: "site" | "installation" | null
     actorNames?: Record<number, string>
     hasMore?: boolean
+    retryNote?: string | null
   } = {},
 ) {
   return renderToStaticMarkup(
@@ -57,6 +59,8 @@ function render(
       verdict={options.verdict === undefined ? verdict : options.verdict}
       verdictPending={options.verdictPending ?? false}
       verdictError={options.verdictError ?? null}
+      verdictRetrying={false}
+      verdictRetryNote={options.retryNote ?? null}
       onRetryVerdict={() => {}}
       loadingOlder={false}
       hasMore={options.hasMore ?? false}
@@ -146,7 +150,8 @@ describe("the verifier's verdict", () => {
     const markup = text(render([entry()]))
     expect(markup).toContain("السلسلة سليمة")
     expect(markup).toContain("الحكم على السلسلة كاملة")
-    expect(markup).toContain("الذيل مُثبَّت بمرساة #3")
+    expect(markup).toContain("المرساة #3 تُثبت السجل كله")
+    expect(markup).toContain("ولا صف مختوم بعدها")
   })
 
   it("does not let a bounded check pass for a whole-trail one", () => {
@@ -180,6 +185,39 @@ describe("the verifier's verdict", () => {
     )
     expect(markup).toContain("السلسلة مكسورة")
     expect(markup).toContain("the contents do not match the seal")
+  })
+
+  it("says the anchor stops at its own position when rows came after it", () => {
+    // Ten sealed rows, a checkpoint, ten more: the anchor verified, and it says nothing about
+    // the ten rows written after it. This is the sentence an auditor counts rows against.
+    const markup = text(
+      render([entry()], {
+        verdict: {
+          ...verdict,
+          code: "tail_intact",
+          complete: false,
+          tail_anchored: true,
+          rows_since_anchor: 10,
+          checked_rows: 15,
+          total_rows: 20,
+          sealed_checked: 15,
+          reason: "the newest 15 of 20 rows verified (15 sealed); ...",
+        },
+      }),
+    )
+    expect(markup).toContain("تُثبت الصفوف حتى موضعها")
+    expect(markup).toContain("10 صفًا مختومًا بعدها ما زال غير مُثبَّت")
+    expect(markup).not.toContain("تُثبت السجل كله")
+  })
+
+  it("says on the retry button when the answer came from the cache", () => {
+    const markup = text(
+      render([entry()], {
+        retryNote: "أُعيد الفحص من النتيجة المحفوظة: لا يبدأ فحص جديد قبل 10 ثوانٍ من آخر فحص.",
+      }),
+    )
+    expect(markup).toContain("إعادة الفحص الآن")
+    expect(markup).toContain("أُعيد الفحص من النتيجة المحفوظة")
   })
 
   it("does not print an anchored tail when the server says the anchor does not cover it", () => {

@@ -226,7 +226,11 @@ class AuditChainVerdictResponse(BaseModel):
     # ``checked_rows`` says about rows that were merely read.
     sealed_checked: int
     checkpoint: AuditCheckpointResponse | None
+    # True when the anchor verified at its own position - not when the tail is covered. Rows
+    # written after the checkpoint are not anchored until the next run, and
+    # ``rows_since_anchor`` is how many sealed rows that is.
     tail_anchored: bool
+    rows_since_anchor: int
     checked_rows: int
     total_rows: int
     complete: bool

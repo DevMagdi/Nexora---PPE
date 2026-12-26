@@ -140,11 +140,17 @@ services:
         # replaces. Exiting non-zero hands the retry to `restart: unless-stopped`, so a database
         # outage is retried and a broken trail keeps the container visibly Restarting until
         # somebody reads the reason.
+        #
+        # The minute before the exit is the bound on that retry: a genuinely broken trail fails
+        # inside `verify_audit_chain`, which walks and hashes every sealed row, so an immediate
+        # restart loop would spend the host's CPU re-proving the same break. One attempt a
+        # minute is still visible and still bounded.
         while :; do
           if python -m app.cli audit-checkpoint; then
             sleep 3600
           else
             echo "audit checkpoint failed: the trail is not anchored; exiting for the restart policy" >&2
+            sleep 60
             exit 1
           fi
         done
