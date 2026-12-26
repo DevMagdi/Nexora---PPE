@@ -21,6 +21,8 @@ import {
   sourceIsBusy,
 } from "@/cameras/sources"
 import { badgeState, badgeTone, HEALTH_LABEL, statusLabel } from "@/cameras/health"
+import { ReadUnavailableCard } from "@/components/ReadUnavailable"
+import type { ReadFailure } from "@/lib/readFailure"
 import { getErrorMessage } from "@/lib/utils"
 import { confirmCameraView, deleteCamera, startCamera, stopCamera } from "@/lib/api"
 import { RULE_LABEL, cameraCount } from "@/lib/formatters"
@@ -93,6 +95,9 @@ export default function CamerasPage({
   meta,
   canOperate,
   canManageZones,
+  unavailable,
+  retryUnavailable,
+  databaseDown,
   onLive,
   refresh,
   notify,
@@ -104,10 +109,19 @@ export default function CamerasPage({
   /** Zone geometry is its own capability: the safety manager owns the zones of a site and
    *  not its cameras, so the editor must not hide behind the camera flag. */
   canManageZones: boolean
+  /** The camera list could not be read, with what the API said about why. */
+  unavailable?: ReadFailure | null
+  retryUnavailable?: () => void
+  databaseDown?: boolean
   onLive: (id: number) => void
   refresh: () => Promise<void>
   notify: (message: string, error?: boolean) => void
 }) {
+  const listUnavailable = Boolean(unavailable)
+  // Nothing on this screen can be done without the list: adding a camera, starting one, drawing
+  // its zones. They stay visible and disabled, so the screen says what is unavailable rather
+  // than pretending the actions were never there.
+  const mayOperate = canOperate && !listUnavailable
   const [query, setQuery] = useState("")
   const [form, setForm] = useState<Camera | "new" | null>(null)
   const [target, setTarget] = useState<Camera | null>(null)
@@ -157,14 +171,17 @@ export default function CamerasPage({
           <input
             className="field ps-10"
             aria-label="البحث في الكاميرات"
-            placeholder="ابحث عن كاميرا أو موقع…"
+            placeholder={listUnavailable ? "القائمة غير متاحة الآن" : "ابحث عن كاميرا أو موقع…"}
+            disabled={listUnavailable}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-muted-foreground">{cameraCount(cameras.length)}</span>
-          {canOperate && (
+          <span className="text-xs text-muted-foreground">
+            {listUnavailable ? "القائمة غير متاحة" : cameraCount(cameras.length)}
+          </span>
+          {mayOperate && (
             <Button onClick={() => setForm("new")}>
               <Plus />
               إضافة كاميرا
@@ -172,12 +189,23 @@ export default function CamerasPage({
           )}
         </div>
       </div>
-      <CannotAlertBanner
-        cameras={blind}
-        canManageZones={canManageZones}
-        onDrawZones={setZonesFor}
-      />
-      {!list.length ? (
+      {unavailable && (
+        <ReadUnavailableCard
+          failure={unavailable}
+          subject="قائمة الكاميرات"
+          retry={retryUnavailable ?? (() => {})}
+          databaseDown={databaseDown}
+          extra="الإضافة والتشغيل ورسم المناطق تحتاج القائمة، فهي معطّلة حتى تعود. حالة المواقع أدناه تبقى كما هي."
+        />
+      )}
+      {!listUnavailable && (
+        <CannotAlertBanner
+          cameras={blind}
+          canManageZones={canManageZones}
+          onDrawZones={setZonesFor}
+        />
+      )}
+      {listUnavailable ? null : !list.length ? (
         <div className="panel">
           <Empty
             icon={query ? <Search /> : <Cctv />}

@@ -1,3 +1,4 @@
+import type { ReadFailure } from "@/lib/readFailure"
 import type { TabKey } from "@/types"
 
 /**
@@ -17,6 +18,8 @@ export interface SharedReadState {
   failed: boolean
   error?: unknown
   retry: () => void
+  /** What the failure means, named once from the response (see lib/readFailure). */
+  failure?: ReadFailure | null
 }
 
 /**
@@ -48,7 +51,10 @@ export const TAB_READS: Record<TabKey, TabReads> = {
     },
   },
   cameras: {
-    required: ["cameras"],
+    // Not required any more: the screen keeps its frame, says which read failed and why, and
+    // disables what needs the list. A page that vanished over one dead endpoint could not tell
+    // anyone what was wrong with it.
+    required: [],
     borrowed: {
       sites:
         "أسماء المواقع تظهر «موقع غير معيّن»، ولا يمكن إضافة كاميرا إلى موقع أو نقلها بين المواقع.",

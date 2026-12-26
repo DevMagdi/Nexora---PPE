@@ -13,7 +13,7 @@ import type { MeResponse, TabKey } from "@/types"
 export default function Topbar({
   tab,
   user,
-  healthy,
+  connection,
   refreshing,
   openEvents,
   onMenu,
@@ -23,7 +23,12 @@ export default function Topbar({
 }: {
   tab: TabKey
   user: MeResponse
-  healthy: boolean
+  /**
+   * One of three states, read from the readiness probe: the server answers, the server answers
+   * but the database does not, or nothing answers. The bar and the cards read the same probe,
+   * so a screen can never say "connected" above a card that says "cannot reach the server".
+   */
+  connection: "pending" | "connected" | "waiting" | "unreachable"
   refreshing: boolean
   openEvents?: number
   onMenu: () => void
@@ -59,10 +64,16 @@ export default function Topbar({
       </div>
       <div className="flex items-center gap-2 sm:gap-4">
         <span
-          className={`badge status-quiet hidden lg:inline-flex ${healthy ? "badge-success" : ""}`}
+          className={`badge status-quiet hidden lg:inline-flex ${connection === "connected" ? "badge-success" : ""}`}
         >
           <span className="status-dot" />
-          {healthy ? "الخادم متصل" : "بانتظار الخادم"}
+          {connection === "connected"
+            ? "الخادم متصل"
+            : connection === "waiting"
+              ? "الخادم يعمل · قاعدة البيانات لا تستجيب"
+              : connection === "unreachable"
+                ? "تعذّر الوصول إلى الخادم"
+                : "بانتظار الخادم"}
         </span>
         <Button
           variant="outline"

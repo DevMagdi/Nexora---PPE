@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { CheckCircle2, X } from "lucide-react"
 import Sidebar from "@/layout/Sidebar"
@@ -18,12 +18,14 @@ import AlertSoundWatcher from "@/alerts/AlertSoundWatcher"
 import Modal from "@/components/Modal"
 import ScreenBoundary from "@/components/ScreenBoundary"
 import { Empty, ErrorPanel, Loading } from "@/components/Feedback"
+import { ReadUnavailableCard } from "@/components/ReadUnavailable"
 import { Button } from "@/components/ui/button"
 import {
   useCameras,
   useDashboard,
   useDetection,
   useHealth,
+  useReadiness,
   useRefresh,
   useSites,
   useSystem,
@@ -33,6 +35,8 @@ import { TAB_TITLES, formatDate, formatTime, tabLabel } from "@/lib/formatters"
 import { canDo } from "@/lib/capabilities"
 import { getErrorMessage } from "@/lib/utils"
 import { detectionGate } from "@/lib/detection"
+import { useLastFailure } from "@/hooks/useLastFailure"
+import { readFailure, type ReadFailure } from "@/lib/readFailure"
 import {
   READ_LABEL,
   blockingRead,
@@ -97,6 +101,9 @@ export default function App({ user }: { user: MeResponse }) {
   // the two screens that offer detection work are read by roles without `view_model_identity`.
   const detector = useDetection()
   const health = useHealth()
+  // The same probe the cards read, so the top bar and a card can never disagree about whether
+  // the server is reachable: one answer, one sentence.
+  const readiness = useReadiness()
   const stats = useDashboard(range, site ? Number(site) : undefined, canViewRecord)
   const refresh = useRefresh()
   const client = useQueryClient()
@@ -107,6 +114,20 @@ export default function App({ user }: { user: MeResponse }) {
   const canManageCameras = canDo(user, "manage_cameras")
   const canManageSounds = canDo(user, "manage_alert_sounds")
   const notify = (message: string, error = false) => setToast({ message, error })
+  // The outage is over: the reads that failed recover on their own, so a panel does not stay
+  // dead until somebody clicks. Only on the transition, never on every healthy render.
+  const readinessOk = readiness.data?.status === "ok"
+  // Starts true: the first probe answering ok is the screen's first load, not a recovery, and
+  // invalidating on it fetched every read a second time behind its own first request - which
+  // also spent the one retry the API had promised.
+  const wasReady = useRef(true)
+  useEffect(() => {
+    if (readinessOk && !wasReady.current) {
+      for (const key of ["cameras", "dashboard", "violations", "alert-failures", "alert-sounds"])
+        void client.invalidateQueries({ queryKey: [key] })
+    }
+    wasReady.current = readinessOk
+  }, [readinessOk, client])
   const acknowledge = useMutation({
     mutationFn: acknowledgeViolation,
     onSuccess: async () => {
@@ -186,6 +207,7 @@ export default function App({ user }: { user: MeResponse }) {
       failed: canViewLive && cameras.isError,
       error: cameras.error,
       retry: () => void cameras.refetch(),
+      failure: readFailure(cameras.error),
     },
     sites: {
       asked: true,
@@ -200,16 +222,34 @@ export default function App({ user }: { user: MeResponse }) {
   const blocking = blockingRead(tab, reads)
   const degraded = degradedReads(tab, reads)
   const detection = detectionGate(detector.data, detector.isPending, detector.isError)
+  // "The database is not answering" is a different sentence from "the server is unreachable",
+  // and the probe is the only thing that can tell them apart.
+  // Only the database answer means "the database is down". A process without its camera manager
+  // answers "unavailable" with a healthy database, and blaming the database there was wrong.
+  const databaseDown = readiness.data?.database === "down"
+  // Sticky while a retry is in flight: the card must not unmount and restart its own countdown.
+  const statsFailure: ReadFailure | null = useLastFailure(stats.error)
+  const camerasFailure: ReadFailure | null = useLastFailure(cameras.error)
   let content: ReactNode
   if (blocking?.read.pending) content = <Loading />
   else if (blocking)
     content = (
-      <div className="panel">
-        <ErrorPanel
-          error={blocking.read.error}
-          retry={blocking.read.retry}
-          description={`هذه الشاشة مبنية على ${READ_LABEL[blocking.name]}، وبقية الشاشات تعمل ببياناتها الفعلية.`}
-        />
+      <div className="panel space-y-4 p-6">
+        {blocking.read.failure ? (
+          <ReadUnavailableCard
+            failure={blocking.read.failure}
+            subject={READ_LABEL[blocking.name]}
+            retry={blocking.read.retry}
+            databaseDown={databaseDown}
+            scope={`هذه الشاشة مبنية على ${READ_LABEL[blocking.name]}، وبقية الشاشات تعمل ببياناتها الفعلية.`}
+          />
+        ) : (
+          <ErrorPanel
+            error={blocking.read.error}
+            retry={blocking.read.retry}
+            description={`هذه الشاشة مبنية على ${READ_LABEL[blocking.name]}، وبقية الشاشات تعمل ببياناتها الفعلية.`}
+          />
+        )}
       </div>
     )
   else if (tab === "overview")
@@ -224,6 +264,12 @@ export default function App({ user }: { user: MeResponse }) {
         siteId={site ? Number(site) : undefined}
         canViewAlertFailures={canDo(user, "view_alert_failures")}
         canViewRecord={canViewRecord}
+        statsFailure={statsFailure}
+        camerasFailure={camerasFailure}
+        sitesCount={siteList.length}
+        sitesFailure={readFailure(sites.error)}
+        sitesPending={sites.isPending}
+        databaseDown={databaseDown}
         onNavigate={navigate}
       />
     )
@@ -249,6 +295,9 @@ export default function App({ user }: { user: MeResponse }) {
         meta={system.data}
         canOperate={canManageCameras}
         canManageZones={canDo(user, "manage_zones")}
+        unavailable={camerasFailure}
+        retryUnavailable={() => void cameras.refetch()}
+        databaseDown={databaseDown}
         onLive={live}
         refresh={refresh}
         notify={notify}
@@ -333,7 +382,17 @@ export default function App({ user }: { user: MeResponse }) {
         <Topbar
           tab={tab}
           user={user}
-          healthy={health.data?.status === "ok" && !health.isError}
+          connection={
+            readiness.isPending
+              ? "pending"
+              : readiness.data?.status === "ok"
+                ? "connected"
+                : readiness.isError && !readiness.data
+                  ? "unreachable"
+                  : readiness.data?.database === "down"
+                    ? "waiting"
+                    : "pending"
+          }
           refreshing={refreshing}
           openEvents={stats.data?.open_events}
           onMenu={() => setMobile(true)}

@@ -148,3 +148,45 @@ describe("the count of cameras that cannot alert", () => {
     expect(markup).not.toContain("لا تُنبّه على معدات الوقاية")
   })
 })
+
+describe("the cameras screen when the list cannot be read", () => {
+  function renderUnavailable() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    return renderToStaticMarkup(
+      <QueryClientProvider client={client}>
+        <CamerasPage
+          cameras={[]}
+          sites={[{ id: 1, name: "مصنع أ", kind: "factory", location: "العبور", created_at: "" }]}
+          canOperate
+          canManageZones
+          unavailable={{ kind: "unreadable", reason: "permission_denied", retryAfter: 5 }}
+          retryUnavailable={() => {}}
+          onLive={() => {}}
+          refresh={async () => {}}
+          notify={() => {}}
+        />
+      </QueryClientProvider>,
+    )
+  }
+
+  it("keeps the page and names the cause instead of a full-page error", () => {
+    const markup = renderUnavailable()
+    expect(markup).toContain("الخدمة لا تستطيع قراءة هذه البيانات الآن")
+    expect(markup).toContain("قائمة الكاميرات")
+    expect(markup).toContain("إعادة المحاولة تلقائيًا بعد")
+  })
+
+  it("does not pretend the site has no cameras", () => {
+    const markup = renderUnavailable()
+    // The empty state would say "start with your first source", which is a lie about a list
+    // nobody could read.
+    expect(markup).not.toContain("ابدأ بأول مصدر للمراقبة")
+    expect(markup).toContain("القائمة غير متاحة")
+  })
+
+  it("takes away the actions that need the list, and says so", () => {
+    const markup = renderUnavailable()
+    expect(markup).not.toContain("إضافة كاميرا")
+    expect(markup).toContain("تحتاج القائمة، فهي معطّلة حتى تعود")
+  })
+})

@@ -96,6 +96,27 @@ export async function refreshMediaSession(): Promise<void> {
 export async function getHealth(): Promise<{ status: string }> {
   return (await api.get("/health")).data
 }
+/**
+ * Readiness, not liveness: it answers with the dependency that is down, which is the difference
+ * between a dead process, a dead database and one unreadable table on a screen.
+ */
+export interface Readiness {
+  status: string
+  database?: string
+}
+export async function getReadiness(): Promise<Readiness> {
+  try {
+    return (await api.get("/ready")).data
+  } catch (error) {
+    // A not-ready answer is a body, not a silence: 503 carries the dependency that is down, and
+    // the console needs that sentence more than it needs the status code.
+    const body = axios.isAxiosError(error)
+      ? (error.response?.data as Readiness | undefined)
+      : undefined
+    if (body?.status) return body
+    throw error
+  }
+}
 export async function getSystemMeta(): Promise<SystemMeta> {
   return (await api.get("/meta/system")).data
 }

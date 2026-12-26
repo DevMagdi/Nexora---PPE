@@ -118,11 +118,38 @@ export function CannotAlertBanner({
  */
 export function CannotAlertSummary({
   cameras,
+  camerasUnreadable = false,
   onOpenCameras,
 }: {
   cameras: Camera[]
+  /** Whether the camera list itself failed to load, so the count is unknown rather than zero. */
+  camerasUnreadable?: boolean
   onOpenCameras: () => void
 }) {
+  if (camerasUnreadable)
+    // A safety warning that disappears when its data fails reads as "no camera has this
+    // problem", which is the one reading that must never appear on this screen. The count is
+    // unknown, and the line says so in those words instead of printing nothing.
+    return (
+      <section role="status" className="notice">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-3">
+            <Info className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div className="min-w-0">
+              <p className="text-xs font-medium">عدد الكاميرات التي لا تُنبّه غير معروف الآن</p>
+              <p className="mt-1 text-[11px] leading-relaxed">
+                لا يمكن معرفة عدد الكاميرات التي لا تُنبّه على معدات الوقاية: قائمة الكاميرات غير
+                مقروءة. هذا لا يعني أنها سليمة؛ يعني أننا لا نعرف.
+              </p>
+            </div>
+          </div>
+          <Button variant="outline" size="sm" onClick={onOpenCameras}>
+            افتح إدارة الكاميرات
+            <ArrowUpLeft />
+          </Button>
+        </div>
+      </section>
+    )
   if (!cameras.length) return null
   const count = cameras.length
   const verb = count === 2 ? "لا تُنبّهان على معدات الوقاية" : "لا تُنبّه على معدات الوقاية"
