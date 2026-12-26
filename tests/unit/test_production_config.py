@@ -57,8 +57,15 @@ def test_production_rejects_unsafe_settings(key: str, value: str, message: str):
 
 
 def test_production_requires_explicit_secrets():
+    # JWT_SECRET is also the chain key's fallback, so its absence is reported by the audit-chain
+    # check first - with the consequence that matters. The other secrets keep their own message.
     values = _production_values()
     values.pop("JWT_SECRET")
+    with pytest.raises(ValidationError, match="audit chain needs a stable key"):
+        Settings(_env_file=None, **values)
+
+    values = _production_values()
+    values.pop("BOOTSTRAP_PASSWORD")
     with pytest.raises(ValidationError, match="explicitly configured secrets"):
         Settings(_env_file=None, **values)
 
@@ -189,3 +196,28 @@ def test_the_startup_runs_the_refusal_before_it_touches_the_database():
     source = inspect.getsource(lifespan)
     assert "assert_production_database()" in source
     assert source.index("assert_production_database()") < source.index("upgrade_database")
+
+
+def test_production_refuses_a_per_process_audit_chain_key():
+    """Without AUDIT_CHAIN_KEY or an explicit JWT_SECRET the chain key is random per process.
+
+    Every restart would reseal with a new key and the previous process's trail would fail
+    verification at its first sealed row - the false alarm the verifier now describes, and this
+    is the check that stops a deployment from reaching it.
+    """
+    values = _production_values()
+    del values["JWT_SECRET"]
+    with pytest.raises(ValidationError, match="audit chain needs a stable key"):
+        Settings(_env_file=None, **values)
+
+
+def test_production_accepts_an_explicit_audit_chain_key():
+    values = _production_values()
+    values["AUDIT_CHAIN_KEY"] = secrets.token_urlsafe(32)
+    settings = Settings(_env_file=None, **values)
+    assert settings.AUDIT_CHAIN_KEY
+
+
+def test_development_keeps_the_ephemeral_chain_key():
+    settings = Settings(_env_file=None, APP_ENV="dev")
+    assert settings.AUDIT_CHAIN_KEY == ""

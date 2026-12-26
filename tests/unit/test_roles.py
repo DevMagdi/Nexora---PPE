@@ -91,9 +91,9 @@ async def test_a_contractor_account_without_a_site_is_refused(test_client, db_se
     assert refused.status_code == 422
     assert "confined" in refused.text
 
-    # The acceptance companion lives in its own test: this one is about the refusal, and a
-    # positive control mixed into it made the name read as if the product refused a valid
-    # contractor.
+    # The acceptance companion: the same account with a site, a zone and an end date is
+    # created. It stays beside the refusal so the refusal is proved against a payload that
+    # otherwise succeeds.
     created = await test_client.post(
         "/api/v1/auth/users",
         json={

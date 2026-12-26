@@ -140,8 +140,13 @@ async def test_the_demo_seed_seals_its_closure_rows(db_session, tmp_path, monkey
     assert unsealed == 0
 
 
-async def test_the_verifier_cli_is_not_clean_until_the_trail_is_fully_sealed(monkeypatch):
-    """A trail with legacy rows is reported, and the command exits non-zero."""
+async def test_the_verifier_cli_passes_a_legacy_prefix_and_fails_a_broken_chain(monkeypatch):
+    """A legacy prefix exits 0 with its count; a removed seal exits non-zero.
+
+    A check that fails on every upgraded install forever is a check nobody can act on. After
+    the verifier's fix, ok=True with unsealed>0 can only be the prefix before the first seal;
+    every removed seal is ok=False.
+    """
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
@@ -160,13 +165,37 @@ async def test_the_verifier_cli_is_not_clean_until_the_trail_is_fully_sealed(mon
 
     monkeypatch.setattr(script, "AsyncSessionLocal", lambda: _Session())
 
-    async def not_fully_sealed(_session):
+    async def legacy_prefix(_session):
         return True, None, "the sealed trail is intact; 1 legacy row", 1
 
     async def fully_sealed(_session):
         return True, None, "the trail is intact", 0
 
-    monkeypatch.setattr(script, "verify_audit_chain", not_fully_sealed)
-    assert await script.main() == 1
+    async def removed_seal(_session):
+        return False, 7, "an unsealed row follows a sealed one; its seal was removed", 0
+
+    monkeypatch.setattr(script, "verify_audit_chain", legacy_prefix)
+    assert await script.main() == 0
     monkeypatch.setattr(script, "verify_audit_chain", fully_sealed)
     assert await script.main() == 0
+    monkeypatch.setattr(script, "verify_audit_chain", removed_seal)
+    assert await script.main() == 1
+
+
+async def test_the_first_sealed_row_failing_names_the_key_before_an_edit(db_session):
+    """A rotated chain key and an edited first row look identical; the verifier says so.
+
+    Nothing here can tell them apart without a fingerprint scheme, so the message names the
+    key first: on an install that changed AUDIT_CHAIN_KEY (or the JWT_SECRET it falls back to)
+    every seal fails from the first one, and that is an operational fact, not tampering.
+    """
+    await _seed(db_session, 2)
+    rows = (await db_session.execute(select(AuditLog).order_by(AuditLog.id))).scalars().all()
+    rows[0].details = {"edited": True}
+    await db_session.commit()
+
+    ok, bad_id, reason, _unsealed = await verify_audit_chain(db_session)
+    assert not ok
+    assert bad_id == rows[0].id
+    assert "chain key may have changed" in reason
+    assert "edited" in reason

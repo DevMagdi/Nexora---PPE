@@ -223,6 +223,7 @@ async def verify_audit_chain(
     previous: str | None = None
     unsealed = 0
     sealed_started = False
+    sealed_rows = 0
     for row in rows:
         if row.entry_hash is None:
             if sealed_started:
@@ -237,6 +238,7 @@ async def verify_audit_chain(
             unsealed += 1
             continue
         sealed_started = True
+        sealed_rows += 1
         if row.prev_hash != previous:
             return False, row.id, "prev_hash does not match the seal of the row before it", unsealed
         expected = _entry_hash(
@@ -250,6 +252,18 @@ async def verify_audit_chain(
             site_id=row.site_id,
         )
         if not hmac.compare_digest(expected, row.entry_hash):
+            if sealed_rows == 1:
+                # The first sealed row failing is the signature of a rotated key as much as of
+                # an edit, and the operator cannot tell them apart from "BROKEN". Name both,
+                # key first: nothing here can distinguish them without a fingerprint scheme.
+                return (
+                    False,
+                    row.id,
+                    "the first sealed row does not match its seal; the chain key may have "
+                    "changed since it was written (check AUDIT_CHAIN_KEY, or JWT_SECRET when "
+                    "that is the fallback) before assuming the row was edited",
+                    unsealed,
+                )
             return False, row.id, "the row's contents do not match its seal", unsealed
         previous = row.entry_hash
     if unsealed:
