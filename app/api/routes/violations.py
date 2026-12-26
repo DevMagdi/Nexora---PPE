@@ -801,10 +801,14 @@ async def close_violation(
     """
     violation = await _get_scoped_violation(violation_id, db, user, for_update=True)
     if violation.resolved_at is not None:
-        # A second close is a conflict, not a retry: answering 200 here let the caller believe
-        # it had closed the row, and a later version overwrote resolved_at, closed_by,
-        # action_taken and closure_evidence. Reopening is the explicit way back.
-        raise HTTPException(status_code=409, detail="This violation is already closed")
+        # Idempotent on purpose: a retried request, or two supervisors pressing at once, must
+        # not move the moment the incident was closed or rewrite what the first one said. The
+        # row lock above is what makes the concurrent pair leave one closure; a client that
+        # retried after a dropped response gets the stored row, not an error for an action that
+        # already succeeded. Reopening is the explicit way back.
+        return _to_response(
+            violation, await _names_for(db, [violation]), viewer_role=user.role, viewer_id=user.id
+        )
     if not may_close(
         user.role,
         violation.responsible_role,

@@ -227,6 +227,8 @@ async def test_resolving_the_same_violation_twice_at_once_resolves_it_once(
         test_client.post(f"/api/v1/violations/{violation.id}/resolve", json=body, headers=headers),
         test_client.post(f"/api/v1/violations/{violation.id}/resolve", json=body, headers=headers),
     )
+    # Both succeed: a second close is a retry, not a conflict. The row lock is what keeps the
+    # pair from writing twice, and the early return happens before any write or audit row.
     assert [response.status_code for response in responses] == [200, 200]
     await db_session.refresh(violation)
     first_resolved_at = violation.resolved_at

@@ -554,18 +554,23 @@ async def _load_service_token(db: AsyncSession, raw: str) -> tuple[User, set[str
     except ValueError:
         return None
     # Written on its own short session: get_db never commits a read, so assigning this on the
-    # request's row was rolled back and the column stayed stale. Best-effort, like the read
-    # audit row - a failed touch must not fail authentication.
+    # request's row was rolled back and the column stayed stale. The session is built from this
+    # session's own bind, not the process-wide factory: a test or a deployment can point the
+    # application factory at a different database than the one the request is using, and the
+    # touch then landed somewhere else (or nowhere) while the row stayed null. Best-effort,
+    # like the read audit row - a failed touch must not fail authentication.
     try:
-        from app.db.session import AsyncSessionLocal
+        from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-        async with AsyncSessionLocal() as session:
-            await session.execute(
-                ServiceAccountToken.__table__.update()
-                .where(ServiceAccountToken.id == row.id)
-                .values(last_used_at=now)
-            )
-            await session.commit()
+        if db.bind is not None:
+            factory = async_sessionmaker(db.bind, class_=AsyncSession, expire_on_commit=False)
+            async with factory() as session:
+                await session.execute(
+                    ServiceAccountToken.__table__.update()
+                    .where(ServiceAccountToken.id == row.id)
+                    .values(last_used_at=now)
+                )
+                await session.commit()
     except Exception:  # noqa: BLE001 - a stale touch is not an authentication failure
         pass
     return user, capabilities

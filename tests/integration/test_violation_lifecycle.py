@@ -686,7 +686,9 @@ async def test_closeable_is_per_account_not_per_row(test_client, db_session):
 # --- 6. a closed row cannot be closed again ----------------------------------------------
 
 
-async def test_closing_an_already_closed_violation_is_a_conflict(test_client, db_session):
+async def test_a_second_close_returns_the_stored_closure_and_does_not_overwrite_it(
+    test_client, db_session
+):
     site = await _site(db_session)
     camera = await _camera(db_session, site)
     violation = await _violation(db_session, camera)
@@ -706,7 +708,9 @@ async def test_closing_an_already_closed_violation_is_a_conflict(test_client, db
         json={"action": "A later writer overwrote the closure"},
         headers=headers,
     )
-    assert second.status_code == 409
+    # Idempotent: the retry gets the stored row and the first closure stands, even when the
+    # retry carries different words.
+    assert second.status_code == 200
     await db_session.refresh(violation)
     assert violation.action_taken == "Guard replaced the helmet"
     assert violation.resolved_at.isoformat() == first_body["resolved_at"].rstrip("Z")
