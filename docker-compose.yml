@@ -121,18 +121,32 @@ services:
       - .env
     environment:
       APP_ENV: prod
-      # Same two URLs as the app service, for the same reason: an existing .env may still carry
-      # the SQLite default, and a checkpoint written into a container's own filesystem anchors
-      # nothing that survives the container.
+      # The checkpoint row itself is written by the serving role: this is the same nexora_app URL
+      # the app uses, and that role holds INSERT on audit_chain_checkpoints.
       DATABASE_URL: ${DATABASE_URL:-postgresql+asyncpg://${POSTGRES_USER:?Set POSTGRES_USER in .env}:${POSTGRES_PASSWORD:?Run scripts/setup_onprem.py first, or on an existing volume add NEXORA_APP_PASSWORD and NEXORA_MIGRATE_PASSWORD to .env and run scripts/upgrade_to_two_roles.sql}@db:5432/${POSTGRES_DB:?Set POSTGRES_DB in .env}}
+      # Passed because the CLI applies migrations before it writes, and deliberately allowed to be
+      # empty: an install whose .env predates the two-role split still starts, the same fallback
+      # the app service uses. The write above does not need it; the hour a migration is actually
+      # pending, a run without it exits 2 instead of migrating as the serving role, which cannot
+      # ("permission denied for schema public").
       MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:-}
     command:
       - sh
       - -c
       - |
+        # A failed anchor must not look like a healthy container. On the systemd path a failure
+        # is a failed unit that `systemctl --failed` shows; a loop that swallowed the error would
+        # leave this service Up while the anchor stopped advancing, quieter than the path it
+        # replaces. Exiting non-zero hands the retry to `restart: unless-stopped`, so a database
+        # outage is retried and a broken trail keeps the container visibly Restarting until
+        # somebody reads the reason.
         while :; do
-          python -m app.cli audit-checkpoint || echo "audit checkpoint failed; the trail is not anchored" >&2
-          sleep 3600
+          if python -m app.cli audit-checkpoint; then
+            sleep 3600
+          else
+            echo "audit checkpoint failed: the trail is not anchored; exiting for the restart policy" >&2
+            exit 1
+          fi
         done
     depends_on:
       db:

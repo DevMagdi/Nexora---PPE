@@ -375,9 +375,13 @@ sudo docker compose exec app python scripts/verify_audit_chain.py
 وأول ما الـtimer يشتغل مرة تانية الرقم `M` بيكبر. لو الـtimer واقف، السطر بيقول
 `no checkpoint: the tail is unanchored`.
 
-الخدمة دي بتقرأ نفس `.env`، وبتستخدم `DATABASE_URL` و`MIGRATION_DATABASE_URL` زي التطبيق. لو
-سطر `checkpoint` في اللوج بيقول `audit checkpoint failed`، يبقى السجل مش متحقق أو القاعدة مش
-رادة — اقرأ السطر اللي قبله، ومتعتبرهاش مشكلة توقيت.
+الخدمة دي بتقرأ نفس `.env`، وبتستخدم `DATABASE_URL` و`MIGRATION_DATABASE_URL` زي التطبيق. الصف
+نفسه بيتكتب بدور الخدمة (`nexora_app` عنده `INSERT` على جدول الـcheckpoints)، و`MIGRATION_DATABASE_URL`
+متمرر لأن الـCLI بيطبّق الترحيلات قبل ما يكتب.
+
+ولو التشغيل فشل، الحاوية بتخرج بكود غير صفري و`restart: unless-stopped` بيعيد تشغيلها: `docker compose ps`
+بيوري `Restarting` بدل `Up`، فمش محتاج تقرا اللوج عشان تعرف إن المرساة واقفة. القاعدة اللي مش
+رادة بتتعاد عليها كل مرة لحد ما ترجع — مش بتستسلم ولا بتفضل `Up` وهي مش بتحفظ.
 
 **اللي لازم يتقال بصراحة:** المسار ده مبني على `docker-compose.yml` الموجود في المستودع،
 و`scripts/ci.sh deployed` بيبني الصورة ويشغّل الترحيل على قاعدة compose في CI — لكن **مفيش

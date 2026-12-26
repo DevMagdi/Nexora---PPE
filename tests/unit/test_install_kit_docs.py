@@ -193,13 +193,20 @@ def test_the_timer_installer_says_which_database_shape_the_host_is():
 
 
 def test_the_compose_stack_anchors_the_trail_without_a_host_timer():
-    """The container install has no systemd: the anchor has to be part of the stack."""
+    """The container install has no systemd: the anchor has to be part of the stack, and a failed
+    anchor has to be visible there too."""
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
     assert "\n  checkpoint:\n" in compose, "the compose stack must ship the anchor as a service"
-    assert "python -m app.cli audit-checkpoint" in compose
-    assert "MIGRATION_DATABASE_URL" in compose.split("\n  checkpoint:\n", 1)[1].split(
-        "\n  db:\n", 1
-    )[0], "the checkpoint service must migrate as the migration role, like the app"
+    service = compose.split("\n  checkpoint:\n", 1)[1].split("\n  db:\n", 1)[0]
+    assert "python -m app.cli audit-checkpoint" in service
+    # The row is written by the serving role, so DATABASE_URL is the app's URL; the migration URL
+    # is passed because the CLI migrates first, and left empty on purpose so an older .env starts.
+    assert "DATABASE_URL" in service and "MIGRATION_DATABASE_URL" in service
+    # A failed anchor must not leave a container that reads as healthy: the loop exits non-zero
+    # and the restart policy turns that into a visible restart instead of an Up container whose
+    # anchor stopped advancing.
+    assert "exit 1" in service, "a failed checkpoint must end the container, not the loop"
+    assert "restart: unless-stopped" in service, "the retry is the restart policy"
 
 
 def _paths_the_image_copies(dockerfile: Path) -> set[str]:
