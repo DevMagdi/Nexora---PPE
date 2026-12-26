@@ -225,3 +225,40 @@ async def test_post_commit_refresh_failure_does_not_orphan_registered_video(
     assert camera.name == "Durable uploaded video"
     assert Path(camera.source_uri).is_file()
     assert len(list((uploads / "uploads").glob("*.avi"))) == 1
+
+
+async def test_a_clip_and_a_form_camera_keep_different_zone_modes_on_purpose(
+    test_client, db_session, uploads, video_bytes, monkeypatch
+):
+    """The two creation paths disagree about "no work zone", and that is the decision.
+
+    A clip is an analysis the operator asked for: it is counted across the whole frame, because
+    a silent clip would answer nothing and the operator would have uploaded it for nothing. A
+    camera added in the form is silent until somebody marks the work area, because an unzoned
+    camera that alerts on the whole frame counts every passer-by as a violation.
+
+    Both are deliberate, so this test pins them together: changing one now takes changing this
+    line as well. The console states the clip rule on the upload screen, where the choice is
+    made, instead of leaving it to be discovered as violations nobody expected.
+    """
+    uploaded = await test_client.post(
+        "/api/v1/inference/video",
+        files={"file": ("gate.avi", video_bytes, "video/x-msvideo")},
+        data={"name": "Loading dock", "enabled_classes": "helmet,vest"},
+    )
+    assert uploaded.status_code == 201, uploaded.text
+    clip = await db_session.get(Camera, uploaded.json()["id"])
+    assert clip.zone_mode == "whole_frame"
+
+    monkeypatch.setattr(settings, "ALLOWED_RTSP_PREFIXES", "rtsp://192.168.10.")
+    created = await test_client.post(
+        "/api/v1/cameras",
+        json={
+            "name": "CAM-10",
+            "source_type": "rtsp",
+            "source_uri": "rtsp://192.168.10.9:554/stream1",
+            "enabled_classes": ["helmet"],
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["zone_mode"] == "silent"

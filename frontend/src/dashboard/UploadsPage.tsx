@@ -209,6 +209,18 @@ export default function UploadsPage({
                   ))}
                 </select>
               </div>
+              {/* What this source will do with what it sees, before it is created. The upload
+                  route keeps a clip on the whole-frame rule (it is an analysis the operator
+                  asked for, not a watched area) while the camera form creates a silent one,
+                  so "no work zone" means opposite things on the two screens. That is a real
+                  difference, not a defect to erase: it is stated here instead of being
+                  discovered as violations nobody expected. */}
+              <p className="rounded-lg border border-border bg-muted px-3 py-2 text-[11px] leading-relaxed text-muted-foreground">
+                المقطع يُحسب على <strong className="text-foreground">الإطار كله</strong>: أي شخص في
+                الصورة يُحتسب، لا من يقف داخل منطقة. المقطع تحليل لقطة طلبته أنت، لا مراقبة منطقة،
+                فالمصدر الناتج يبدأ على وضع «الإطار كله» لا على وضع «صامتة حتى تُرسم منطقة» الذي
+                تبدأ به الكاميرا الحية. تقصره على منطقة بأن ترسم لها منطقة عمل من شاشة الكاميرات.
+              </p>
             </>
           )}
           <RulePicker
@@ -297,6 +309,10 @@ export default function UploadsPage({
             </span>
             <h3>تم تجهيز مصدر الفيديو</h3>
             <p>«{camera.name}» جاهز لبدء المعالجة عبر نفس كاشف معدات الوقاية.</p>
+            <p className="mx-auto mt-2 max-w-md text-xs leading-relaxed text-muted-foreground">
+              مخالفات هذا المقطع محسوبة على الإطار كله، لأن المقطع ليس كاميرا تراقب منطقة. لتقصرها
+              على منطقة، ارسم لها منطقة عمل من شاشة الكاميرات.
+            </p>
             <Button onClick={() => onLive(camera.id)}>
               الانتقال إلى المراقبة
               <ArrowUpLeft />
