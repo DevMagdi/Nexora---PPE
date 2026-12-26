@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from urllib.parse import unquote
 
 import yaml
 from dotenv import dotenv_values
@@ -85,6 +84,10 @@ def test_the_compose_install_runs_on_the_compose_database(tmp_path, monkeypatch)
     monkeypatch.setattr(installer, "ROOT", tmp_path)
     monkeypatch.setattr(installer, "ENV_EXAMPLE", ROOT / ".env.example")
     monkeypatch.setattr(installer, "ENV_FILE", tmp_path / ".env")
+    app_password = "NexoraApp%#@Pass-2026!"
+    migrate_password = "NexoraMigrate%#@Pass-2026!"
+    generated_passwords = iter(("Bootstrap%#@Pass-2026!", migrate_password, app_password))
+    monkeypatch.setattr(installer, "_password", lambda length=32: next(generated_passwords))
     installer.setup(
         "nexora.site.lan",
         ["rtsp://192.168.10."],
@@ -106,11 +109,13 @@ def test_the_compose_install_runs_on_the_compose_database(tmp_path, monkeypatch)
     # The test was stale, not the URL: the installer now writes the serving role, and the
     # password in the file is percent-encoded because the generated one contains % ( ) # and $.
     assert written.username == "nexora_app"
-    assert written.password == unquote(env["NEXORA_APP_PASSWORD"])
+    assert env["NEXORA_APP_PASSWORD"] == app_password
+    assert written.password == app_password
     assert written.database == env["POSTGRES_DB"]
     migrated = make_url(env["MIGRATION_DATABASE_URL"])
     assert migrated.username == "nexora_migrate"
-    assert migrated.password == unquote(env["NEXORA_MIGRATE_PASSWORD"])
+    assert env["NEXORA_MIGRATE_PASSWORD"] == migrate_password
+    assert migrated.password == migrate_password
 
     # And Settings agrees when nothing in the environment overrides the file, which is what a
     # site gets.
