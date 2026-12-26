@@ -300,6 +300,7 @@ export default function App({ user }: { user: MeResponse }) {
         canOperate={canManageCameras}
         canManageZones={canDo(user, "manage_zones")}
         unavailable={camerasFailure}
+        unavailableRetryScheduled={cameras.fetchStatus === "fetching"}
         retryUnavailable={() => void cameras.refetch()}
         databaseDown={databaseDown}
         onLive={live}

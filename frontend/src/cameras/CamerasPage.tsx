@@ -96,6 +96,7 @@ export default function CamerasPage({
   canOperate,
   canManageZones,
   unavailable,
+  unavailableRetryScheduled = false,
   retryUnavailable,
   databaseDown,
   onLive,
@@ -111,6 +112,8 @@ export default function CamerasPage({
   canManageZones: boolean
   /** The camera list could not be read, with what the API said about why. */
   unavailable?: ReadFailure | null
+  /** Whether the camera read still has its retry scheduled, so the card may show the clock. */
+  unavailableRetryScheduled?: boolean
   retryUnavailable?: () => void
   databaseDown?: boolean
   onLive: (id: number) => void
@@ -194,6 +197,7 @@ export default function CamerasPage({
           failure={unavailable}
           subject="قائمة الكاميرات"
           resource="cameras"
+          retryScheduled={unavailableRetryScheduled}
           retry={retryUnavailable ?? (() => {})}
           databaseDown={databaseDown}
           extra="الإضافة والتشغيل ورسم المناطق تحتاج القائمة، فهي معطّلة حتى تعود. حالة المواقع أدناه تبقى كما هي."
