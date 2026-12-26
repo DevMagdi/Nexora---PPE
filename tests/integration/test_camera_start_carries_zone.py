@@ -29,6 +29,7 @@ from app.api.routes import cameras as cameras_route
 from app.core.config import settings
 from app.core.detector import Detection
 from app.core.restricted import RestrictedEntryChecker, restricted_entries
+from tests.support import log_records
 
 FRAME_WIDTH = 1280
 FRAME_HEIGHT = 720
@@ -247,3 +248,57 @@ async def test_a_restricted_zone_started_from_the_console_keeps_its_vest_colour(
     )
     assert [entry.violation_type for entry in entries] == ["restricted_zone_undetermined"]
     assert entries[0].verdict == "undetermined"
+
+
+async def test_a_contradictory_drawing_warns_when_the_camera_is_started(
+    test_client, rtsp_policy, monkeypatch
+):
+    """A restricted zone over an ignore zone is the operator's mistake, and they must hear it.
+
+    The warning used to be logged only when a zone was pushed after an edit, so a drawing that
+    already contradicted itself when the camera started - or that came back with the service -
+    was accepted in silence. The alert still fires; what was missing was the operator being
+    told their own drawing disagrees with itself.
+    """
+    manager = RecordingManager()
+    monkeypatch.setattr(cameras_route, "get_camera_manager", lambda request: manager)
+
+    camera = await test_client.post(
+        "/api/v1/cameras",
+        json={
+            "name": "CAM-03",
+            "source_type": "rtsp",
+            "source_uri": "rtsp://192.168.10.22:554/stream1",
+            "enabled_classes": ["helmet"],
+        },
+    )
+    assert camera.status_code == 201, camera.text
+    camera_id = camera.json()["id"]
+
+    for payload in (
+        {
+            "name": "منطقة محظورة",
+            "kind": "restricted",
+            "polygon": [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]],
+            "is_enabled": True,
+        },
+        {
+            "name": "منطقة تجاهل",
+            "kind": "ignore",
+            "polygon": [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]],
+            "is_enabled": True,
+        },
+    ):
+        created = await test_client.post(f"/api/v1/cameras/{camera_id}/zones", json=payload)
+        assert created.status_code == 201, created.text
+
+    # The two creations pushed the zones and warned, correctly. This test is about the start.
+    with log_records("app.core.zones") as records:
+        started = await test_client.post(f"/api/v1/cameras/{camera_id}/start")
+    assert started.status_code == 200, started.text
+
+    messages = [record.getMessage() for record in records]
+    assert any(
+        "restricted zone منطقة محظورة overlaps ignore zone منطقة تجاهل" in message
+        for message in messages
+    ), messages

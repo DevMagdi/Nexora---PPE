@@ -20,7 +20,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.camera.manager import CameraManager
 from app.core.config import settings
 from app.db import session as db_session_module
-from app.db.models import Camera, Site
+from app.db.models import Camera, CameraZone, Site
+from tests.support import log_records
 
 
 class QuietDetector:
@@ -213,3 +214,48 @@ async def test_readiness_does_not_call_a_never_attempted_camera_list_ready(
     # The answer keeps the manager's own word for the state instead of flattening both unread
     # states into one: a probe reading this can tell "the read failed" from "no read yet".
     assert body["camera_list"] == "not_attempted"
+
+
+async def test_a_contradictory_drawing_that_comes_back_with_the_service_warns(
+    monkeypatch, camera, db_session
+):
+    """The restart path loads the same rows, so it must make the same complaint.
+
+    A restricted zone over an ignore zone is the operator's drawing disagreeing with itself.
+    The warning used to be logged only when a zone was pushed after an edit, so a camera that
+    came back with a contradictory drawing said nothing until somebody edited a zone on it.
+    """
+    db_session.add_all(
+        [
+            CameraZone(
+                camera_id=camera.id,
+                name="منطقة محظورة",
+                kind="restricted",
+                polygon=[[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]],
+                is_enabled=True,
+            ),
+            CameraZone(
+                camera_id=camera.id,
+                name="منطقة تجاهل",
+                kind="ignore",
+                polygon=[[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]],
+                is_enabled=True,
+            ),
+        ]
+    )
+    await db_session.commit()
+
+    manager = CameraManager(QuietDetector())  # type: ignore[arg-type]
+    monkeypatch.setattr(manager, "_build_source", lambda *_a, **_k: SteadySource())
+
+    with log_records("app.core.zones") as records:
+        await manager.start()
+    try:
+        assert camera.id in manager._entries
+        messages = [record.getMessage() for record in records]
+        assert any(
+            "restricted zone منطقة محظورة overlaps ignore zone منطقة تجاهل" in message
+            for message in messages
+        ), messages
+    finally:
+        await manager.stop()

@@ -6,7 +6,10 @@ opens a session first, exactly as a login would.
 
 from __future__ import annotations
 
+import logging
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -72,3 +75,25 @@ async def auth_headers(
         session_id=session_id,
     )
     return {"Authorization": f"Bearer {token}"}
+
+
+@contextmanager
+def log_records(logger_name: str) -> Iterator[list[logging.LogRecord]]:
+    """The records a named logger emits while the block runs.
+
+    The application's loggers carry their own handler and do not propagate (app/core/logging.py),
+    so pytest's caplog cannot see them: a handler on the logger itself can.
+    """
+    records: list[logging.LogRecord] = []
+
+    class _Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    logger = logging.getLogger(logger_name)
+    handler = _Capture()
+    logger.addHandler(handler)
+    try:
+        yield records
+    finally:
+        logger.removeHandler(handler)

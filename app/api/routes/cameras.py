@@ -41,7 +41,7 @@ from app.core.model_status import rules_the_checkpoint_cannot_alert
 from app.core.ppe import sanitize_enabled_classes
 from app.core.rate_limit import get_client_ip
 from app.core.zone_windows import ALWAYS, HOURS, describe, format_clock, window_from_row
-from app.core.zones import WORK_ZONE, normalize_polygon, zone_conflicts, zone_from_row
+from app.core.zones import WORK_ZONE, normalize_polygon, report_zone_conflicts, zone_from_row
 from app.db.audit import add_audit_event, hash_identifier
 from app.db.availability import database_refused_statement
 from app.db.models import Camera, CameraZone, Site, User
@@ -586,6 +586,9 @@ async def start_camera(
     # the service builds on restart, and a zone handed over without its hours is an armed
     # zone: a closed area alerted until the next reboot.
     zone_objects = [zone_from_row(row) for row in zone_rows if row.is_enabled]
+    # The drawing is checked here too: a contradiction saved before this start is still a
+    # contradiction, and the operator hears about it now rather than at the next zone edit.
+    report_zone_conflicts(camera_id, zone_objects)
     try:
         ok = await manager.start_camera(
             camera_id,
@@ -731,14 +734,7 @@ async def _push_zones(db: AsyncSession, camera_id: DbId, request: Request) -> No
         return
     manager: CameraManager = get_camera_manager(request)
     manager.set_zones(camera_id, zones)
-    for restricted, ignored in zone_conflicts(zones):
-        logger.warning(
-            "Camera %d: restricted zone %s overlaps ignore zone %s; the restricted alert still "
-            "fires and the drawing needs fixing",
-            camera_id,
-            restricted,
-            ignored,
-        )
+    report_zone_conflicts(camera_id, zones)
 
 
 @router.get("/{camera_id}/zones", response_model=list[ZoneResponse])

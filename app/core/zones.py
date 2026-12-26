@@ -25,7 +25,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
+from app.core.logging import get_logger
 from app.core.zone_windows import ZoneWindow, window_from_row
+
+logger = get_logger(__name__)
 
 WORK_ZONE = "work"
 IGNORE_ZONE = "ignore"
@@ -414,3 +417,26 @@ def zone_conflicts(zones: Sequence[Zone]) -> list[tuple[str, str]]:
         for other in ignored
         if polygons_overlap(zone.polygon, other.polygon)
     ]
+
+
+def report_zone_conflicts(camera_id: int, zones: Sequence[Zone]) -> None:
+    """Tell the operator, once per pair, that two of this camera's zones disagree.
+
+    A restricted zone over an ignore zone is two instructions that cannot both hold, and the
+    product resolves it the only way that cannot hide a forbidden area: the restricted alert
+    still fires. What it must not do is resolve it quietly - the operator's own drawing is
+    wrong and only they can fix it.
+
+    Every path that loads a camera's zones calls this: the console start, the push after an
+    edit, and the service restart. It used to be logged on the push alone, so a contradictory
+    drawing that was already saved when a camera started, or that came back with the service,
+    stayed silent until somebody happened to edit a zone on that camera.
+    """
+    for restricted, ignored in zone_conflicts(zones):
+        logger.warning(
+            "Camera %d: restricted zone %s overlaps ignore zone %s; the restricted alert still "
+            "fires and the drawing needs fixing",
+            camera_id,
+            restricted,
+            ignored,
+        )

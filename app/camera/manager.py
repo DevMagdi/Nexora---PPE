@@ -40,7 +40,13 @@ from app.core.logging import get_logger
 from app.core.ppe import canonical_class_name, display_classes, sanitize_enabled_classes
 from app.core.restricted import RestrictedEntryChecker, restricted_entries
 from app.core.violation_checker import ViolationChecker, apply_persist_floor
-from app.core.zones import apply_zones, dropped_by_gate, owning_person, zone_from_row
+from app.core.zones import (
+    apply_zones,
+    dropped_by_gate,
+    owning_person,
+    report_zone_conflicts,
+    zone_from_row,
+)
 from app.db.repository import record_alert_log, record_health_event, save_violation
 
 logger = get_logger(__name__)
@@ -312,6 +318,9 @@ class CameraManager:
                 # earlier pass of this same read. Starting it again is the duplicate this
                 # retry must never create, so the row is skipped rather than re-launched.
                 continue
+            # The same check the console start and the zone push make: a camera that comes
+            # back with a contradictory drawing must say so, not wait for an edit.
+            report_zone_conflicts(cam.id, zones_by_camera.get(cam.id, []))
             try:
                 opened = await self._launch_camera(
                     cam.id,
