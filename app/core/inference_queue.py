@@ -40,6 +40,17 @@ class InferenceQueue:
         self.completed = 0
         self.dropped = 0
 
+    def seed(self, completed: int, dropped: int) -> None:
+        """Continue from the numbers a previous process wrote down.
+
+        Called once, before the first frame, with what the database kept: a restart then
+        reports the installation's totals instead of a fresh zero that hides what the
+        outage cost.
+        """
+        with self._guard:
+            self.completed = max(0, int(completed))
+            self.dropped = max(0, int(dropped))
+
     def is_busy(self, camera_id: Hashable) -> bool:
         """True while this camera still has a frame at the model."""
         with self._guard:
@@ -55,7 +66,13 @@ class InferenceQueue:
         self.dropped += 1
 
     def stats(self) -> dict[str, int]:
-        """Counters a site can watch: completed inferences and dropped frames."""
+        """Counters a site can watch: completed inferences and dropped frames.
+
+        ``completed`` counts every detection this process ran: camera frames that came through
+        this queue, and images submitted to ``POST /inference/image``, which are detected on
+        the request path and counted through ``note_external_inference``. ``dropped`` and
+        ``in_flight`` are the queue's own - they describe camera frames competing for the model.
+        """
         with self._guard:
             return {
                 "completed": self.completed,
@@ -63,6 +80,16 @@ class InferenceQueue:
                 "in_flight": len(self._busy),
                 "max_workers": self._max_workers,
             }
+
+    def note_external_inference(self) -> None:
+        """Count a detection that ran outside this queue.
+
+        An uploaded image is one request, one frame, on its own thread; it never competes for
+        the model through the queue, so without this the ``completed`` counter would mean less
+        than its name says and a console reading it would undercount what the process did.
+        """
+        with self._guard:
+            self.completed += 1
 
     async def run(self, camera_id: Hashable, frame: Any) -> Any | None:
         """Run one inference for ``camera_id``.

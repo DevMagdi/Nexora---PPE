@@ -90,7 +90,7 @@ async def list_shifts(user: User = Depends(get_current_user)):
 @router.get("/shift", response_model=ShiftReportResponse)
 async def shift_report(
     request: Request,
-    site_id: int = Query(..., ge=1),
+    site_id: int = Query(..., ge=1, le=2_147_483_647),
     day: date = Query(...),
     shift: str = Query("morning"),
     db: AsyncSession = Depends(get_db),
@@ -227,7 +227,7 @@ async def shift_report(
 @router.get("/head-states/export")
 async def export_head_states(
     request: Request,
-    site_id: int = Query(..., ge=1),
+    site_id: int = Query(..., ge=1, le=2_147_483_647),
     day: date = Query(...),
     shift: str = Query("morning"),
     db: AsyncSession = Depends(get_db),

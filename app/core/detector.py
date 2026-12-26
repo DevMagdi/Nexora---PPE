@@ -3,6 +3,7 @@ from __future__ import annotations
 import functools
 import importlib.util
 import math
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -406,6 +407,25 @@ class PPEDetector:
         return resolve_ppe_conflicts(detections, display_confidence=self.confidence)
 
 
+def _module_importable(name: str) -> bool:
+    """Whether this process can import ``name``.
+
+    ``find_spec`` answers for the import system and raises, rather than returning None, when
+    the name is already in ``sys.modules`` as an object with no ``__spec__`` - which is exactly
+    what a stub module looks like. An object in ``sys.modules`` is importable by definition:
+    the import returns it. Everywhere else ``find_spec``'s answer stands, and a module that
+    cannot be resolved is simply not installed.
+    """
+    if sys.modules.get(name) is not None:
+        # An explicit None in sys.modules is the sentinel for a blocked import: importing the
+        # name raises ImportError, so it is not available however find_spec answers.
+        return True
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
+
+
 @functools.lru_cache(maxsize=1)
 def detection_availability() -> tuple[bool, str | None]:
     """Whether this process could build a detector at all, answered without building one.
@@ -428,7 +448,7 @@ def detection_availability() -> tuple[bool, str | None]:
     except ValueError as exc:
         return False, str(exc)
     module = "onnxruntime" if backend == "onnx" else "ultralytics"
-    if importlib.util.find_spec(module) is None:
+    if not _module_importable(module):
         return False, (
             f"Detection is not enabled on this deployment: it needs {module}, which is not "
             "installed. Install requirements/onnx.txt or requirements/base.txt and set "

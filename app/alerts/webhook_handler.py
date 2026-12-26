@@ -37,6 +37,17 @@ async def aclose_shared_client() -> None:
         await client.aclose()
 
 
+def _looks_like_a_page(response: httpx.Response) -> bool:
+    """Whether a 2xx body is an HTML document rather than an acknowledgement.
+
+    Not a delivery decision: a 2xx is the receiver's word that it took the alert, and a
+    receiver that answers with a receipt page did take it. It is what a person debugging a
+    broken integration needs to see, so the shape is recorded in the log.
+    """
+    body = (response.text or "").lstrip("\ufeff \t\r\n")[:200].lower()
+    return "<html" in body or body.startswith("<!doctype html") or body.startswith("<?xml")
+
+
 class WebhookHandler(AlertHandler):
     handler_type = "webhook"
 
@@ -65,6 +76,18 @@ class WebhookHandler(AlertHandler):
         try:
             resp = await shared_client().post(self.url, json=payload, timeout=self.timeout)
             resp.raise_for_status()
+            # A 2xx is the receiver's word that it took the alert, and this handler must not
+            # send a delivered alert again: an enterprise intake page, a proxy that accepted
+            # the POST or a ticketing connector that returns a receipt all did receive it.
+            # What the body looked like still matters when an integration is broken, so an
+            # HTML answer is logged with its shape instead of being turned into six retries.
+            if _looks_like_a_page(resp):
+                logger.warning(
+                    "Webhook answered %d with an HTML page (%s, %d bytes); counted as delivered",
+                    resp.status_code,
+                    resp.headers.get("content-type", "unknown"),
+                    len(resp.content or b""),
+                )
             logger.info("Webhook alert sent")
             return True
         except Exception as exc:

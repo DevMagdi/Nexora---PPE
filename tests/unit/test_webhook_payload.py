@@ -20,6 +20,11 @@ async def test_the_body_names_the_zone_and_the_capture_time(monkeypatch) -> None
     captured: dict = {}
 
     class _Resp:
+        # The real httpx.Response carries both; the handler now reads the body to tell an
+        # acknowledgement from an HTML error page that returned 200.
+        status_code = 200
+        text = ""
+
         def raise_for_status(self) -> None: ...
 
     class _Client:

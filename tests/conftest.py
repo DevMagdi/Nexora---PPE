@@ -22,6 +22,19 @@ TEST_DATABASE_URL = os.environ.get(
 )
 os.environ.setdefault("DATABASE_URL", TEST_DATABASE_URL)
 os.environ.setdefault("MIGRATION_DATABASE_URL", TEST_DATABASE_URL)
+# The same rule for secrets. Settings reads the environment as well as the values a test passes,
+# so a shell with JWT_SECRET or AUDIT_CHAIN_KEY exported made the production-configuration tests
+# fail on a setting the test never meant to set - and under `env -i` they passed. A suite whose
+# result depends on the shell it runs from is not evidence; the tests that need these pass them
+# explicitly.
+for _ambient_secret in (
+    "JWT_SECRET",
+    "AUDIT_CHAIN_KEY",
+    "BOOTSTRAP_PASSWORD",
+    "BACKUP_ENCRYPTION_KEY",
+    "CAMERA_CREDENTIAL_KEY",
+):
+    os.environ.pop(_ambient_secret, None)
 
 # Imported first on purpose: importing the app package installs SQLAlchemy's
 # pure-Python fallback when an Application Control policy blocks the compiled
@@ -94,6 +107,21 @@ def camera_credential_key(monkeypatch):
         )
 
 
+@pytest.fixture(autouse=True)
+async def _dispose_shared_engine():
+    """The app's session factory is process-wide; its connections belong to one event loop.
+
+    A pooled connection opened in one test is handed to the next test's event loop, which has
+    already closed, and the request that gets it fails with "Event loop is closed" - read by
+    the caller as the database being down. Disposing after each test returns the connections
+    while the loop that opened them is still alive.
+    """
+    yield
+    from app.db.session import engine as shared_engine
+
+    await shared_engine.dispose()
+
+
 @pytest.fixture
 async def db_session():
     engine = create_async_engine(TEST_DATABASE_URL, future=True)
@@ -113,6 +141,31 @@ async def db_session():
     async with cleanup.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
     await cleanup.dispose()
+
+
+@pytest.fixture
+async def utf8_database(db_session: AsyncSession) -> None:
+    """Skip a test that stores non-ASCII text on a server that counts bytes.
+
+    PostgreSQL's ``varchar(n)`` counts characters only on a cluster whose ``server_encoding`` is
+    UTF8. On a SQL_ASCII or LATIN1 cluster the same 118-character Arabic name is 118 bytes that
+    the type still calls "too long" for a 200-character column, so a test that proves a name
+    fits fails for an environment reason and the next person spends an afternoon on it - a
+    cluster of exactly that shape is what produced a false "the demo seed is broken" finding.
+    The rule is one fixture rather than a guard written into each test, so the next test that
+    stores Arabic text inherits it. SQLite has no such rule and is skipped over.
+    """
+    bind = db_session.bind
+    if bind is None or bind.dialect.name != "postgresql":
+        return
+    from sqlalchemy import text
+
+    encoding = str((await db_session.execute(text("SHOW server_encoding"))).scalar_one())
+    if encoding.upper() != "UTF8":
+        pytest.skip(
+            f"server_encoding is {encoding}: varchar(n) counts bytes, not characters, so a "
+            "multi-byte name that fits in characters can still be too long here"
+        )
 
 
 @pytest.fixture

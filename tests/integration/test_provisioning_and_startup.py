@@ -369,3 +369,37 @@ async def test_a_site_confined_role_is_refused_without_a_site(provisioning_db):
 async def test_a_site_that_does_not_exist_is_refused(provisioning_db):
     with pytest.raises(ValueError, match="Site 999 not found"):
         await cli._create_user("cli.contractor", "contractor_user", 999)
+
+
+async def test_a_different_bootstrap_name_on_a_populated_install_is_reported_not_silent(
+    db_session, caplog
+):
+    """No second administrator is minted, and the starter says why instead of returning quietly.
+
+    The rule that the bootstrap only runs for a completely empty table is deliberate: changing
+    BOOTSTRAP_USERNAME on a live site must not add an administrator. What was missing is the
+    sentence - a starter configured with a name the database does not hold came up with no
+    account it knows and nothing in the log.
+    """
+    await ensure_bootstrap_user("site.admin", "SecureBootstrap!2026")
+    caplog.clear()
+
+    await ensure_bootstrap_user("renamed.admin", "SecureBootstrap!2026")
+
+    assert (await db_session.execute(select(func.count(User.id)))).scalar_one() == 1
+    messages = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert any(
+        "renamed.admin" in message and "already has users" in message for message in messages
+    ), messages
+
+
+async def test_a_normal_restart_of_a_populated_install_does_not_warn(db_session, caplog):
+    """The skip is only worth a warning when the configured name is missing from the table."""
+    await ensure_bootstrap_user("site.admin", "SecureBootstrap!2026")
+    caplog.clear()
+
+    await ensure_bootstrap_user("site.admin", "SecureBootstrap!2026")
+
+    assert (await db_session.execute(select(func.count(User.id)))).scalar_one() == 1
+    messages = [record.getMessage() for record in caplog.records if record.levelname == "WARNING"]
+    assert not [message for message in messages if "Bootstrap check skipped" in message]

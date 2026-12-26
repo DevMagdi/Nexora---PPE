@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import secrets
 import uuid
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, Form, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Form, HTTPException, Query, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,11 +45,12 @@ from app.core.roles import (
     may_hand_out,
     normalise_role,
     requires_2fa,
+    requires_expiry,
     requires_portfolio,
     requires_site,
 )
 from app.db.audit import add_audit_event, hash_identifier, record_read_event
-from app.db.models import AuditLog, Site, User, UserSession, utc_now
+from app.db.models import AuditLog, ServiceAccountToken, Site, User, UserSession, utc_now
 from app.db.secret_box import CredentialError, decrypt_text, encrypt_text
 from app.db.session import get_db
 from app.schemas.auth import (
@@ -56,6 +60,8 @@ from app.schemas.auth import (
     PasswordChangeRequest,
     RoleOption,
     RolesResponse,
+    ServiceTokenIssuedResponse,
+    ServiceTokenIssueRequest,
     SessionResponse,
     TotpEnrolRequest,
     UserCreateRequest,
@@ -333,6 +339,26 @@ async def login(
 
     if user is not None and user.is_active and password_is_valid:
         from app.core.roles import SERVICE_ACCOUNT, normalise_role
+
+        if user.access_expires_at is not None and user.access_expires_at <= now:
+            # The end date is a property of the account, not of a request: refusing here is
+            # what stops a contractor whose site access ended from receiving a session that
+            # every later request then answers 401 to. The message names the real reason.
+            await _audit(
+                db,
+                request,
+                "auth.login_failed",
+                actor_user_id=user.id,
+                target_type="user",
+                target_id=user.id,
+                details={"reason": "expired"},
+            )
+            await db.commit()
+            _log_failed_login(username_hash, ip_hash, "expired")
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="This account has expired",
+            )
 
         if normalise_role(user.role) == SERVICE_ACCOUNT:
             # A service account is a token, not a person. It has no password to sign in with
@@ -631,7 +657,7 @@ async def revoke_session(
 
 
 @router.get("/me", response_model=MeResponse)
-async def me(user: User = Depends(get_authenticated_user)):
+async def me(user: User = Depends(get_current_user)):
     return MeResponse(
         id=user.id,
         username=user.username,
@@ -845,6 +871,12 @@ async def create_user(
     _require_site_for_role(body.role, body.site_id)
     _require_portfolio_for_role(body.role, body.portfolio)
     _require_zone_for_role(body.role, body.zone)
+    if requires_expiry(body.role) and body.access_expires_at is None:
+        # A contractor without an end date is an account nobody will remember to switch off.
+        raise HTTPException(
+            status_code=422,
+            detail="A contractor account must carry an access end date",
+        )
     await _require_zone_exists(db, body.site_id, body.zone)
     password = _generate_user_password(username)
     user = User(
@@ -1002,21 +1034,38 @@ async def reset_user_password(
 @router.get("/audit-log", response_model=list[AuditLogResponse])
 async def get_audit_log(
     request: Request,
-    page: int = 1,
-    page_size: int = 50,
+    response: Response,
+    page: int = Query(1, ge=1, le=1_000_000),
+    page_size: int = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     # The trail is read by the accounts the table gives view_audit: the platform operator, a
     # site's administrator, the HSE manager and the auditor.
     user: User = Depends(require_capability("view_audit")),
 ):
-    if page < 1 or page_size < 1 or page_size > 200:
-        raise HTTPException(status_code=422, detail="Invalid pagination values")
-    result = await db.execute(
-        select(AuditLog)
-        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
-        .offset((page - 1) * page_size)
-        .limit(page_size)
-    )
+    query = select(AuditLog).order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+    if user.site_id is not None:
+        # A site-confined account reads its own site's trail. Installation-wide rows (a
+        # platform login, an action recorded before the column existed) are not its record and
+        # are not shown; the platform operator reads everything.
+        #
+        # The condition is on the value rather than on the role's scope kind, and that is safe
+        # only because ``_enforce_capability`` in app/core/auth.py refuses a site-scoped role
+        # with no site before this route runs. If that refusal is ever relaxed, this filter
+        # becomes a role check that silently reads the whole installation.
+        query = query.where(AuditLog.site_id == user.site_id)
+    if user.site_id is not None:
+        # Stated on the response, not left to the console to guess: rows written before the
+        # site column existed are installation-wide and are not part of this view. A backfill
+        # is impossible without breaking every seal, because the site is folded into the chain
+        # hash on rows that carry it.
+        response.headers["X-Audit-Scope"] = "site"
+        response.headers["X-Audit-Note"] = (
+            "rows written before the site column existed are installation-wide and are not "
+            "shown to site-scoped readers"
+        )
+    else:
+        response.headers["X-Audit-Scope"] = "installation"
+    result = await db.execute(query.offset((page - 1) * page_size).limit(page_size))
     # Reading the record is itself a record: who looked at the audit trail is a question an
     # investigation asks, and the HSE officer now has access to it as well as the admin.
     await record_read_event(
@@ -1041,3 +1090,78 @@ async def get_audit_log(
         )
         for event in result.scalars().all()
     ]
+
+
+@router.post("/service-tokens", response_model=ServiceTokenIssuedResponse, status_code=201)
+async def issue_service_token(
+    body: ServiceTokenIssueRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    # Only the platform operator holds this capability. A service token is an installation
+    # identity, not a plant's; a site administrator minting one would be minting a credential
+    # that outlives its own account.
+    user: User = Depends(require_capability("manage_service_tokens")),
+):
+    """Mint a token for a service account, and show it once.
+
+    The verification path already existed and nothing could create the row it verifies, so the
+    published capability had no way to be used. The token is returned here and only its hash is
+    stored; a copy of the database cannot be replayed against the API.
+    """
+    from app.core.roles import SERVICE_ACCOUNT, normalise_role
+
+    username = body.username.strip().casefold()
+    target = (
+        await db.execute(select(User).where(func.lower(User.username) == username))
+    ).scalar_one_or_none()
+    if target is None or normalise_role(target.role) != SERVICE_ACCOUNT:
+        raise HTTPException(status_code=404, detail="Service account not found")
+    if not target.is_active:
+        raise HTTPException(status_code=409, detail="Service account is disabled")
+
+    issued = sorted(set(body.capabilities))
+    from app.core.roles import capabilities as role_capabilities
+
+    allowed = set(role_capabilities(target.role))
+    unknown = sorted(set(issued) - allowed)
+    if unknown:
+        # Validated against the account's role, not only the global catalogue: a token must not
+        # publish a capability the table says this account cannot hold.
+        raise HTTPException(
+            status_code=422,
+            detail="This service account's role does not carry: " + ", ".join(unknown),
+        )
+    expires_at = body.expires_at
+    if expires_at is not None and expires_at.tzinfo is not None:
+        from datetime import UTC
+
+        expires_at = expires_at.astimezone(UTC).replace(tzinfo=None)
+    raw = secrets.token_urlsafe(32)
+    row = ServiceAccountToken(
+        user_id=target.id,
+        label=body.label.strip(),
+        token_hash=hashlib.sha256(raw.encode("utf-8")).hexdigest(),
+        capabilities=json.dumps(issued),
+        created_by=user.id,
+        expires_at=expires_at,
+    )
+    db.add(row)
+    await db.flush()
+    await _audit(
+        db,
+        request,
+        "service_token.issued",
+        actor_user_id=user.id,
+        target_type="user",
+        target_id=target.id,
+        details={"label": row.label, "capabilities": issued},
+    )
+    await db.commit()
+    return ServiceTokenIssuedResponse(
+        id=row.id,
+        username=target.username,
+        label=row.label,
+        capabilities=issued,
+        expires_at=row.expires_at,
+        token=raw,
+    )

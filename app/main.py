@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import sqlalchemy.exc as sqlalchemy_errors
 from alembic import command
 from alembic.config import Config
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -26,8 +27,17 @@ from app.core.auth import ensure_jwt_secret_strength, get_current_user_media
 from app.core.config import settings
 from app.core.logging import configure_root_logger, get_logger
 from app.core.roles import requires_portfolio, requires_zone
+from app.db.availability import (
+    RETRY_AFTER_SECONDS,
+    SATURATED_DETAIL,
+    SATURATED_RETRY_AFTER_SECONDS,
+    UNAVAILABLE_DETAIL,
+    database_saturated,
+    database_unreachable,
+)
 from app.db.driver_hints import database_backend_label, database_startup_hint
 from app.db.models import Camera, User, Violation
+from app.db.secret_box import ensure_secret_encryption_key
 from app.db.session import assert_production_database, get_db, init_db
 
 logger = get_logger(__name__)
@@ -99,6 +109,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Fail fast with a clear message instead of PyJWT's InsecureKeyLengthWarning
     # surfacing later at the first login/media request.
     ensure_jwt_secret_strength()
+    # The same rule for the key that protects stored secrets: without it the first sign-in of
+    # a new install cannot store the administrator's TOTP seed and dies on the enrolment step.
+    ensure_secret_encryption_key()
 
     # A production installation that cannot alert anybody refuses to start: a plant that installs
     # this and hears nothing assumes the site is safe. In development it is a loud warning.
@@ -298,6 +311,57 @@ def create_app() -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "X-Requested-With"],
         max_age=600,
     )
+
+    async def database_outage_is_not_a_logout(request: Request, exc: Exception) -> JSONResponse:
+        """A database that cannot be reached is 503, not 401 and not 500.
+
+        Registered for the classes a database outage arrives as: the operating system's
+        connection errors (asyncpg lets them through untouched), SQLAlchemy's wrapped
+        database errors, and its pool timeout. Anything that is not the database being
+        unreachable is re-raised, so a genuine 500 stays one and a genuinely bad credential
+        keeps its own 401 - the credential was never judged when the lookup itself failed.
+        """
+        if database_saturated(exc):
+            # A full pool is not a dead database: the client is told busy, and retries in a
+            # second instead of being told the store is gone.
+            logger.error("Database pool exhausted during %s %s", request.method, request.url.path)
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "detail": SATURATED_DETAIL,
+                    "status": "busy",
+                    "database": "saturated",
+                },
+                headers={"Retry-After": str(SATURATED_RETRY_AFTER_SECONDS)},
+            )
+        if not database_unreachable(exc):
+            raise exc
+        logger.error(
+            "Database unreachable during %s %s (%s)",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+        )
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": UNAVAILABLE_DETAIL,
+                "status": "unavailable",
+                "database": "down",
+            },
+            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+        )
+
+    # OSError is the umbrella the operating system's connection failures arrive under: refused,
+    # reset, and - for the unix-socket URL a same-host database normally uses - the socket file
+    # that a stopped server took with it. The handler classifies before it answers, so a
+    # failure that is not the database's is re-raised and stays the 500 it was.
+    for error_type in (
+        OSError,
+        sqlalchemy_errors.DBAPIError,
+        sqlalchemy_errors.TimeoutError,
+    ):
+        app.add_exception_handler(error_type, database_outage_is_not_a_logout)
 
     @app.middleware("http")
     async def secure_http_responses(request: Request, call_next):

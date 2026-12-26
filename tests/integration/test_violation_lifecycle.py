@@ -681,3 +681,196 @@ async def test_closeable_is_per_account_not_per_row(test_client, db_session):
         headers=auditor_headers,
     )
     assert refused.status_code == 403, refused.text
+
+
+# --- 6. a closed row cannot be closed again ----------------------------------------------
+
+
+async def test_a_second_close_returns_the_stored_closure_and_does_not_overwrite_it(
+    test_client, db_session
+):
+    site = await _site(db_session)
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+    supervisor = await _account(db_session, "sup-double-close", "site_supervisor", site.id)
+    headers = await auth_headers(db_session, supervisor)
+
+    first = await test_client.post(
+        f"/api/v1/violations/{violation.id}/close",
+        json={"action": "Guard replaced the helmet"},
+        headers=headers,
+    )
+    assert first.status_code == 200
+    first_body = first.json()
+
+    second = await test_client.post(
+        f"/api/v1/violations/{violation.id}/close",
+        json={"action": "A later writer overwrote the closure"},
+        headers=headers,
+    )
+    # Idempotent: the retry gets the stored row and the first closure stands, even when the
+    # retry carries different words.
+    assert second.status_code == 200
+    await db_session.refresh(violation)
+    assert violation.action_taken == "Guard replaced the helmet"
+    assert violation.resolved_at.isoformat() == first_body["resolved_at"].rstrip("Z")
+
+
+# --- 7. reopening keeps the closure it lifts ---------------------------------------------
+
+
+async def test_a_closed_violation_can_be_reopened_with_a_reason_and_keeps_its_closure(
+    test_client, db_session
+):
+    site = await _site(db_session)
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+    supervisor = await _account(db_session, "sup-reopen", "site_supervisor", site.id)
+    headers = await auth_headers(db_session, supervisor)
+    await test_client.post(
+        f"/api/v1/violations/{violation.id}/close",
+        json={"action": "Helmet handed out", "evidence": "Photo 12"},
+        headers=headers,
+    )
+
+    missing_reason = await test_client.post(
+        f"/api/v1/violations/{violation.id}/reopen", json={}, headers=headers
+    )
+    assert missing_reason.status_code == 422
+
+    reopened = await test_client.post(
+        f"/api/v1/violations/{violation.id}/reopen",
+        json={"reason": "The same worker was seen without a helmet ten minutes later"},
+        headers=headers,
+    )
+    assert reopened.status_code == 200, reopened.text
+    body = reopened.json()
+    assert body["status"] == "open"
+    assert body["resolved_at"] is None
+
+    await db_session.refresh(violation)
+    assert violation.closure_history[0]["action_taken"] == "Helmet handed out"
+    assert violation.closure_history[0]["closure_evidence"] == "Photo 12"
+    # The original actor and time are the point of keeping the closure, not just its words.
+    assert violation.closure_history[0]["closed_by"] == supervisor.id
+    assert violation.closure_history[0]["resolved_at"] is not None
+    assert violation.reopen_reason.startswith("The same worker")
+
+    audit = (
+        (await db_session.execute(select(AuditLog).where(AuditLog.action == "violation.reopened")))
+        .scalars()
+        .all()
+    )
+    assert len(audit) == 1
+    assert audit[0].details["reason"].startswith("The same worker")
+    assert audit[0].details["before"]["status"] == "closed"
+    assert audit[0].details["after"]["status"] == "open"
+
+
+async def test_reopening_requires_the_authority_to_close(test_client, db_session):
+    site = await _site(db_session)
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+    supervisor = await _account(db_session, "sup-reopen-owner", "site_supervisor", site.id)
+    viewer = await _account(db_session, "viewer-reopen", "viewer", site.id)
+    await test_client.post(
+        f"/api/v1/violations/{violation.id}/close",
+        json={"action": "Helmet handed out"},
+        headers=await auth_headers(db_session, supervisor),
+    )
+
+    refused = await test_client.post(
+        f"/api/v1/violations/{violation.id}/reopen",
+        json={"reason": "I want it back in the queue"},
+        headers=await auth_headers(db_session, viewer),
+    )
+    assert refused.status_code == 403
+
+
+async def test_reopening_an_open_violation_is_a_conflict(test_client, db_session):
+    site = await _site(db_session)
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+    supervisor = await _account(db_session, "sup-reopen-open", "site_supervisor", site.id)
+    response = await test_client.post(
+        f"/api/v1/violations/{violation.id}/reopen",
+        json={"reason": "It was never closed"},
+        headers=await auth_headers(db_session, supervisor),
+    )
+    assert response.status_code == 409
+
+
+# --- 8. two acknowledgements at the same instant -----------------------------------------
+
+
+async def test_two_supervisors_acknowledging_at_once_leave_one_owner(
+    test_client, db_session, monkeypatch
+):
+    """The second acknowledgement is refused, not a last-writer-wins overwrite.
+
+    SQLite serialises writers by itself, so this is a PostgreSQL test: the row lock is the
+    promise, and only a database that has row locks can keep it.
+    """
+
+    import pytest
+    from httpx import ASGITransport, AsyncClient
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+    from app.db.session import get_db
+    from tests.conftest import CSRF_HEADERS, CSRF_TOKEN, TEST_DATABASE_URL
+
+    if not TEST_DATABASE_URL.startswith("postgresql"):
+        pytest.skip("row-lock concurrency is a PostgreSQL guarantee")
+
+    site = await _site(db_session)
+    camera = await _camera(db_session, site)
+    violation = await _violation(db_session, camera)
+    first = await _account(db_session, "sup-race-a", "site_supervisor", site.id)
+    second = await _account(db_session, "sup-race-b", "site_supervisor", site.id)
+    first_headers = {**CSRF_HEADERS, **await auth_headers(db_session, first)}
+    second_headers = {**CSRF_HEADERS, **await auth_headers(db_session, second)}
+
+    from app.main import create_app
+
+    engine = create_async_engine(TEST_DATABASE_URL, future=True)
+    factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    app = create_app()
+
+    async def override_db():
+        async with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_db
+    async with (
+        AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            headers=first_headers,
+            cookies={"csrf_token": CSRF_TOKEN},
+        ) as one,
+        AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+            headers=second_headers,
+            cookies={"csrf_token": CSRF_TOKEN},
+        ) as two,
+    ):
+        responses = await asyncio.gather(
+            one.post(f"/api/v1/violations/{violation.id}/acknowledge"),
+            two.post(f"/api/v1/violations/{violation.id}/acknowledge"),
+        )
+    await engine.dispose()
+
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    await db_session.refresh(violation)
+    assert violation.acknowledged_by in {first.id, second.id}
+    rows = (
+        (
+            await db_session.execute(
+                select(AuditLog).where(AuditLog.action == "violation.acknowledged")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(rows) == 1

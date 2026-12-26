@@ -95,3 +95,29 @@ def test_sha256_pin_must_be_valid_hex():
     with pytest.raises(ValueError, match="SHA-256"):
         Settings(_env_file=None, PPE_MODEL_SHA256="not-a-hash")
     assert Settings(_env_file=None, PPE_MODEL_SHA256="a" * 64).PPE_MODEL_SHA256 == "a" * 64
+
+
+def test_no_setting_is_declared_twice():
+    """Two declarations of one name leave the first dead, and nothing says which is live.
+
+    Pydantic takes the last assignment and says nothing, so a duplicated field reads as
+    whichever version of the edit happened to land second - with its own comment - while the
+    other comment still sits in the file describing settings that are not in effect.
+    """
+    import ast
+    import inspect
+    from collections import defaultdict
+
+    from app.core import config as config_module
+
+    tree = ast.parse(inspect.getsource(config_module))
+    settings_class = next(
+        node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "Settings"
+    )
+    lines_by_name: dict[str, list[int]] = defaultdict(list)
+    for node in settings_class.body:
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            lines_by_name[node.target.id].append(node.lineno)
+
+    duplicates = {name: lines for name, lines in lines_by_name.items() if len(lines) > 1}
+    assert not duplicates, f"declared more than once in Settings: {duplicates}"

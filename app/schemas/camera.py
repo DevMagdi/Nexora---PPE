@@ -141,6 +141,10 @@ class CameraResponse(BaseModel):
     # is still misconfigured and the site administrator has to see it as that rather than as a
     # camera that quietly finds nothing. None means the caller did not load the zones.
     zone_missing: bool | None = None
+    # A camera whose only zones are ignore or restricted has no work zone, so its alerts are
+    # discarded exactly like a camera with no zone at all - but ``zone_missing`` is false and
+    # the console could not tell. None means the caller did not load the zones.
+    work_zone_missing: bool | None = None
     zones_stale: bool = False
     # PPE detections this camera's work-zone gate discarded in the last hour and the last
     # day. A camera that sees a worker and drops every alert because the drawn zone does

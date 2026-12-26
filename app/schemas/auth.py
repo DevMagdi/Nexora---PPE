@@ -162,6 +162,31 @@ class UserIssuedResponse(UserResponse):
     initial_password: str
 
 
+class ServiceTokenIssueRequest(BaseModel):
+    """Mint a token for an existing service account.
+
+    The account is the principal; the token carries the subset of capabilities it was issued
+    for. Naming capabilities rather than a role is deliberate: a token is a machine identity,
+    and "everything an HSE officer can do" is more than most integrations need.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    username: str = Field(min_length=3, max_length=100)
+    label: str = Field(min_length=1, max_length=120)
+    capabilities: list[str] = Field(min_length=1)
+    expires_at: datetime | None = None
+
+
+class ServiceTokenIssuedResponse(BaseModel):
+    id: int
+    username: str
+    label: str
+    capabilities: list[str]
+    expires_at: datetime | None
+    # Shown once, at issue time. Only its hash is stored.
+    token: str
+
+
 class AuditLogResponse(BaseModel):
     id: int
     actor_user_id: int | None

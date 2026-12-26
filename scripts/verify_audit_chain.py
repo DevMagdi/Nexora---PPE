@@ -18,9 +18,15 @@ from app.db.session import AsyncSessionLocal
 
 async def main() -> int:
     async with AsyncSessionLocal() as session:
-        ok, bad_id, reason = await verify_audit_chain(session)
+        ok, bad_id, reason, unsealed = await verify_audit_chain(session)
     if ok:
+        # A legacy prefix is not a failure. Rows written before the chain existed cannot carry
+        # a seal, and every removed seal now comes back as ok=False, so ok with unsealed>0 can
+        # only mean that prefix. Exiting non-zero here would fire on every upgraded install
+        # forever and teach whoever reads the exit code to ignore it.
         print(f"audit chain: {reason}")
+        if unsealed:
+            print(f"legacy unsealed rows: {unsealed} (before the first seal; not a break)")
         return 0
     print(f"audit chain: BROKEN at row {bad_id}: {reason}", file=sys.stderr)
     return 1

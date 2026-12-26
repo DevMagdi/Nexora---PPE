@@ -117,6 +117,37 @@ class _CameraEntry:
     clock_probe_at: float = 0.0
 
 
+async def _newest_violation_id(session, camera_id: int, rule: str) -> int | None:
+    """The newest violation row for this camera and rule, or None if there is not one.
+
+    Read from the database rather than remembered in memory, because a restart is exactly
+    when the answer matters: an in-memory map would write NULL for every held-back alert
+    after a restart, and the console would then report "none held back" for a violation whose
+    alerts are being held back right now. Violations are stored under the checkpoint's
+    negative class name (``NO-Hardhat``) while the repeat rules are keyed by the product's
+    rule name (``helmet``); this is where the two vocabularies meet.
+    """
+    from sqlalchemy import select
+
+    from app.core.ppe import PPE_CLASSES
+    from app.db.models import Violation
+
+    contract = PPE_CLASSES.get(rule)
+    if contract is None:
+        return None
+    return (
+        await session.execute(
+            select(Violation.id)
+            .where(
+                Violation.camera_id == camera_id,
+                Violation.violation_type == contract["negative"],
+            )
+            .order_by(Violation.timestamp.desc(), Violation.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+
 class CameraManager:
     def __init__(self, detector: PPEDetector) -> None:
         self.detector = detector
@@ -169,6 +200,18 @@ class CameraManager:
         )
         self._health_tasks: set[asyncio.Task] = set()
         self._health_task: asyncio.Task | None = None
+        # The shared model's counters are written down as they move, so a killed process
+        # cannot take the evidence of dropped frames with it.
+        self._counts_task: asyncio.Task | None = None
+        self._counted_since: datetime | None = None
+        # Until the stored totals have been read, this process has no business writing its
+        # own. A start during a database outage must leave the row alone, not zero it.
+        self._counters_loaded = False
+        # Whether the camera list has been read. None means never attempted, False means the
+        # read failed - which is not the same fact as a plant with no cameras in it, and the
+        # health surface says which of the two it is.
+        self._cameras_loaded: bool | None = None
+        self._reload_task: asyncio.Task | None = None
 
     def _build_alert_handlers(self) -> list[AlertHandler]:
         handlers: list[AlertHandler] = []
@@ -210,6 +253,31 @@ class CameraManager:
         return self._locks[camera_id]
 
     async def start(self) -> None:
+        await self._restore_inference_counters()
+        await self._load_active_cameras()
+
+        self._cleanup_task = asyncio.create_task(self._cleanup_loop(), name="frame-cleanup")
+        self._health_task = asyncio.create_task(self._health_loop(), name="camera-health")
+        self._counts_task = asyncio.create_task(
+            self._flush_counters_loop(), name="inference-counters"
+        )
+        if not self._cameras_loaded:
+            # A box that reboots before its database is ready used to come up watching nothing
+            # and stay that way until an operator restarted the service. This is the retry that
+            # closes the last hole in the outage story: the API answers, the streams come back,
+            # the counters survive, and the cameras themselves arrive once the database does.
+            self._reload_task = asyncio.create_task(
+                self._camera_reload_loop(), name="camera-reload"
+            )
+
+    async def _load_active_cameras(self) -> bool:
+        """Read the active cameras, and start the ones that are not already running.
+
+        The return value is the point of the split. An empty list from a database that answered
+        is a plant with no cameras; an empty list from a database that did not answer is a plant
+        nobody has read. Nothing downstream may confuse the two, and this is the only place
+        that knows which one happened.
+        """
         try:
             from sqlalchemy import select
 
@@ -244,11 +312,21 @@ class CameraManager:
                         )
                     )
         except Exception as exc:
-            logger.warning("Could not load active cameras from DB: %s", exc)
-            cameras = []
-            zones_by_camera = {}
+            self._cameras_loaded = False
+            logger.error(
+                "Could not read the active camera list (%s): this is not a plant without "
+                "cameras, it is a list that was not read, and it will be read again in %.0fs",
+                type(exc).__name__,
+                settings.CAMERA_RELOAD_INTERVAL_SECONDS,
+            )
+            return False
 
         for cam in cameras:
+            if cam.id in self._entries:
+                # Already running: started by the API while the list was unread, or by an
+                # earlier pass of this same read. Starting it again is the duplicate this
+                # retry must never create, so the row is skipped rather than re-launched.
+                continue
             try:
                 opened = await self._launch_camera(
                     cam.id,
@@ -286,8 +364,25 @@ class CameraManager:
                     "Failed to restore camera %d on startup (%s)", cam.id, type(exc).__name__
                 )
 
-        self._cleanup_task = asyncio.create_task(self._cleanup_loop(), name="frame-cleanup")
-        self._health_task = asyncio.create_task(self._health_loop(), name="camera-health")
+        self._cameras_loaded = True
+        return True
+
+    async def _camera_reload_loop(self) -> None:
+        """Keep trying to read the camera list until it has been read once.
+
+        It runs only while the list is unread, so a healthy start carries no poll: a camera
+        added later is started by the API that creates it, and this exists for the one case
+        that has no other path - a manager that started against a database that was not there.
+        ``_launch_camera`` refuses a camera that is already running, so a camera an operator
+        started by hand while the list was unread is not started a second time.
+        """
+        while not self._cameras_loaded:
+            await asyncio.sleep(settings.CAMERA_RELOAD_INTERVAL_SECONDS)
+            if await self._load_active_cameras():
+                logger.info(
+                    "Camera list read once the database answered; %d camera(s) restored",
+                    len(self._entries),
+                )
 
     @staticmethod
     async def _retire_processing_task(entry: _CameraEntry) -> None:
@@ -308,7 +403,7 @@ class CameraManager:
     async def stop(self) -> None:
         # Whatever is already owed gets a bounded chance to go out before the worker stops.
         # Anything left stays in the database, and the next start drains it.
-        for task_attr in ("_cleanup_task", "_health_task"):
+        for task_attr in ("_cleanup_task", "_health_task", "_counts_task", "_reload_task"):
             task = getattr(self, task_attr)
             if task is not None:
                 task.cancel()
@@ -344,6 +439,9 @@ class CameraManager:
             with contextlib.suppress(asyncio.CancelledError):
                 await self._alert_task
             self._alert_task = None
+        # The last numbers before the pool goes away. A clean stop loses nothing; a killed
+        # process loses at most INFERENCE_COUNTER_FLUSH_SECONDS of counting.
+        await self._save_inference_counters()
         self._inference.shutdown()
         from app.alerts.telegram_handler import aclose_shared_client as close_telegram
         from app.alerts.webhook_handler import aclose_shared_client
@@ -864,6 +962,7 @@ class CameraManager:
                 violation, alert_channels=self._alert_outbox.channels()
             )
             violation.violation_id = violation_id
+
             await record_alert_log(
                 violation_id=violation_id,
                 handler_type="db",
@@ -1023,6 +1122,7 @@ class CameraManager:
                             )
                         )
                     ).scalar_one_or_none()
+                    violation_id = await _newest_violation_id(session, item.camera_id, item.rule)
                     if row is None:
                         session.add(
                             AlertSuppression(
@@ -1030,11 +1130,16 @@ class CameraManager:
                                 rule=item.rule,
                                 reason=item.reason,
                                 bucket=bucket,
+                                violation_id=violation_id,
                                 suppressed=1,
                             )
                         )
                     else:
                         row.suppressed = row.suppressed + 1
+                        if row.violation_id is None:
+                            # A row written before the incident had a stored violation picks
+                            # the link up on the next repeat; nothing is guessed.
+                            row.violation_id = violation_id
                 await session.commit()
         except Exception as exc:
             logger.warning(
@@ -1253,6 +1358,58 @@ class CameraManager:
                         entry.camera_id,
                         type(exc).__name__,
                     )
+
+    async def _restore_inference_counters(self) -> bool:
+        """Continue the shared model's counters where the last process left them.
+
+        Returns whether the stored totals are now known. A load that failed at startup is
+        retried here, and a late load adds what this process has counted so far to the stored
+        totals instead of replacing them: the frames processed during the outage are real, and
+        so are the ones in the row.
+        """
+        from app.db.repository import load_inference_counters
+
+        if self._counters_loaded:
+            # Already merged with this process's count. Seeding again would add the stored
+            # totals a second time on top of a live count that already includes them.
+            return True
+        stored = await load_inference_counters()
+        if not stored.get("loaded"):
+            return False
+        live = self._inference.stats()
+        self._inference.seed(
+            stored["completed"] + live["completed"], stored["dropped"] + live["dropped"]
+        )
+        # A fresh installation starts counting now, and says so; a restart keeps the period
+        # the stored numbers already belong to.
+        self._counted_since = stored["counted_since"] or datetime.now(UTC).replace(tzinfo=None)
+        self._counters_loaded = True
+        return True
+
+    async def _save_inference_counters(self) -> None:
+        from app.db.repository import save_inference_counters
+
+        if not self._counters_loaded and not await self._restore_inference_counters():
+            # The stored totals could not be read, so this process cannot know what it would
+            # be writing over. Leave the row alone and try again on the next pass.
+            return
+        stats = self._inference.stats()
+        stored_since = await save_inference_counters(
+            stats["completed"], stats["dropped"], self._counted_since
+        )
+        # The first write is what starts the period: until then the numbers have none.
+        self._counted_since = self._counted_since or stored_since
+
+    async def _flush_counters_loop(self) -> None:
+        """Write the counters down as they move, not only on a clean shutdown.
+
+        A worker that is killed has no shutdown: without this, every frame it had counted
+        since the last write is gone, and on a camera site that is exactly the outage the
+        numbers exist to describe.
+        """
+        while True:
+            await asyncio.sleep(settings.INFERENCE_COUNTER_FLUSH_SECONDS)
+            await self._save_inference_counters()
 
     async def _probe_clock(self, entry: _CameraEntry) -> None:
         if entry.health is None or not entry.probe_uri:
@@ -1552,6 +1709,9 @@ class CameraManager:
         cancelled = False
         try:
             while True:
+                # Why this read failed, when it did. Only an application-authored message may
+                # be stored: a driver exception can carry the camera's URI and its credentials.
+                failure_reason: str | None = None
                 try:
                     frame = await entry.source.read_frame()
                 except asyncio.CancelledError:
@@ -1560,6 +1720,9 @@ class CameraManager:
                     logger.warning("Camera %d read failed (%s)", camera_id, type(exc).__name__)
                     if isinstance(exc, SourceError):
                         self._states[camera_id] = ("retrying", str(exc))
+                        failure_reason = str(exc)
+                    else:
+                        failure_reason = type(exc).__name__
                     frame = None
                 if frame is None:
                     if getattr(entry.source, "exhausted", False):
@@ -1579,6 +1742,18 @@ class CameraManager:
                     entry.consecutive_read_failures += 1
                     if entry.consecutive_read_failures == 1:
                         await self._broadcast(camera_id, {"source_status": "retrying"})
+                        # The stream stopped delivering, and this loop is the first to know.
+                        # Waiting for the health watchdog meant an outage shorter than its
+                        # stale window - a DVR that reconnects, a switch that reboots - was
+                        # never written down, so a site reviewing health afterwards saw
+                        # nothing at all. Once per outage: the tracker holds the flag until a
+                        # frame arrives, and that frame writes the recovery.
+                        if entry.health is not None:
+                            interruption = entry.health.note_interruption(
+                                time.monotonic(), failure_reason
+                            )
+                            if interruption:
+                                await self._announce_health(entry, interruption)
                     message = (
                         self.get_last_error(camera_id)
                         or "انقطع إدخال الفيديو؛ تجري محاولة اتصال محدودة."
@@ -1654,6 +1829,21 @@ class CameraManager:
                 # while the model is busy.
                 frame_height, frame_width = frame.shape[:2]
                 now_mono = time.monotonic()
+                if frame_width * frame_height > settings.STREAM_MAX_PIXELS:
+                    # The other end of STREAM_MIN_WIDTH: a frame too large to hold. The source
+                    # has already decoded it - the shape only exists once it has - so what this
+                    # stops is the worker retaining 192 MB of it, copying it into two inference
+                    # slots and treating it as evidence. It is refused, said out loud, and the
+                    # stream is left alone because the camera itself is fine.
+                    if entry.health is not None:
+                        refused = entry.health.note_oversized_frame(
+                            now_mono, frame_width, frame_height, settings.STREAM_MAX_PIXELS
+                        )
+                        if refused:
+                            await self._announce_health(entry, refused)
+                    entry.latest_frame, entry.latest_counts = None, {}
+                    await asyncio.sleep(settings.FRAME_READ_RETRY_DELAY_SECONDS)
+                    continue
                 if entry.health is not None:
                     frame_events = entry.health.note_frame(now_mono, frame_width, frame_height)
                     if frame_events:
@@ -1928,7 +2118,21 @@ class CameraManager:
             "alert_worker": self._alert_task is not None and not self._alert_task.done(),
             "alert_queue_depth": self._alert_outbox.pending,
             "degraded": len(entries) > 0 and running == 0,
+            # A plant with no cameras and a camera list nobody could read both report
+            # `workers: 0`, and only one of them is fine. This is the difference, and a
+            # readiness probe or a console that reads `workers` alone must read this too.
+            "camera_list": (
+                "ok"
+                if self._cameras_loaded
+                else "unavailable"
+                if self._cameras_loaded is False
+                else "not_attempted"
+            ),
         }
+
+    def note_image_inference(self) -> None:
+        """Count a detection the API ran for an uploaded image, outside the camera queue."""
+        self._inference.note_external_inference()
 
     def inference_stats(self) -> dict:
         """The shared model's queue counters, plus per-camera model and wait time.
@@ -1938,6 +2142,10 @@ class CameraManager:
         and for each running camera the model time versus the wait for the model.
         """
         stats = self._inference.stats()
+        # The counters survive restarts, so the total needs the period it covers.
+        stats["counted_since"] = (
+            self._counted_since.isoformat() if self._counted_since is not None else None
+        )
         stats["cameras"] = {
             str(cid): {
                 "model_ms": round(entry.last_inference_ms, 1),

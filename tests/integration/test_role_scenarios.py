@@ -86,6 +86,8 @@ SCENARIOS = [
             "role": "contractor_user",
             "site_id": "{site}",
             "zone": "خط التعبئة",
+            # A contractor account carries an end date; the API refuses one without it.
+            "access_expires_at": "2027-12-31T00:00:00",
         },
         "user.created",
     ),

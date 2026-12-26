@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ViolationResponse(BaseModel):
@@ -48,6 +48,12 @@ class ViolationResponse(BaseModel):
     action_taken: str | None = None
     closure_evidence: str | None = None
 
+    # How many alerts the repeat rules held back for this record: the violation fired and
+    # nobody was told. Zero is a measured zero; None means this response did not measure it
+    # (the list and the detail read always do), so a screen can tell "none held back" from
+    # "not asked".
+    suppressed_alerts: int | None = None
+
     model_config = {"from_attributes": True}
 
 
@@ -56,6 +62,18 @@ class ViolationListResponse(BaseModel):
     page: int
     page_size: int
     items: list[ViolationResponse]
+
+
+class ViolationReopenRequest(BaseModel):
+    """Reopening a closed violation requires a reason, in words.
+
+    A reopen is a statement that the closure was wrong or incomplete. Without the sentence, the
+    record says an incident went backwards for no stated reason, which is worse than leaving it
+    closed.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    reason: str = Field(min_length=3, max_length=500)
 
 
 class ViolationCloseRequest(BaseModel):

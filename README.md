@@ -216,24 +216,36 @@ ALLOW_LOOPBACK_HTTP_SOURCES=false
 
 ## الأدوار
 
-| الصلاحية | Admin | Supervisor | Viewer |
-| --- | :---: | :---: | :---: |
-| عرض اللوحة والبث والأحداث والمواقع والتصدير | ✓ | ✓ | ✓ |
-| إدارة وتشغيل المصادر، رفع ملفات، معالجة أحداث | ✓ | ✓ | — |
-| تعديل المصانع والمواقع | ✓ | — | — |
-| إصدار/تعطيل حسابات المشرف والمشاهد وإعادة كلمات المرور | ✓ | — | — |
-| إصدار حساب Admin إضافي | CLI محلي فقط | — | — |
+النموذج أحد عشر دورًا، وكل دور يحمل نوع نطاقه: المنصة كلها، أو محفظة مواقع، أو موقع واحد، أو موقع ومنطقة واحدة. الجدول الكامل والقدرات كما ينشرها الخادم في `GET /api/v1/meta/permissions`، والشاشة ترسم منه.
+
+| الدور | النطاق | ما يفعله |
+| --- | --- | --- |
+| `platform_admin` | المنصة | الحسابات والمصادر والاحتفاظ ووصول المزوّد وسلسلة التدقيق |
+| `site_admin` | موقع | مدير الموقع: كاميراته ومناطقه وحساباته وقواعد الكشف المعتمدة وسجل موقعه |
+| `hse_manager` | موقع | قواعد السلامة والسجل والتدقيق؛ يقترح قاعدة الكشف ولا يعتمدها |
+| `hse_officer` | موقع + منطقة | يعمل تنبيهات منطقته، بما فيها التنبيهات الفاشلة |
+| `site_supervisor` | موقع | يعمل على الأرض: التنبيهات والكاميرات والمناطق |
+| `viewer` | موقع | البث المباشر فقط |
+| `auditor` | موقع | يقرأ السجل والتدقيق والتقارير، ولا يغيّر شيئًا |
+| `portfolio_owner` | محفظة | يقرأ مواقع محفظته وتقاريرها وتنبيهاتها |
+| `contractor_admin` | موقع + منطقة | يدير حسابات المقاولين في موقعه، بتاريخ انتهاء إلزامي |
+| `contractor_user` | موقع + منطقة | يقرأ أحداث منطقته، بتاريخ انتهاء إلزامي |
+| `service_account` | موقع | رمز لا شخص: لا يسجّل الدخول بكلمة مرور، ويحمل فقط القدرات التي صدر بها |
 
 استعادة إدارية صريحة من جهاز موثوق، دون تغيير الأوزان أو تشغيل الاستدلال:
 
 ```bash
-python -m app.cli create-user --username site.admin --role admin
-python -m app.cli create-user --username shift.supervisor --role supervisor
+python -m app.cli create-user --username site.admin --role site_admin --site-id 1
+python -m app.cli create-user --username shift.supervisor --role site_supervisor --site-id 1
+python -m app.cli create-user --username etl.service --role service_account --site-id 1
+python -m app.cli issue-token --username etl.service --label "ETL integration" --capability view_violations
 python -m app.cli reset-password --username site.admin
 python -m app.cli list-users
 ```
 
-داخل Compose نفّذ هذه الأوامر عبر `docker compose exec app python -m app.cli ...` حتى تُطبَّق على قاعدة التثبيت لا قاعدة تطوير المضيف.
+`platform_admin` و`service_account` لا يُنشآن من الشاشة، بل من الـCLI. حساب المقاول يجب أن يحمل `access_expires_at`، والدخول يُرفض بعد التاريخ. رمز حساب الخدمة يُعرض مرة واحدة، ويُخزَّن تجزئته فقط.
+
+داخل Compose نفّذ هذه الأوامر عبر `docker compose exec app python -m app.cli ...` حتى تُطبَّق على قاعدة التثبيت لا قاعدة تطوير المضيف.
 
 الكلمات المؤقتة تعرض مرة واحدة، ويجب تسليمها عبر قناة خاصة. لا يُسمح بتعطيل آخر Admin نشط.
 

@@ -10,7 +10,10 @@ SiteKind = Literal["factory", "construction", "workshop", "warehouse", "industri
 
 class SiteCreate(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    name: str = Field(min_length=1, max_length=100)
+    # The same ceiling as sites.name: a plant that names itself with its trade name, branch
+    # and governorate passes 100 characters, and a schema that refuses a name the database
+    # holds is the product arguing with itself.
+    name: str = Field(min_length=1, max_length=200)
     kind: SiteKind
     location: str = Field(default="", max_length=200)
     # The portfolio this site belongs to, as a label rather than an entity: the portfolio
