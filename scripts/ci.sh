@@ -673,6 +673,7 @@ values = {
     "CORS_ORIGINS": f"https://127.0.0.1:{port}",
     "ALLOWED_HOSTS": "127.0.0.1",
     "JWT_SECRET": secrets.token_urlsafe(48),
+    "AUDIT_CHAIN_KEY": secrets.token_urlsafe(32),
     "BOOTSTRAP_USERNAME": "site.admin",
     "BOOTSTRAP_PASSWORD": password,
     "BACKUP_ENCRYPTION_KEY": secrets.token_urlsafe(32),

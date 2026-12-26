@@ -140,6 +140,7 @@ sudo -u postgres psql -d ppe_detection \
 **تركيب موجود بالفعل** (نسخة قديمة بدور واحد): شغّل
 `sudo -u postgres psql -d ppe_detection -v migrate_password=... -v app_password=... -v dbname=ppe_detection -f scripts/upgrade_to_two_roles.sql`،
 وبعدها ظبّط `DATABASE_URL` و`MIGRATION_DATABASE_URL` في `.env` وأعد التشغيل.
+**دي نقطة توقف إجبارية مش تحذير:** نكسورا هيرفض البدء لو دور الخدمة مالك `audit_logs`؛ التركيب القديم لازم يشغّل `scripts/upgrade_to_two_roles.sql` ويضبط `DATABASE_URL` على `nexora_app` و`MIGRATION_DATABASE_URL` على `nexora_migrate`. التركيبات الجديدة من `scripts/setup_onprem.py` مجهزة بالدورين ومش محتاجة الخطوة دي.
 
 ### ٧. بناء الواجهة — **قبل** التشغيل
 

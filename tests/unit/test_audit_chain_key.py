@@ -8,6 +8,8 @@ show up as a trail that stops verifying.
 
 from __future__ import annotations
 
+import secrets
+
 import pytest
 
 from app.core.config import settings
@@ -31,7 +33,7 @@ def _entry(**overrides):
 def test_outside_dev_a_missing_chain_key_is_an_error_not_a_fallback(monkeypatch):
     monkeypatch.setattr(settings, "APP_ENV", "prod")
     monkeypatch.setattr(settings, "AUDIT_CHAIN_KEY", "")
-    monkeypatch.setattr(settings, "JWT_SECRET", "a-real-session-secret-0123456789abcdef")
+    monkeypatch.setattr(settings, "JWT_SECRET", secrets.token_urlsafe(32))
 
     with pytest.raises(RuntimeError) as raised:
         _entry()
@@ -45,18 +47,18 @@ def test_outside_dev_a_missing_chain_key_is_an_error_not_a_fallback(monkeypatch)
 def test_dev_keeps_the_fallback_so_a_trial_install_seals(monkeypatch):
     monkeypatch.setattr(settings, "APP_ENV", "dev")
     monkeypatch.setattr(settings, "AUDIT_CHAIN_KEY", "")
-    monkeypatch.setattr(settings, "JWT_SECRET", "a-real-session-secret-0123456789abcdef")
+    monkeypatch.setattr(settings, "JWT_SECRET", secrets.token_urlsafe(32))
 
     assert _entry()
 
 
 def test_its_own_key_is_used_when_it_is_set(monkeypatch):
     monkeypatch.setattr(settings, "APP_ENV", "prod")
-    monkeypatch.setattr(settings, "AUDIT_CHAIN_KEY", "chain-key-0123456789abcdef")
-    monkeypatch.setattr(settings, "JWT_SECRET", "a-real-session-secret-0123456789abcdef")
+    monkeypatch.setattr(settings, "AUDIT_CHAIN_KEY", secrets.token_urlsafe(32))
+    monkeypatch.setattr(settings, "JWT_SECRET", secrets.token_urlsafe(32))
 
     with_chain_key = _entry()
-    monkeypatch.setattr(settings, "AUDIT_CHAIN_KEY", "another-chain-key-0123456789")
+    monkeypatch.setattr(settings, "AUDIT_CHAIN_KEY", secrets.token_urlsafe(32))
     assert _entry() != with_chain_key
 
 
