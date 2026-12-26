@@ -570,11 +570,6 @@ async def start_camera(
     cam = await _camera_for_user(db, camera_id, user)
 
     manager: CameraManager = get_camera_manager(request)
-    # Persist restart intent before processing starts. A short video may reach
-    # EOF immediately; its worker must be the final writer of inactive state.
-    cam.is_active = True
-    cam.last_error = None
-    await db.commit()
     zone_rows = (
         (await db.execute(select(CameraZone).where(CameraZone.camera_id == camera_id)))
         .scalars()
@@ -589,9 +584,10 @@ async def start_camera(
     # A row that cannot be read is a data problem the operator has to see, not a traceback.
     # zone_from_row validates the polygon and the window, and both live in the database, so a
     # corrupt row used to answer 500 at the moment somebody pressed تشغيل المصدر - which says
-    # nothing about which zone is bad. The answer names the row and leaves the camera stopped
-    # rather than running on a guess about a closed area; the zone edit push path answers the
-    # same ValueError by keeping the zones it has.
+    # nothing about which zone is bad. The answer names the row and the camera is left exactly
+    # as it was: a camera that is already running keeps its row and its worker, and a stopped
+    # one records why it did not start. The zone edit push path answers the same ValueError by
+    # keeping the zones it has.
     zone_objects = []
     for row in zone_rows:
         if not row.is_enabled:
@@ -599,13 +595,24 @@ async def start_camera(
         try:
             zone_objects.append(zone_from_row(row))
         except ValueError:
-            cam.is_active = False
-            cam.last_error = (
+            message = (
                 f"تعذّر تشغيل الكاميرا: المنطقة المحفوظة #{row.id} لا يمكن قراءتها. "
                 "افتح مناطق هذه الكاميرا وأعد رسم المنطقة أو احذفها، ثم شغّلها من جديد."
             )
-            await db.commit()
-            raise HTTPException(status_code=422, detail=cam.last_error) from None
+            # Read before the camera is marked active, so a start that does not happen writes
+            # nothing: marking it active and then refusing left the row claiming a worker that
+            # was never started.
+            if not manager.is_running(camera_id):
+                cam.is_active = False
+                cam.last_error = message
+                await db.commit()
+            raise HTTPException(status_code=422, detail=message) from None
+
+    # Persist restart intent before processing starts. A short video may reach
+    # EOF immediately; its worker must be the final writer of inactive state.
+    cam.is_active = True
+    cam.last_error = None
+    await db.commit()
     # The drawing is checked here too: a contradiction saved before this start is still a
     # contradiction, and the operator hears about it now rather than at the next zone edit.
     report_zone_conflicts(camera_id, zone_objects)

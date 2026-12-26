@@ -91,6 +91,13 @@ class RecordingManager:
         return True
 
 
+class RunningManager(RecordingManager):
+    """A camera whose worker is already up: the row and the worker must stay as they are."""
+
+    def is_running(self, camera_id):
+        return True
+
+
 @pytest.fixture
 def rtsp_policy(monkeypatch):
     monkeypatch.setattr(settings, "ALLOWED_RTSP_PREFIXES", "rtsp://192.168.10.")
@@ -304,6 +311,60 @@ async def test_a_contradictory_drawing_warns_when_the_camera_is_started(
         "restricted zone منطقة محظورة overlaps ignore zone منطقة تجاهل" in message
         for message in messages
     ), messages
+
+
+async def test_a_running_camera_keeps_its_row_and_its_worker_when_a_stored_zone_is_unreadable(
+    test_client, rtsp_policy, monkeypatch, db_session
+):
+    """A refused start must not claim a worker was stopped, or started.
+
+    The route used to mark the camera active and commit before it read the zones, so a 422
+    about a corrupt zone left a running camera's row saying inactive - the same mismatch the
+    500 it replaced produced. The zones are read first now: a start that does not happen writes
+    nothing, so a running camera keeps both its row and its worker.
+    """
+    manager = RunningManager()
+    monkeypatch.setattr(cameras_route, "get_camera_manager", lambda request: manager)
+
+    camera = await test_client.post(
+        "/api/v1/cameras",
+        json={
+            "name": "CAM-06",
+            "source_type": "rtsp",
+            "source_uri": "rtsp://192.168.10.25:554/stream1",
+            "enabled_classes": ["helmet"],
+        },
+    )
+    assert camera.status_code == 201, camera.text
+    camera_id = camera.json()["id"]
+    zone = await test_client.post(
+        f"/api/v1/cameras/{camera_id}/zones",
+        json={
+            "name": "منطقة محظورة",
+            "kind": "restricted",
+            "polygon": [[0.1, 0.2], [0.9, 0.2], [0.9, 0.95], [0.1, 0.95]],
+            "is_enabled": True,
+            "window": {"mode": "hours", "days": [1], "start": "03:00", "end": "03:30"},
+        },
+    )
+    assert zone.status_code == 201, zone.text
+    await db_session.execute(
+        update(CameraZone)
+        .where(CameraZone.id == zone.json()["id"])
+        .values(window_end="99:00")
+    )
+    row = await db_session.get(Camera, camera_id)
+    row.is_active = True
+    row.last_error = None
+    await db_session.commit()
+
+    started = await test_client.post(f"/api/v1/cameras/{camera_id}/start")
+    assert started.status_code == 422, started.text
+
+    await db_session.refresh(row)
+    assert row.is_active is True
+    assert row.last_error is None
+    assert manager.calls == []
 
 
 async def test_a_stored_zone_that_cannot_be_read_answers_422_and_names_it(
