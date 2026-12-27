@@ -54,7 +54,9 @@ UNAVAILABLE_WRITE_DETAIL = (
 
 def unavailable_detail(method: str) -> str:
     """The sentence for this request: a read or a write, because the two are not the same claim."""
-    return UNAVAILABLE_READ_DETAIL if method.upper() in {"GET", "HEAD", "OPTIONS"} else UNAVAILABLE_WRITE_DETAIL
+    if method.upper() in {"GET", "HEAD", "OPTIONS"}:
+        return UNAVAILABLE_READ_DETAIL
+    return UNAVAILABLE_WRITE_DETAIL
 # A pool with no free connection is a different fact from a database that is not there, and
 # it clears in seconds: the client is told to come back, not that the store is gone.
 SATURATED_DETAIL = (

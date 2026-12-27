@@ -1,6 +1,7 @@
 import { RefreshCw, TriangleAlert } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { failureBody, failureTitle, type ReadFailure, type ReadResource } from "@/lib/readFailure"
+import { containsArabic } from "@/lib/utils"
 
 /**
  * Whether the API's own sentence belongs on this card.
@@ -31,7 +32,10 @@ export function attributable(failure: ReadFailure, resource: ReadResource): bool
  */
 export function showsServerSentence(failure: ReadFailure, resource: ReadResource): boolean {
   if (!failure.detail || !attributable(failure, resource)) return false
-  return !/[A-Za-z]/.test(failure.detail)
+  // The console's one rule for what a person may be shown: it has to be in their script. The
+  // same helper answers this for the toast (getErrorMessage), so a mixed sentence cannot be
+  // shown in one place and hidden in the other.
+  return containsArabic(failure.detail)
 }
 
 /**

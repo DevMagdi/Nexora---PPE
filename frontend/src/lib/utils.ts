@@ -6,6 +6,19 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/**
+ * Whether a string is written in the operator's script.
+ *
+ * The console's one rule for "may this reach a person": a backend detail with no Arabic in it is
+ * a machine string, and the screen answers in the reader's language or not at all. It lives here
+ * because two callers need the same answer - the toast (getErrorMessage) and the read card
+ * (showsServerSentence) - and two rules meant a mixed sentence was shown in one place and hidden
+ * in the other. An Arabic sentence naming a Latin table or camera is legitimate and passes.
+ */
+export function containsArabic(value: string): boolean {
+  return /[\u0600-\u06FF]/.test(value)
+}
+
 export function getErrorMessage(error: unknown, fallback = "حدث خطأ غير متوقع"): string {
   if (typeof error === "string") return error
   if (axios.isAxiosError(error)) {
@@ -38,7 +51,7 @@ export function getErrorMessage(error: unknown, fallback = "حدث خطأ غير
         return "هذا الحساب مقيّد بموقع واحد، فلا ينشئ حسابات ولا يديرها إلا في موقعه."
       // A backend detail with no Arabic in it is a machine string, not a sentence for the
       // person reading the screen; the console answers in the reader's language or not at all.
-      if (!/[\u0600-\u06FF]/.test(detail)) return fallback
+      if (!containsArabic(detail)) return fallback
       return detail
     }
     if (detail && typeof detail === "object" && "message" in detail) {

@@ -40,7 +40,8 @@ describe("a failed read on a screen that keeps working", () => {
       reason: "permission_denied",
       retryAfter: 5,
       resource: "cameras",
-      detail: "دور قاعدة البيانات لا يقرأ جدول الكاميرات",
+      detail:
+        "The camera list cannot be read: the database role this API runs as lacks a privilege the query needs on cameras. Nothing was changed; this clears when the grant is restored.",
     })
     // Seen on screen in the E2E pass: with the grant revoked, the camera card printed the API's
     // English detail under «السبب التقني كما أرسله الخادم» in the middle of an all-Arabic
@@ -48,9 +49,24 @@ describe("a failed read on a screen that keeps working", () => {
     // for the state is what the operator reads; the raw text stays on ReadFailure for the log.
     expect(markup).toContain("الخدمة لا تستطيع قراءة هذه البيانات الآن")
     expect(markup).toContain("لا يقرأ قائمة الكاميرات")
-    const visible = markup.replace(/<[^>]*>/g, " ")
-    expect(visible).not.toMatch(/[A-Za-z]/)
-    expect(visible).not.toContain("the database role")
+    // The API's English sentence is absent. Not "no Latin letter anywhere": an Arabic sentence
+    // that names a Latin table or camera is legitimate and has to show, which is why the rule is
+    // the one the console already uses - contains Arabic - and not the absence of Latin.
+    expect(markup).not.toContain("the database role")
+    expect(markup).not.toContain("السبب التقني كما أرسله الخادم")
+  })
+
+  it("shows an Arabic sentence even when it names a Latin table", () => {
+    // The reviewer's case: a mixed sentence is a sentence in the operator's language, and the
+    // toast already shows it. One rule, so the card shows it too.
+    const markup = render({
+      kind: "unreadable",
+      reason: "permission_denied",
+      retryAfter: 5,
+      resource: "cameras",
+      detail: "دور قاعدة البيانات لا يقرأ جدول cameras",
+    })
+    expect(markup).toContain("دور قاعدة البيانات لا يقرأ جدول cameras")
   })
 
   it("still shows the server's sentence when it is already in Arabic", () => {
