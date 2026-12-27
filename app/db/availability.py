@@ -57,6 +57,8 @@ def unavailable_detail(method: str) -> str:
     if method.upper() in {"GET", "HEAD", "OPTIONS"}:
         return UNAVAILABLE_READ_DETAIL
     return UNAVAILABLE_WRITE_DETAIL
+
+
 # A pool with no free connection is a different fact from a database that is not there, and
 # it clears in seconds: the client is told to come back, not that the store is gone.
 SATURATED_DETAIL = (
