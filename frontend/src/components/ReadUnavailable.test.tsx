@@ -34,22 +34,37 @@ describe("a failed read on a screen that keeps working", () => {
     expect(markup).toContain("إعادة المحاولة الآن")
   })
 
-  it("keeps the server's own sentence out of the Arabic paragraph", () => {
+  it("shows an operator no sentence in a language they do not read", () => {
     const markup = render({
       kind: "unreadable",
       reason: "permission_denied",
       retryAfter: 5,
       resource: "cameras",
-      detail: "the database role this API runs as lacks SELECT on cameras",
+      detail: "دور قاعدة البيانات لا يقرأ جدول الكاميرات",
     })
-    // The sentence survives: it is the honest evidence of what the server said.
-    expect(markup).toContain("the database role this API runs as lacks SELECT on cameras")
-    // But in its own left-to-right block, labelled, not inside the right-to-left paragraph.
-    expect(markup).toContain('dir="ltr"')
+    // Seen on screen in the E2E pass: with the grant revoked, the camera card printed the API's
+    // English detail under «السبب التقني كما أرسله الخادم» in the middle of an all-Arabic
+    // console, while the same state on the overview said nothing. The card's own Arabic sentence
+    // for the state is what the operator reads; the raw text stays on ReadFailure for the log.
+    expect(markup).toContain("الخدمة لا تستطيع قراءة هذه البيانات الآن")
+    expect(markup).toContain("لا يقرأ قائمة الكاميرات")
+    const visible = markup.replace(/<[^>]*>/g, " ")
+    expect(visible).not.toMatch(/[A-Za-z]/)
+    expect(visible).not.toContain("the database role")
+  })
+
+  it("still shows the server's sentence when it is already in Arabic", () => {
+    // The rule is the operator's language, not a blanket refusal to repeat what the server said:
+    // a deployment that answers in Arabic is shown as it answered.
+    const markup = render({
+      kind: "unreadable",
+      reason: "permission_denied",
+      retryAfter: 5,
+      resource: "cameras",
+      detail: "دور قاعدة البيانات لا يقرأ جدول الكاميرات",
+    })
+    expect(markup).toContain("دور قاعدة البيانات لا يقرأ جدول الكاميرات")
     expect(markup).toContain("السبب التقني كما أرسله الخادم")
-    const labelAt = markup.indexOf("السبب التقني كما أرسله الخادم")
-    const detailAt = markup.indexOf("the database role")
-    expect(detailAt).toBeGreaterThan(labelAt)
   })
 
   it("never schedules a retry for a refusal", () => {
@@ -74,7 +89,7 @@ describe("a failed read on a screen that keeps working", () => {
           reason: "permission_denied",
           retryAfter: 5,
           resource: "cameras",
-          detail: "the database role this API runs as lacks SELECT on cameras",
+          detail: "دور قاعدة البيانات لا يقرأ جدول الكاميرات",
         }}
         subject="سجل المخالفات"
         resource="violations"
@@ -93,7 +108,7 @@ describe("a failed read on a screen that keeps working", () => {
           kind: "unreadable",
           reason: "permission_denied",
           resource: "cameras",
-          detail: "the database role this API runs as lacks SELECT on cameras",
+          detail: "دور قاعدة البيانات لا يقرأ جدول الكاميرات",
         }}
         subject="قائمة الكاميرات"
         resource="cameras"
@@ -107,7 +122,7 @@ describe("a failed read on a screen that keeps working", () => {
           kind: "unreadable",
           reason: "permission_denied",
           resource: "violations",
-          detail: "the database role this API runs as lacks SELECT on violations",
+          detail: "دور قاعدة البيانات لا يقرأ جدول المخالفات",
         }}
         subject="سجل المخالفات"
         resource="violations"
@@ -115,9 +130,12 @@ describe("a failed read on a screen that keeps working", () => {
         retry={() => {}}
       />,
     )
-    expect(one).toContain("lacks SELECT on cameras")
-    expect(two).toContain("lacks SELECT on violations")
-    expect(one).not.toContain("lacks SELECT on violations")
+    // Attribution still decides which sentence appears, even though the rule about language
+    // now hides the API's English ones: each card shows what the server said about its own
+    // read, and never the other one's.
+    expect(one).toContain("جدول الكاميرات")
+    expect(two).toContain("جدول المخالفات")
+    expect(one).not.toContain("جدول المخالفات")
   })
 
   it("prints nothing when the API did not say which read failed", () => {

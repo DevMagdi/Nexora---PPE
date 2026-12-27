@@ -17,6 +17,24 @@ export function attributable(failure: ReadFailure, resource: ReadResource): bool
 }
 
 /**
+ * Whether the server's own sentence belongs on the screen at all.
+ *
+ * Two conditions, and the second is the one the E2E pass caught: the sentence has to be about
+ * this card's read (attributable), and it has to be written in the operator's script. The API
+ * writes its details in English, so a 503 on the camera list printed an English paragraph under
+ * «السبب الذي أبلغ به الخادم» in the middle of an all-Arabic console, while the same state on the
+ * overview said nothing - the two paths differed on screen as well as in wording.
+ *
+ * The rule is one rule for every screen: an operator reads Arabic. The raw text is not lost - it
+ * stays on ReadFailure for the log and for whoever reads the response - and the card's own
+ * sentence for the state (failureTitle/failureBody) is what a person sees.
+ */
+export function showsServerSentence(failure: ReadFailure, resource: ReadResource): boolean {
+  if (!failure.detail || !attributable(failure, resource)) return false
+  return !/[A-Za-z]/.test(failure.detail)
+}
+
+/**
  * A read that failed, on the screen it belongs to, with the server's own wait honoured.
  *
  * The screen stays: this is a block inside it, not a replacement for it. Three things it does
@@ -112,10 +130,16 @@ function ReadUnavailableBody({
           <p className="mt-1 text-[11px] leading-relaxed">
             {failureBody(failure, subject, databaseDown)}
           </p>
-          {failure.detail && attributable(failure, resource) && (
+          {showsServerSentence(failure, resource) && (
             // The server's own sentence, kept exactly as it was sent and kept out of the Arabic
             // paragraph: a Latin sentence inside a right-to-left line reorders itself around the
             // Arabic and reads as neither language. Its own block, its own direction, labelled.
+            //
+            // Printed only when it is already in the operator's script. The API writes its
+            // details in English, so on a real 503 this block is not rendered at all and the
+            // card's own Arabic sentence for the state is what an operator reads - a paragraph
+            // of English in the middle of an Arabic card is a language they do not read, and
+            // the raw text stays on ReadFailure for the log rather than for the screen.
             <div className="mt-2 rounded-sm border border-border/70 bg-muted/40 px-2 py-1.5">
               <p className="text-[10px] text-muted-foreground">السبب التقني كما أرسله الخادم</p>
               <p
